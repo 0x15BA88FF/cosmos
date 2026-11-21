@@ -1,0 +1,4 @@
+# minimal user zsh config to prevent zsh-newuser-install prompt
+
+# XDG compliance: keep history out of $HOME
+HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"

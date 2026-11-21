@@ -1,0 +1,5 @@
+# direnv config (https://direnv.net/man/direnv.toml.1.html)
+# no live config existed before this, so it pins the managed slot with
+# direnv's defaults; tweak freely, e.g.:
+# hide_env_diff = true
+# warn_timeout = "5s"

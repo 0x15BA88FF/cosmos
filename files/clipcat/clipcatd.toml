@@ -1,0 +1,5 @@
+daemonize = true
+max_history = 5000
+
+[desktop_notification]
+enable = false

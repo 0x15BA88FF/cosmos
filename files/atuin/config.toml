@@ -1,0 +1,7 @@
+enter_accept = true
+style = "auto"
+inline_height = 20
+keymap_mode = "auto"
+
+[logs]
+dir = "~/.local/state/atuin/logs"

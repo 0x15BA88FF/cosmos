@@ -1,4 +1,6 @@
 {
+  description = "Multi-host NixOS config";
+
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
 
@@ -6,66 +8,49 @@
       url = "github:ryantm/agenix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
     disko = {
       url = "github:nix-community/disko/latest";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    home-manager = {
-      url = "github:nix-community/home-manager";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    stylix = {
-      url = "github:nix-community/stylix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    nixvim.url = "github:nix-community/nixvim";
-    helium.url = "github:oxcl/nix-flake-helium-browser";
   };
 
   outputs =
-    {
-      agenix,
+    inputs@{
+      self,
       disko,
-      helium,
-      home-manager,
+      agenix,
       nixpkgs,
-      nixvim,
-      stylix,
       ...
-    }@inputs:
+    }:
     let
-      system = "x86_64-linux";
-      overlays = (import ./overlays) ++ [
-        helium.overlays.default
-      ];
+      lib = nixpkgs.lib;
+      mkFeature = import ./lib/mk-feature.nix;
+
+      hostNames = lib.attrNames (lib.filterAttrs
+        (n: t: t == "directory" && !(lib.hasPrefix "_" n))
+        (builtins.readDir ./hosts));
+
+      mkHost = name: lib.nixosSystem {
+        specialArgs = { inherit inputs mkFeature; };
+        modules = [
+          inputs.agenix.nixosModules.default
+          inputs.disko.nixosModules.disko
+
+          {
+            nixpkgs = {
+              overlays = import ./overlays;
+              config.allowUnfree = true;
+            };
+          }
+
+          { networking.hostName = name; }
+          ./hosts/${name}
+          ./modules
+        ];
+      };
     in
     {
-      nixosConfigurations = {
-        stellar = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit inputs; };
-          modules = [
-            agenix.nixosModules.default
-            disko.nixosModules.disko
-            stylix.nixosModules.stylix
-            ./systems/stellar/configuration.nix
-          ];
-        };
-      };
-
-      homeConfigurations = {
-        "null" = home-manager.lib.homeManagerConfiguration {
-          pkgs = import nixpkgs {
-            inherit system overlays;
-            config.allowUnfree = true;
-          };
-          extraSpecialArgs = { inherit inputs; };
-          modules = [
-            nixvim.homeModules.nixvim
-            stylix.homeModules.stylix
-            ./users/null/configurations.nix
-          ];
-        };
-      };
+      nixosConfigurations = lib.genAttrs hostNames mkHost;
     };
 }

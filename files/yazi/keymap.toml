@@ -1,0 +1,14 @@
+[[mgr.prepend_keymap]]
+dec = "Copy into clipboard"
+on = ["c", "c"]
+run = """shell 'cpfile "$@"'"""
+
+[[mgr.prepend_keymap]]
+dec = "Mount drive"
+on = ["M"]
+run = "plugin mount"
+
+[[mgr.prepend_keymap]]
+desc = "Open Recycle Bin"
+on = ["R"]
+run = "plugin recycle-bin"
