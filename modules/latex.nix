@@ -3,10 +3,12 @@ mkFeature args {
   name = "latex";
   user = { pkgs, ... }: {
     packages = with pkgs; [
-      (texlive.combine {
-        inherit (texlive) scheme-medium;
-        inherit (texlive.pkgs) latexmk chktex;
-      })
+      (texliveMedium.withPackages (
+        ps: with ps; [
+          latexmk
+          chktex
+        ]
+      ))
       texlab
       tex-fmt
     ];
