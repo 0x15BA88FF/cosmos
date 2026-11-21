@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "git";
   system = { pkgs, ... }: {
     environment.etc = {

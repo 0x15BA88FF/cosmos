@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "starship";
   system = _: {
     programs.starship = {

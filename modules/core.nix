@@ -1,16 +1,23 @@
 { config, lib, ... }:
 let
-  parentsOf = rel:
-    let parts = lib.init (lib.splitString "/" rel);
-    in lib.genList (i: lib.concatStringsSep "/" (lib.take (i + 1) parts)) (lib.length parts);
+  parentsOf =
+    rel:
+    let
+      parts = lib.init (lib.splitString "/" rel);
+    in
+    lib.genList (i: lib.concatStringsSep "/" (lib.take (i + 1) parts)) (lib.length parts);
 
-  rulesFor = user: files:
-    let u = config.users.users.${user}; in
-    (lib.concatMap
-      (rel: map (d: "d ${u.home}/${d} - ${user} ${u.group} - -") (parentsOf rel))
-      (lib.attrNames files))
+  rulesFor =
+    user: files:
+    let
+      u = config.users.users.${user};
+    in
+    (lib.concatMap (rel: map (d: "d ${u.home}/${d} - ${user} ${u.group} - -") (parentsOf rel)) (
+      lib.attrNames files
+    ))
     ++ lib.mapAttrsToList (rel: src: "L+ ${u.home}/${rel} - - - - ${src}") files;
-in {
+in
+{
   options.my = {
     accounts = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -25,6 +32,7 @@ in {
     };
   };
 
-  config.systemd.tmpfiles.rules =
-    lib.unique (lib.concatLists (lib.mapAttrsToList rulesFor config.my.userFiles));
+  config.systemd.tmpfiles.rules = lib.unique (
+    lib.concatLists (lib.mapAttrsToList rulesFor config.my.userFiles)
+  );
 }

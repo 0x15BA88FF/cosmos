@@ -1,15 +1,17 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "tmux";
   system = _: {
     programs.tmux.enable = true;
   };
-  user = { pkgs, ... }:
+  user =
+    { pkgs, ... }:
     let
       cht = pkgs.writeShellApplication {
         name = "cht.sh";
         runtimeInputs = [
-          pkgs.tmux
           pkgs.fzf
+          pkgs.tmux
           pkgs.curl
           pkgs.less
         ];
@@ -132,7 +134,8 @@
           fi
         '';
       };
-    in {
+    in
+    {
       packages = [
         cht
         sessionizer

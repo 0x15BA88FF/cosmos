@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "obs-studio";
   system = { pkgs, ... }: {
     programs.obs-studio = {

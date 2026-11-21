@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "latex";
   user = { pkgs, ... }: {
     packages = with pkgs; [

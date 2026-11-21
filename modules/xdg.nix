@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "xdg";
   system = { lib, pkgs, ... }: {
     xdg.portal = {

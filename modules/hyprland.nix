@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "hyprland";
   system = { pkgs, config, ... }: {
     programs.hyprland.enable = true;

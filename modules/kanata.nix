@@ -1,10 +1,18 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "kanata";
-  system = { pkgs, config, lib, ... }:
+  system =
+    {
+      pkgs,
+      config,
+      lib,
+      ...
+    }:
     let
       unit = "kanata-internalKeyboard";
       allowedUsers = config.my.accounts;
-    in {
+    in
+    {
       boot.kernelModules = [ "uinput" ];
 
       hardware.uinput.enable = true;

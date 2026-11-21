@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail=0
 err() { echo "FAIL: $*" >&2; fail=1; }
 
-# 1. Flat modules/, profiles/, users/.
 for d in modules profiles users; do
   if [ -d "$d" ]; then
     while IFS= read -r sub; do
@@ -14,7 +14,6 @@ for d in modules profiles users; do
   fi
 done
 
-# 2. Every module except core.nix/default.nix/_* calls mkFeature.
 for f in modules/*.nix; do
   base=$(basename "$f")
   case "$base" in
@@ -23,7 +22,6 @@ for f in modules/*.nix; do
   grep -q 'mkFeature' "$f" || err "module does not call mkFeature: $f"
 done
 
-# 3. No Home Manager references outside flake.lock and MIGRATION.md.
 hm="home-man""ager"
 matches=$(grep -rIl --exclude-dir=.git --exclude=flake.lock --exclude=MIGRATION.md \
   --exclude=audit.sh "$hm" . || true)
@@ -32,7 +30,6 @@ if [ -n "$matches" ]; then
   printf '%s\n' "$matches" >&2
 fi
 
-# 4. Modules never mention networking.hostName or a user name as a string.
 for f in modules/*.nix; do
   if grep -q 'networking\.hostName' "$f"; then
     err "module mentions networking.hostName: $f"
@@ -45,7 +42,6 @@ for f in modules/*.nix; do
   done
 done
 
-# 5. Hosts are at most 30 non-blank, non-comment lines.
 for f in hosts/*/default.nix; do
   n=$(awk '
     /^[[:space:]]*#/ { next }
@@ -58,7 +54,6 @@ for f in hosts/*/default.nix; do
   fi
 done
 
-# 6. Files targets are relative to $HOME: no leading slash and no ...
 targets=$(
   awk '
     /files[[:space:]]*=[[:space:]]*\{/ { infiles=1; next }
@@ -72,7 +67,6 @@ if printf '%s\n' "$targets" | grep -E '"(/|\.\.)' >/dev/null; then
   printf '%s\n' "$targets" | grep -E '"(/|\.\.)' >&2
 fi
 
-# 7. Every files/<dir> is referenced by a module.
 for d in files/*/; do
   name=$(basename "$d")
   if ! grep -rq "files/$name" modules; then

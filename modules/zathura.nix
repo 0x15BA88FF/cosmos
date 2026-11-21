@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "zathura";
   user = { pkgs, ... }: {
     packages = [ pkgs.zathura ];

@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "clipcat";
   system = { pkgs, lib, ... }: {
     systemd.user.services.clipcat = {

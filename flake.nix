@@ -1,6 +1,4 @@
 {
-  description = "Multi-host NixOS config";
-
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
 
@@ -27,28 +25,30 @@
       lib = nixpkgs.lib;
       mkFeature = import ./lib/mk-feature.nix;
 
-      hostNames = lib.attrNames (lib.filterAttrs
-        (n: t: t == "directory" && !(lib.hasPrefix "_" n))
-        (builtins.readDir ./hosts));
+      hostNames = lib.attrNames (
+        lib.filterAttrs (n: t: t == "directory" && !(lib.hasPrefix "_" n)) (builtins.readDir ./hosts)
+      );
 
-      mkHost = name: lib.nixosSystem {
-        specialArgs = { inherit inputs mkFeature; };
-        modules = [
-          inputs.agenix.nixosModules.default
-          inputs.disko.nixosModules.disko
+      mkHost =
+        name:
+        lib.nixosSystem {
+          specialArgs = { inherit inputs mkFeature; };
+          modules = [
+            inputs.disko.nixosModules.disko
+            inputs.agenix.nixosModules.default
 
-          {
-            nixpkgs = {
-              overlays = import ./overlays;
-              config.allowUnfree = true;
-            };
-          }
+            {
+              nixpkgs = {
+                overlays = import ./overlays;
+                config.allowUnfree = true;
+              };
+            }
 
-          { networking.hostName = name; }
-          ./hosts/${name}
-          ./modules
-        ];
-      };
+            { networking.hostName = name; }
+            ./hosts/${name}
+            ./modules
+          ];
+        };
     in
     {
       nixosConfigurations = lib.genAttrs hostNames mkHost;

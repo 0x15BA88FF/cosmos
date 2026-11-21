@@ -1,8 +1,5 @@
 font pango:monospace 8.000000
 
-# Sway does not publish its session environment itself: without this the
-# user systemd manager never sees SWAYSOCK, and the swayidle service —
-# gated on it so it stays out of Hyprland sessions — would not start
 exec dbus-update-activation-environment --systemd SWAYSOCK WAYLAND_DISPLAY
 
 floating_modifier Mod4
@@ -16,27 +13,27 @@ mouse_warping output
 workspace_layout default
 workspace_auto_back_and_forth no
 
-# bindsym Mod4+0 workspace number 10
-# bindsym Mod4+1 workspace number 1
-# bindsym Mod4+2 workspace number 2
-# bindsym Mod4+3 workspace number 3
-# bindsym Mod4+4 workspace number 4
-# bindsym Mod4+5 workspace number 5
-# bindsym Mod4+6 workspace number 6
-# bindsym Mod4+7 workspace number 7
-# bindsym Mod4+8 workspace number 8
-# bindsym Mod4+9 workspace number 9
+bindsym Mod4+0 workspace number 10
+bindsym Mod4+1 workspace number 1
+bindsym Mod4+2 workspace number 2
+bindsym Mod4+3 workspace number 3
+bindsym Mod4+4 workspace number 4
+bindsym Mod4+5 workspace number 5
+bindsym Mod4+6 workspace number 6
+bindsym Mod4+7 workspace number 7
+bindsym Mod4+8 workspace number 8
+bindsym Mod4+9 workspace number 9
 
-# bindsym Mod4+Control+c move position center
-# bindsym Mod4+Control+f floating toggle, move position center
+bindsym Mod4+Control+c move position center
+bindsym Mod4+Control+f floating toggle, move position center
 
-# bindsym Mod4+Control+h move left
-# bindsym Mod4+Control+j move down
-# bindsym Mod4+Control+k move up
-# bindsym Mod4+Control+l move right
+bindsym Mod4+Control+h move left
+bindsym Mod4+Control+j move down
+bindsym Mod4+Control+k move up
+bindsym Mod4+Control+l move right
 
-# bindsym Mod4+Delete exec rofi -show power
-#
+bindsym Mod4+Delete exec rofi -show power
+
 bindsym Mod4+Mod1+slash layout toggle split
 bindsym Mod4+Mod1+t input type:touchpad events toggle enabled disabled
 bindsym Mod4+Mod1+y input type:touch events toggle enabled disabled
@@ -44,41 +41,41 @@ bindsym Mod4+Period exec rofi -show emoji
 bindsym Mod4+Plus exec rofi -show calc
 bindsym Mod4+Print exec flameshot launcher
 
-# bindsym Mod4+Return exec ghostty
+bindsym Mod4+Return exec ghostty
 
-# bindsym Mod4+Shift+0 move container to workspace number 10
-# bindsym Mod4+Shift+1 move container to workspace number 1
-# bindsym Mod4+Shift+2 move container to workspace number 2
-# bindsym Mod4+Shift+3 move container to workspace number 3
-# bindsym Mod4+Shift+4 move container to workspace number 4
-# bindsym Mod4+Shift+5 move container to workspace number 5
-# bindsym Mod4+Shift+6 move container to workspace number 6
-# bindsym Mod4+Shift+7 move container to workspace number 7
-# bindsym Mod4+Shift+8 move container to workspace number 8
-# bindsym Mod4+Shift+9 move container to workspace number 9
+bindsym Mod4+Shift+0 move container to workspace number 10
+bindsym Mod4+Shift+1 move container to workspace number 1
+bindsym Mod4+Shift+2 move container to workspace number 2
+bindsym Mod4+Shift+3 move container to workspace number 3
+bindsym Mod4+Shift+4 move container to workspace number 4
+bindsym Mod4+Shift+5 move container to workspace number 5
+bindsym Mod4+Shift+6 move container to workspace number 6
+bindsym Mod4+Shift+7 move container to workspace number 7
+bindsym Mod4+Shift+8 move container to workspace number 8
+bindsym Mod4+Shift+9 move container to workspace number 9
 
 bindsym Mod4+Shift+Control+h resize grow width 10 px or 10 ppt
 bindsym Mod4+Shift+Control+j resize shrink height 10 px or 10 ppt
 bindsym Mod4+Shift+Control+k resize grow height 10 px or 10 ppt
 bindsym Mod4+Shift+Control+l resize shrink width 10 px or 10 ppt
 
-# bindsym Mod4+Shift+grave move scratchpad
+bindsym Mod4+Shift+grave move scratchpad
 
 bindsym Mod4+Shift+v exec clipcat-menu remove
 bindsym Mod4+Space exec rofi -show drun
 bindsym Mod4+Underscore exec rofi-rbw
 bindsym Mod4+a exec flameshot gui --region 1920x1080+0+0
-# bindsym Mod4+f fullscreen toggle
-# bindsym Mod4+grave scratchpad show
+bindsym Mod4+f fullscreen toggle
+bindsym Mod4+grave scratchpad show
 
-# bindsym Mod4+h focus left
-# bindsym Mod4+j focus down
-# bindsym Mod4+k focus up
-# bindsym Mod4+l focus right
+bindsym Mod4+h focus left
+bindsym Mod4+j focus down
+bindsym Mod4+k focus up
+bindsym Mod4+l focus right
 
 bindsym Mod4+n exec swaync-client --open-panel
-# bindsym Mod4+q kill
-# bindsym Mod4+r reload
+bindsym Mod4+q kill
+bindsym Mod4+r reload
 bindsym Mod4+v exec clipcat-menu insert
 bindsym Mod4+w exec rofi -show window
 
@@ -94,10 +91,10 @@ bindsym XF86AudioPlay exec playerctl play
 bindsym XF86AudioPrev exec playerctl previous
 bindsym XF86AudioStop exec playerctl stop
 
-# bindsym XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
-# bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-# bindsym XF86MonBrightnessDown exec brightnessctl s 10%-
-# bindsym XF86MonBrightnessUp exec brightnessctl s 10%+
+bindsym XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
+bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindsym XF86MonBrightnessDown exec brightnessctl s 10%-
+bindsym XF86MonBrightnessUp exec brightnessctl s 10%+
 
 input "type:touch" {
   events disabled
@@ -143,9 +140,9 @@ assign [app_id="com.github.wwmm.easyeffects"] 9
 
 gaps inner 4
 
-# for_window [app_id="pavucontrol"] floating enable
+for_window [app_id="pavucontrol"] floating enable
 for_window [class="Blueman-manager"] floating enable
-# for_window [title="Picture-in-Picture"] floating enable
+for_window [title="Picture-in-Picture"] floating enable
 for_window [app_id="org.pulseaudio.pavucontrol"] floating enable
 for_window [app_id="blueman-manager"] floating enable
 for_window [app_id="localsend_app"] floating enable

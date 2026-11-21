@@ -1,4 +1,5 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "sway";
   system = { pkgs, lib, ... }: {
     programs.sway = {

@@ -1,9 +1,11 @@
-{ mkFeature, ... }@args: mkFeature args {
+{ mkFeature, ... }@args:
+mkFeature args {
   name = "nvim";
   system = _: {
     environment.variables.EDITOR = "nvim";
   };
-  user = { pkgs, lib, ... }:
+  user =
+    { pkgs, lib, ... }:
     let
       nvimPlugins = with pkgs.vimPlugins; [
         luasnip
@@ -46,7 +48,8 @@
           --cmd "let g:nixvim_snippets = '${../files/nvim/snippets}'" \
           -u ${../files/nvim/init.lua} "$@"
       '';
-    in {
+    in
+    {
       packages = with pkgs; [
         nil
         cargo

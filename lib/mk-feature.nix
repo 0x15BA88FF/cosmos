@@ -1,18 +1,32 @@
-# Usage in a module file:
-#   { mkFeature, ... }@args: mkFeature args { name = "x"; system = ...; user = ...; }
-args@{ config, lib, pkgs ? config._module.args.pkgs, ... }:
-{ name, options ? { }, system ? null, user ? null }:
+args@{
+  config,
+  lib,
+  pkgs ? config._module.args.pkgs,
+  ...
+}:
+{
+  name,
+  options ? { },
+  system ? null,
+  user ? null,
+}:
 let
   cfg = config.my.${name};
   hasSystem = system != null;
   hasUser = user != null;
   systemActive = hasSystem && (cfg.enable || (hasUser && cfg.users != [ ]));
-  userResults = lib.genAttrs (if hasUser then cfg.users else [ ]) (username:
-    user (args // {
-      inherit cfg pkgs username;
-      home = config.users.users.${username}.home;
-    }));
-in {
+  userResults = lib.genAttrs (if hasUser then cfg.users else [ ]) (
+    username:
+    user (
+      args
+      // {
+        inherit cfg pkgs username;
+        home = config.users.users.${username}.home;
+      }
+    )
+  );
+in
+{
   options.my.${name} =
     lib.optionalAttrs hasSystem {
       enable = lib.mkEnableOption "${name} (system part)";
