@@ -104,6 +104,23 @@ Singleton {
 
     property int selectedIndex: 0
 
+    // Where "back" goes. Every mode change pushes the mode it left, so Escape
+    // and Backspace retrace exactly the route taken in — including Tab, which
+    // is a mode change like any other. Emptied when the launcher opens, so a
+    // trail never outlives the session that made it.
+    //
+    // Bounded: entering a mode already on top is not pushed again, and the
+    // trail is capped, so bouncing between two modes cannot grow it forever.
+    property var modeStack: []
+
+    readonly property int maxModeStack: 16
+
+    // Which row was selected in each mode, so moving between modes and coming
+    // back does not throw the selection away. Keyed by mode id, and cleared on
+    // open — within one session the launcher remembers where you were; a fresh
+    // open starts at the top.
+    property var selectionMemory: ({})
+
     // First row of the visible window. The launcher shows at most
     // Config.launcherMaxRows rows and scrolls this window over the results
     // instead of growing — which is also what makes measuring the rows
@@ -254,36 +271,81 @@ Singleton {
         root.windowStart = 0;
     }
 
-    function enterMode(id, query) {
+    // Switch mode without touching the back trail. Restores that mode's
+    // remembered row: the index may be past the end of the incoming result
+    // list, which onResultsChanged clamps once the list settles.
+    function applyMode(id, query) {
         root.mode = id;
         root.query = query ?? "";
-        root.selectedIndex = 0;
         root.windowStart = 0;
+        root.selectedIndex = root.recallSelection(id);
+        root.ensureVisible();
     }
 
-    // Backspace on an empty field leaves the mode for the base view, keeping
-    // the launcher open. Returns false on the base view, where there is no
-    // mode to leave, so the caller can let the keystroke be an ordinary
-    // backspace instead.
-    function leaveMode() {
-        if (root.mode === root.baseMode)
+    // Enter a mode, remembering where we came from so back can retrace it.
+    function enterMode(id, query) {
+        if (id === root.mode) {
+            // Re-entering the mode you are in is a reset of its query, not a
+            // step deeper — pushing here is what would let "/" typed twice in
+            // Apps build a trail of Apps entries.
+            root.query = query ?? "";
+            root.selectedIndex = 0;
+            root.windowStart = 0;
+            return;
+        }
+
+        root.rememberSelection();
+
+        const stack = root.modeStack.slice();
+        stack.push(root.mode);
+        root.modeStack = stack.length > root.maxModeStack
+            ? stack.slice(stack.length - root.maxModeStack) : stack;
+
+        root.applyMode(id, query);
+    }
+
+    // One level back inside the launcher: to the mode this one was entered
+    // from. Returns false when there is no trail left, so the caller decides
+    // what "back" means above the launcher — handing the pill back to the
+    // island, or closing it.
+    //
+    // Both Escape and Backspace-on-empty come through here, deliberately: two
+    // keys that both mean "back" must not disagree about where back is.
+    function goBack() {
+        if (root.modeStack.length === 0)
             return false;
 
-        root.mode = root.baseMode;
-        root.query = "";
-        root.selectedIndex = 0;
-        root.windowStart = 0;
+        root.rememberSelection();
+
+        const stack = root.modeStack.slice();
+        const to = stack.pop();
+        root.modeStack = stack;
+
+        root.applyMode(to, "");
         return true;
     }
 
-    // Tab / Shift+Tab. Carries no query across: the text belongs to the mode
-    // it was typed in, and keeping it would run a stale Apps query against the
+    // Tab / Shift+Tab. A mode change like any other, so it joins the trail —
+    // back then retraces the tabbing rather than jumping somewhere the user
+    // never was. Carries no query across: the text belongs to the mode it was
+    // typed in, and keeping it would run a stale Apps query against the
     // calculator.
     function cycleMode(delta) {
         const order = root.cycleOrder;
         const at = order.indexOf(root.mode);
         const next = ((at + delta) % order.length + order.length) % order.length;
         root.enterMode(order[next], "");
+    }
+
+    function rememberSelection() {
+        const memory = root.selectionMemory;
+        memory[root.mode] = root.selectedIndex;
+        root.selectionMemory = memory;
+    }
+
+    function recallSelection(id) {
+        const at = root.selectionMemory[id];
+        return (at !== undefined && at >= 0) ? at : 0;
     }
 
     function moveSelection(delta) {
@@ -344,6 +406,13 @@ Singleton {
     // Called by IslandService when the launcher opens, so every open starts
     // from a known state.
     function reset(modeId) {
+        // A fresh open starts with no trail and no remembered rows. The
+        // memory is for moving around *within* one session; carrying it across
+        // opens would have the launcher come up on whatever was selected
+        // yesterday.
+        root.modeStack = [];
+        root.selectionMemory = {};
+
         root.mode = modeId !== undefined && modeId !== "" ? modeId : root.baseMode;
         root.query = "";
         root.selectedIndex = 0;

@@ -300,6 +300,10 @@ Item {
             id: counter
 
             anchors.right: parent.right
+            // Held off the edge: the view's own padding is tuned to nest the
+            // indicator circle in the corner, which is tighter than a line of
+            // text wants to sit
+            anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
 
             visible: LauncherService.count > 0
@@ -307,17 +311,6 @@ Item {
             font.pixelSize: 10
             color: Qt.alpha(Config.foregroundColor, 0.4)
         }
-    }
-
-    // A hairline between the input and the list, so the two read as separate
-    // things without spending vertical room on a gap wide enough to do it
-    Rectangle {
-        anchors.top: inputRow.bottom
-        anchors.topMargin: Math.round(Config.launcherListGap / 2)
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 1
-        color: Qt.alpha(Config.foregroundColor, 0.08)
     }
 
     // ---- the list -------------------------------------------------------
@@ -433,7 +426,13 @@ Item {
     function handleKey(event) {
         switch (event.key) {
         case Qt.Key_Escape:
-            IslandService.closeLauncher();
+            // Escape is "back", not "close". It only closes once there is
+            // nothing left to go back to — and even then, closing means
+            // handing the pill back to the island when the island was already
+            // up before the launcher opened (see IslandService.closeLauncher).
+            IslandService.interact();
+            if (!LauncherService.goBack())
+                IslandService.closeLauncher();
             break;
 
         case Qt.Key_Return:
@@ -463,10 +462,15 @@ Item {
             break;
 
         case Qt.Key_Backspace:
-            // Only on an empty field, and only when there is a mode to leave.
-            // Anywhere else it is an ordinary backspace, so it must fall
-            // through to the TextInput unaccepted.
-            if (input.text !== "" || !LauncherService.leaveMode())
+            // Only on an empty field, and only when there is somewhere to go
+            // back to. Anywhere else it is an ordinary backspace, so it must
+            // fall through to the TextInput unaccepted.
+            //
+            // Unlike Escape this stops at the launcher's own root: Backspace
+            // steps back through the modes but never closes the launcher,
+            // because deleting your way out of the thing you are typing in is
+            // not what the key means.
+            if (input.text !== "" || !LauncherService.goBack())
                 return;
 
             IslandService.interact();

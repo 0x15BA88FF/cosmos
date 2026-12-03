@@ -73,6 +73,15 @@ Singleton {
     // LauncherService; this is only which surface the island is showing.
     property bool launcherOpen: false
 
+    // Whether opening the launcher is what put the island on screen.
+    //
+    // It decides what closing the launcher means, and the two cases are
+    // genuinely different: a launcher opened by a keybind over nothing *is*
+    // the island, so leaving it leaves the island; a launcher opened from an
+    // island that was already up is one view of it, so leaving it hands the
+    // pill back rather than taking the island away with it.
+    property bool launcherOpenedIsland: false
+
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
 
@@ -309,6 +318,16 @@ Singleton {
     // island, because a launcher that does not have the keyboard is a text
     // field that silently drops what you type into the window behind it.
     function openLauncher(modeId, fromKeyboard) {
+        // Answered once, when the launcher actually opens: re-opening it into
+        // another mode while it is already up (the `launcher mode` IPC) must
+        // not re-answer it, or a launcher that *did* put the island on screen
+        // would start believing it had been opened from one and refuse to take
+        // the island away again on the way out.
+        //
+        // Read before commit(), which may call show() and make it true.
+        if (!root.launcherOpen)
+            root.launcherOpenedIsland = !root.shown;
+
         // Commit first: it may call show(), and show() clears a stale
         // launcherOpen through applyPendingReset(). Setting the flag before
         // that would clear the open we are in the middle of performing.
@@ -325,20 +344,32 @@ Singleton {
         interact();
     }
 
-    // Escape, or triggering the bind again. Closes the island with it: the
-    // launcher is the reason the island is up, so leaving the launcher open on
-    // a bare island would strand it on a view nobody asked for.
+    // Leave the launcher. Where that lands depends on where it came from —
+    // see launcherOpenedIsland.
     function closeLauncher() {
         if (!root.launcherOpen)
             return;
 
-        // launcherOpen is deliberately *not* cleared here. It stays set
-        // through the close fade so the launcher fades out as itself, and
+        // The launcher put the island on screen, so leaving it takes the
+        // island with it.
+        //
+        // launcherOpen is deliberately *not* cleared on this path. It stays
+        // set through the close fade so the launcher fades out as itself, and
         // resetView clears it once the animation is over — the same trick
         // mediaExpanded uses, and for the same reason: clearing it now would
         // swap the default view's indicators in under a pill that is still
         // visibly a launcher.
-        hide();
+        if (root.launcherOpenedIsland) {
+            hide();
+            return;
+        }
+
+        // The island was already up. Hand the pill back to the view it was
+        // showing: clearing the flag drops `view` through to views[viewIndex],
+        // which is still where the user left it, and the overlay cross-fades
+        // out exactly as the status view does.
+        root.launcherOpen = false;
+        root.interact();
     }
 
     function toggleLauncher(modeId) {
@@ -502,13 +533,14 @@ Singleton {
     // close the island instead. Scrolling and Escape both use this, so the
     // submenus no longer need their own back buttons
     function back() {
-        // The launcher's own levels: a mode backs out to the mode list, the
-        // mode list backs out of the launcher entirely. This is what the
-        // launcher's Backspace-on-empty does, exposed for the IPC `back` so a
-        // script can walk the same levels; the keyboard reaches it through
-        // LauncherView directly, since the launcher holds the keys itself.
+        // The launcher's own levels: back retraces the modes it was entered
+        // through, and once that trail is empty it leaves the launcher —
+        // handing the pill back to the island, or closing, per
+        // closeLauncher(). The keyboard reaches the same two steps through
+        // LauncherView, since the launcher holds its own keys; this is the
+        // path for the IPC `back` and the scroll gesture.
         if (root.launcherOpen) {
-            if (LauncherService.leaveMode()) {
+            if (LauncherService.goBack()) {
                 root.interact();
                 return true;
             }

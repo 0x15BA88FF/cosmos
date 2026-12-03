@@ -691,7 +691,35 @@ backs out one level or closes. Focus is remembered per context in `focusMemory`,
 `LauncherView` holds the keyboard itself, and that makes it the exception to everything above.
 `activeViewRoot()` returns `null` while it is open, so there is no ring to walk; the launcher's
 own `TextInput` owns focus and handles Up/Down (its list), Enter (activate), Tab/Shift+Tab (cycle
-modes), Backspace-on-empty (leave the mode) and Escape (close).
+modes), and Backspace/Escape (back — see below).
+
+#### Escape means *back*, never *close*
+
+**The rule: Escape goes back one level whenever there is a level to go back to, and only closes
+when there is not.** It holds for the whole island, and the launcher is where it has the most
+levels. Anything added to the launcher later must keep it.
+
+The levels, innermost first:
+
+1. **A mode entered from another mode** → back to the mode it was entered from.
+   `LauncherService.modeStack` records this. *Every* mode change pushes, Tab included, so back
+   retraces the route actually taken rather than jumping somewhere the user never was. A mode
+   opened directly (Super+Space straight into Apps) has no trail, so it is already at the root.
+2. **The launcher at its root, over an island that was already open** → the launcher closes and
+   the pill is handed back to the view the island was showing. It does *not* take the island with
+   it.
+3. **The launcher at its root, having opened the island itself** → the island closes.
+
+`IslandService.launcherOpenedIsland` is what distinguishes 2 from 3, recorded at open time
+(before `commit()`, which would otherwise have already made the island visible).
+
+Backspace-on-empty walks the same `goBack()`, deliberately — two keys that both mean "back" must
+not disagree about where back is. It stops at step 1 though: it never closes the launcher, because
+deleting your way out of the field you are typing in is not what the key means.
+
+Selection survives all of this. `LauncherService.selectionMemory` keeps the selected row per mode
+for the life of one launcher session, so moving between modes and coming back does not reset it;
+`reset()` clears it on open, so a fresh launcher starts at the top.
 
 Two consequences worth knowing before touching island focus:
 
