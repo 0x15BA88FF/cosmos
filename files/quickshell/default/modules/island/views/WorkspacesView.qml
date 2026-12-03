@@ -1,4 +1,3 @@
-import Quickshell
 import QtQuick
 
 import "../../common"
@@ -23,14 +22,13 @@ Item {
         spacing: 2
 
         // Overview button: opens the launcher for now, overview
-        // functionality comes later
+        // functionality comes later. On the base view, since from the
+        // workspaces row what is wanted next is as likely to be a window or an
+        // action as an application
         IconButton {
             icon: "layout-grid"
 
-            onClicked: {
-                IslandService.interact();
-                Quickshell.execDetached(["qs", "ipc", "-t", "launcher"]);
-            }
+            onClicked: IslandService.openLauncher("", false)
 
             Tooltip { text: "Overview" }
         }

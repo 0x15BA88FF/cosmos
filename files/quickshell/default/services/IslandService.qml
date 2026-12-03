@@ -64,6 +64,15 @@ Singleton {
     // It is entered only through the compact system-status indicator.
     property bool statusOpen: false
 
+    // The omni launcher owns the pill while it is open: the island morphs into
+    // it and back. Like statusOpen it is not a cycle view — it is entered
+    // deliberately (Super tap, Super+Space, the launcher button) and never
+    // arrived at by scrolling.
+    //
+    // What is *inside* the launcher — mode, query, selection — belongs to
+    // LauncherService; this is only which surface the island is showing.
+    property bool launcherOpen: false
+
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
 
@@ -100,6 +109,12 @@ Singleton {
     readonly property var views: ["default", "workspaces", "applications", "actions"]
 
     readonly property string view: {
+        // The launcher outranks everything, peeks included. It holds the
+        // keyboard and the user is typing into it, so a workspace switch or an
+        // arriving notification must not pull the surface out from under them
+        // mid-word — which is exactly what a peek does to every other view.
+        if (root.launcherOpen)
+            return "launcher";
         if (peeked !== "")
             return peeked;
         if (root.statusOpen)
@@ -257,8 +272,13 @@ Singleton {
 
         // A fresh open from hidden starts compact; committing while already
         // shown keeps an expanded media card open
-        if (!root.shown)
+        if (!root.shown) {
             root.mediaExpanded = false;
+            // Same reasoning, and it also collects a launcherOpen that the
+            // resetView timer above was about to clear — stopping that timer
+            // is what would otherwise leave the flag set into the next open
+            root.launcherOpen = false;
+        }
     }
 
     // Super+I. A committed island closes; anything else — hidden, hovered
@@ -275,6 +295,57 @@ Singleton {
             root.show();
         root.statusOpen = true;
         root.interact();
+    }
+
+    // ---- the omni launcher ----------------------------------------------
+
+    // Open the launcher, morphing the island into it. `modeId` is the mode to
+    // start in — omitted or "" means the base view, which lists the modes.
+    //
+    // `fromKeyboard` picks the focus policy exactly as commit() does: a
+    // keybind has no click to grant focus so it must take the keyboard
+    // outright, while the launcher button was itself clicked on an island that
+    // already holds focus. It matters more here than anywhere else in the
+    // island, because a launcher that does not have the keyboard is a text
+    // field that silently drops what you type into the window behind it.
+    function openLauncher(modeId, fromKeyboard) {
+        // Commit first: it may call show(), and show() clears a stale
+        // launcherOpen through applyPendingReset(). Setting the flag before
+        // that would clear the open we are in the middle of performing.
+        commit(fromKeyboard !== false);
+
+        // One surface owns the pill. The launcher is taking it, so anything
+        // else holding it has to let go.
+        root.mediaExpanded = false;
+        root.statusOpen = false;
+        NotificationService.closeSurfaces();
+
+        LauncherService.reset(modeId);
+        root.launcherOpen = true;
+        interact();
+    }
+
+    // Escape, or triggering the bind again. Closes the island with it: the
+    // launcher is the reason the island is up, so leaving the launcher open on
+    // a bare island would strand it on a view nobody asked for.
+    function closeLauncher() {
+        if (!root.launcherOpen)
+            return;
+
+        // launcherOpen is deliberately *not* cleared here. It stays set
+        // through the close fade so the launcher fades out as itself, and
+        // resetView clears it once the animation is over — the same trick
+        // mediaExpanded uses, and for the same reason: clearing it now would
+        // swap the default view's indicators in under a pill that is still
+        // visibly a launcher.
+        hide();
+    }
+
+    function toggleLauncher(modeId) {
+        if (root.launcherOpen)
+            closeLauncher();
+        else
+            openLauncher(modeId, true);
     }
 
     // Morph the pill into the expanded media card; opening from hidden goes
@@ -367,6 +438,11 @@ Singleton {
         if (!shown)
             return;
 
+        // The launcher is modal over the views: cycling out of a field you are
+        // typing into is never what was meant
+        if (root.launcherOpen)
+            return;
+
         // The expanded media card is a state of the pill, not a cycle view:
         // the first cycle input folds it back to the compact pill
         if (root.mediaExpanded) {
@@ -390,6 +466,10 @@ Singleton {
     // island hides. Counts the peeked view as the current position, like cycle
     function cycleUp() {
         if (!shown)
+            return;
+
+        // See cycle()
+        if (root.launcherOpen)
             return;
 
         if (root.mediaExpanded) {
@@ -422,6 +502,21 @@ Singleton {
     // close the island instead. Scrolling and Escape both use this, so the
     // submenus no longer need their own back buttons
     function back() {
+        // The launcher's own levels: a mode backs out to the mode list, the
+        // mode list backs out of the launcher entirely. This is what the
+        // launcher's Backspace-on-empty does, exposed for the IPC `back` so a
+        // script can walk the same levels; the keyboard reaches it through
+        // LauncherView directly, since the launcher holds the keys itself.
+        if (root.launcherOpen) {
+            if (LauncherService.leaveMode()) {
+                root.interact();
+                return true;
+            }
+
+            root.closeLauncher();
+            return true;
+        }
+
         if (NotificationService.panelOpen) {
             // The same close the centre's own button performs, so backing out
             // of it means one thing however you do it: to the island if that
@@ -499,6 +594,13 @@ Singleton {
     // anything outside the list (e.g. "agent") is not peekable
     function peek(name, ms) {
         if (!views.includes(name))
+            return;
+
+        // The launcher outranks a peek in the view chain anyway, so a peek
+        // taken while it is open would be invisible — and then surface the
+        // moment the launcher closed, leaving the island on a view the user
+        // never asked for. Drop it instead.
+        if (root.launcherOpen)
             return;
 
         // A peek that auto-shows the island applies the view swap while the
@@ -627,6 +729,8 @@ Singleton {
             // The expanded card stays through the close fade so the pill
             // fades as one shape, then parks compact for the next open
             root.mediaExpanded = false;
+            // The launcher likewise — see closeLauncher()
+            root.launcherOpen = false;
         }
     }
 

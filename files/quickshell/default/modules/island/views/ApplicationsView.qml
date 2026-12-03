@@ -1,4 +1,3 @@
-import Quickshell
 import Quickshell.Widgets
 import Quickshell.Services.SystemTray
 import QtQuick
@@ -37,14 +36,17 @@ Row {
         entry.execute();
     }
 
-    // Launcher button: circle with a bg holding the grid icon
+    // Launcher button: circle with a bg holding the grid icon.
+    //
+    // Opens the launcher in the island this button is sitting in, rather than
+    // shelling out to `qs ipc -t launcher` to raise a separate window as it
+    // used to. Pointer-first: the click that got here is what the compositor
+    // granted focus for, so the text field has the keyboard without the island
+    // having to take it
     IconButton {
         icon: "layout-grid-circles"
 
-        onClicked: {
-            IslandService.interact();
-            Quickshell.execDetached(["qs", "ipc", "-t", "launcher"]);
-        }
+        onClicked: IslandService.openLauncher("apps", false)
 
         Tooltip { text: "Launcher" }
     }

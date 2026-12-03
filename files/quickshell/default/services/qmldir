@@ -1,5 +1,6 @@
 singleton ClockService 1.0 ClockService.qml
 singleton IslandService 1.0 IslandService.qml
+singleton LauncherService 1.0 LauncherService.qml
 singleton WorkspacesService 1.0 WorkspacesService.qml
 singleton NetworkService 1.0 NetworkService.qml
 singleton BluetoothService 1.0 BluetoothService.qml

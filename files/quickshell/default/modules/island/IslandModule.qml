@@ -30,17 +30,20 @@ PanelWindow {
     readonly property real activeSlotHeight: Math.max(
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
-        actionsSlot.targetHeight, speechSlot.targetHeight)
+        actionsSlot.targetHeight, speechSlot.targetHeight,
+        launcherSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
-        actionsSlot.targetWidth, speechSlot.targetWidth)
+        actionsSlot.targetWidth, speechSlot.targetWidth,
+        launcherSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
-        actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding)
+        actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding,
+        launcherSlot.targetHorizontalPadding)
 
     // Falls back to the compact pill while no slot is active, which happens
     // for a frame during startup and whenever a notification surface owns
@@ -72,9 +75,17 @@ PanelWindow {
     // this max, so it never triggers a surface resize (and its jolt) at all.
     // The centre is the only notification surface the pill ever becomes; the
     // toasts float below the island and get their own term in implicitHeight.
+    // The launcher's term is Config.launcherMaxHeight — a full eight rows —
+    // and not its current height, deliberately. Typing changes the row count
+    // on nearly every keystroke, so a term that tracked the live height would
+    // resize the layer surface per keystroke (DI-003). Reserving the maximum
+    // once means the pill morphs inside room it already has. (The notification
+    // centre's 660 currently dominates this, so in practice the reservation
+    // does not move at all; the term is here so that stays true if the centre
+    // ever gets shorter.)
     readonly property real maxPillHeight:
         Math.max(compactPillHeight, statusPillHeight, mediaView.implicitHeight,
-                 Config.notificationPanelHeight)
+                 Config.notificationPanelHeight, Config.launcherMaxHeight)
     // NOTE: shadowRoom and statusTooltipRoom are deliberately *not* combined
     // into one reservation any more — see implicitHeight below.
 
@@ -115,6 +126,23 @@ PanelWindow {
     // widens the pill and never forces the island open (DI-041). Everything
     // guarded by this flag is about the centre only.
     readonly property bool notificationOpen: NotificationService.panelOpen
+
+    // Whether the pill is currently a *panel* rather than a capsule, i.e.
+    // whether it wears a fixed corner radius instead of half its own height.
+    //
+    // Two surfaces are panels now: the notification centre and the launcher.
+    // Both are tall enough that a capsule radius (half the height) would round
+    // them into an oval, which is the problem the cornerMorph machinery below
+    // exists to solve — so the launcher joins it rather than getting its own
+    // copy of it.
+    readonly property bool panelShape:
+        island.notificationOpen || IslandService.launcherOpen
+
+    // The corner the current panel wants. The two agree today (both 20), and
+    // they are still read separately: they are different surfaces' metrics and
+    // nothing should make one quietly follow the other.
+    readonly property real panelCorner: island.notificationOpen
+        ? Config.notificationRadius : Config.launcherRadius
 
     // The notification centre lives in the pill (declared later in this
     // file); the id still resolves document-wide, but guard against it being
@@ -234,7 +262,20 @@ PanelWindow {
     //
     // It becomes true either because the island asked for Exclusive focus
     // (Super+I), or because the user clicked it while it held OnDemand focus.
-    readonly property bool keyboardActive: keyHandler.activeFocus
+    //
+    // The launcher's text field counts too, and has to. This reads "does this
+    // surface have the keyboard", and the honest answer is yes whichever item
+    // inside it holds focus — but `keyHandler` is only one of them, and it
+    // *loses* Qt focus to the field the moment the launcher opens. Reading
+    // keyHandler alone, the island would conclude it had lost the keyboard
+    // while the user was typing into it: it would blank the selection ring
+    // (harmless) and then start the focusRegain cycle below, which asserts
+    // Exclusive focus and never steps back down — and Exclusive suppresses
+    // pointer delivery for the whole client, so clicking a launcher row would
+    // stop working. The ring's own emptiness is handled where it belongs, in
+    // activeViewRoot(), which has no targets to walk while the launcher is up.
+    readonly property bool keyboardActive:
+        keyHandler.activeFocus || launcherView.inputFocused
 
     // A committed island wants the keyboard, however it was opened. The
     // keyboardFirst distinction only decides whether focus has to be *taken*
@@ -342,7 +383,13 @@ PanelWindow {
     onKeyboardActiveChanged: {
         if (keyboardActive) {
             refreshSelection(true);
-            Qt.callLater(function() { keyHandler.forceActiveFocus(); });
+
+            // Not while the launcher owns the keyboard: taking focus back to
+            // keyHandler here would pull it out of the text field on the very
+            // frame the launcher opened, and every keystroke after that would
+            // be read as island navigation instead of text
+            if (!IslandService.launcherOpen)
+                Qt.callLater(function() { keyHandler.forceActiveFocus(); });
 
             focusRegain.stop();
 
@@ -392,6 +439,14 @@ PanelWindow {
         // A notification surface replaces the cycled view while it is up, so
         // there is no keyboard ring to walk on the hidden content
         if (island.notificationOpen)
+            return null;
+
+        // The launcher takes keystrokes as text and drives its own selection,
+        // so there is no ring here either: Up/Down move its list, not a ring,
+        // and the keys never reach island.handleKey while its field has focus.
+        // Returning null is what keeps the ring from drawing itself over a row
+        // it does not control.
+        if (IslandService.launcherOpen)
             return null;
 
         // The expanded media card replaces the cycled view while it is open,
@@ -668,6 +723,14 @@ PanelWindow {
         if (!keyboardActive)
             return;
 
+        // The launcher handles its own keys, in LauncherView. It normally
+        // never gets this far — its text field holds focus, so keyHandler sees
+        // nothing — but if focus ever landed back here with the launcher still
+        // up, the island's navigation would be driving a surface that is not
+        // showing a ring: Up/Down would silently cycle views behind it.
+        if (IslandService.launcherOpen)
+            return;
+
         switch (event.key) {
         case Qt.Key_Left:
             moveSelection(-1);
@@ -916,6 +979,44 @@ PanelWindow {
         function activeView(): string { return IslandService.view; }
     }
 
+    // The omni launcher. Its own target rather than more functions on `island`
+    // because it is what the keybinds call, and `launcher toggle` is the name
+    // they have always called — the separate launcher window this replaced
+    // owned the same target, so the binds did not have to change names when
+    // the launcher moved inside the island.
+    IpcHandler {
+        target: "launcher"
+
+        // Tap Super: the base view, which lists the modes
+        function toggle(): void { IslandService.toggleLauncher(""); }
+        // Super+Space: straight into Apps
+        function toggleApps(): void { IslandService.toggleLauncher("apps"); }
+
+        function open(): void { IslandService.openLauncher("", true); }
+        function close(): void { IslandService.closeLauncher(); }
+
+        // Open directly into a named mode, for scripting and for a future
+        // bind per mode. An unknown name falls back to the base view.
+        function mode(name: string): void {
+            IslandService.openLauncher(
+                LauncherService.modeById(name) !== null ? name : "", true);
+        }
+
+        function state(): string {
+            return JSON.stringify({
+                open: IslandService.launcherOpen,
+                mode: LauncherService.mode,
+                query: LauncherService.query,
+                selected: LauncherService.selectedIndex,
+                count: LauncherService.count,
+                window: LauncherService.windowStart,
+                modeReady: LauncherService.modeReady,
+                inputFocused: launcherView.inputFocused,
+                keyboardActive: island.keyboardActive
+            });
+        }
+    }
+
     // Runtime introspection over IPC. Read-only, and deliberately not an Item
     // so it can never take part in input delivery — see IslandDebug.qml
     IslandDebug {
@@ -976,7 +1077,22 @@ PanelWindow {
             keyboard: {
                 active: island.keyboardActive,
                 selected: island.selectedIndex,
-                targets: island.keyboardItems.length
+                targets: island.keyboardItems.length,
+                // Which item inside the island holds Qt focus. The two are
+                // mutually exclusive, and telling them apart is the whole
+                // question when the launcher appears to be dropping keys
+                focus: launcherView.inputFocused ? "launcherInput"
+                     : keyHandler.activeFocus ? "keyHandler" : "none"
+            },
+            launcher: {
+                open: IslandService.launcherOpen,
+                mode: LauncherService.mode,
+                query: LauncherService.query,
+                count: LauncherService.count,
+                selected: LauncherService.selectedIndex,
+                window: LauncherService.windowStart,
+                panelShape: island.panelShape,
+                cornerMorph: Math.round(pill.cornerMorph * 100) / 100
             },
             notchVisible: island.notchVisible,
             tooltip: {
@@ -1012,13 +1128,15 @@ PanelWindow {
                 default: defaultSlot.distance, status: statusSlot.distance,
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
-                actions: actionsSlot.distance, speech: speechSlot.distance
+                actions: actionsSlot.distance, speech: speechSlot.distance,
+                launcher: launcherSlot.distance
             },
             slotShown: {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
-                actions: actionsSlot.shown, speech: speechSlot.shown
+                actions: actionsSlot.shown, speech: speechSlot.shown,
+                launcher: launcherSlot.shown
             },
             activeSlot: {
                 width: island.activeSlotWidth,
@@ -1136,6 +1254,30 @@ PanelWindow {
             // again once the swap has faded through, since the incoming
             // surface is not collectable while it is still at opacity 0
             // (see selectionSettle)
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive)
+                    island.refreshSelection(true);
+            });
+        }
+
+        function onLauncherOpenChanged() {
+            // Focus has to be handed back. The launcher's text field takes Qt
+            // focus from keyHandler when it opens, and nothing gives it back
+            // on the way out: keyboardActive stays true across the whole
+            // transition (it counts the field too), so onKeyboardActiveChanged
+            // never fires and never re-focuses keyHandler. Without this the
+            // island keeps the compositor's keyboard focus but has no focus
+            // item inside it, and the ring stays dead until something else
+            // nudges it.
+            if (!IslandService.launcherOpen)
+                Qt.callLater(function() { keyHandler.forceActiveFocus(); });
+
+            // The target list swaps between the launcher (which has no ring)
+            // and whichever view is underneath, so restart the walk — and
+            // again once the swap has faded through, since the incoming slot
+            // is not collectable while it is still at opacity 0
             selectionSettle.restart();
 
             Qt.callLater(function() {
@@ -1316,7 +1458,13 @@ PanelWindow {
                 // gap between cards used to fall through to here and be read
                 // as an empty-space click, which dismissed the island — so
                 // most of the notification centre closed it (DI-036).
-                if (island.notificationOpen) {
+                //
+                // The launcher is the same shape of problem: its padding and
+                // the space beside a short row are its own background, and a
+                // click there must not throw away what has been typed. It also
+                // carries its own TapHandler so most of this never reaches
+                // here, but the contract is stated in both places.
+                if (island.notificationOpen || IslandService.launcherOpen) {
                     IslandService.interact();
                     return;
                 }
@@ -1351,6 +1499,13 @@ PanelWindow {
                 // closing itself under the cursor (DI-036), so scrolling over
                 // a notification surface does nothing here by design.
                 if (island.notificationOpen)
+                    return;
+
+                // The launcher scrolls its own result list and consumes the
+                // wheel to do it, so this normally sees nothing while it is
+                // open. Guarded anyway: a wheel event that slipped past would
+                // cycle the view out from under a half-typed query.
+                if (IslandService.launcherOpen)
                     return;
 
                 const dy = wheel.pixelDelta.y !== 0
@@ -1432,10 +1587,17 @@ PanelWindow {
         // otherwise the visible slot and the focus/click targets disagree
         // while a notification or workspace switch peeks over the status,
         // speech or recording view.
-        readonly property bool overlayActive: IslandService.peeked === ""
-            && (IslandService.statusOpen
-                || IslandService.heldOpen
-                || IslandService.recordingView !== "")
+        //
+        // The launcher is the exception that outranks the peek, matching the
+        // view chain in IslandService: a peek must not show through a surface
+        // the user is typing into. (IslandService.peek() drops peeks taken
+        // while it is open, so this is belt and braces for one already in
+        // flight.)
+        readonly property bool overlayActive: IslandService.launcherOpen
+            || (IslandService.peeked === ""
+                && (IslandService.statusOpen
+                    || IslandService.heldOpen
+                    || IslandService.recordingView !== ""))
 
         // Signed conveyor distance, in cycle steps, for slots that are
         // actually riding the conveyor: 0 for the active view, up to
@@ -1578,16 +1740,17 @@ PanelWindow {
         // Always exactly half the height in the compact and media states.
         readonly property real capsuleRadius: height / 2
 
-        // The notification centre is a panel, not a capsule, but its radius
-        // still tracks the pill's own live (animated) size rather than
-        // snapping straight to the panel's fixed corner radius: while the
-        // pill is still short the capsule radius wins out, and once it grows
-        // past twice the panel radius the corner settles there.
+        // A panel surface (the notification centre, the launcher) is not a
+        // capsule, but its radius still tracks the pill's own live (animated)
+        // size rather than snapping straight to the panel's fixed corner
+        // radius: while the pill is still short the capsule radius wins out,
+        // and once it grows past twice the panel radius the corner settles
+        // there.
         readonly property real panelRadius:
-            Math.min(Config.notificationRadius, height / 2, width / 2)
+            Math.min(island.panelCorner, height / 2, width / 2)
 
         // 1 while the pill wears the panel's corner, 0 while it wears its
-        // own. Driven imperatively rather than bound to notificationOpen
+        // own. Driven imperatively rather than bound to panelShape
         // because the two directions are deliberately *not* symmetric:
         //
         //  - Opening snaps it over. The pill is compact-height when the morph
@@ -1611,11 +1774,11 @@ PanelWindow {
         Connections {
             target: island
 
-            function onNotificationOpenChanged() {
+            function onPanelShapeChanged() {
                 cornerHold.stop();
                 cornerRelease.stop();
 
-                if (island.notificationOpen)
+                if (island.panelShape)
                     pill.cornerMorph = 1;
                 else
                     cornerHold.restart();
@@ -1628,9 +1791,9 @@ PanelWindow {
             interval: Config.durationCornerHold
             repeat: false
 
-            // Guarded: the centre can be reopened inside the hold, in which
-            // case the corner it is holding is the one it should keep
-            onTriggered: if (!island.notificationOpen) cornerRelease.restart()
+            // Guarded: a panel surface can be reopened inside the hold, in
+            // which case the corner it is holding is the one it should keep
+            onTriggered: if (!island.panelShape) cornerRelease.restart()
         }
 
         NumberAnimation {
@@ -1889,6 +2052,29 @@ PanelWindow {
 
                 SpeechView {
                     id: speechView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // The omni launcher. An overlay, out of the scroll cycle: it is
+            // entered deliberately and is modal over the views while it is up.
+            //
+            // It declares all three metrics, so the pill takes its size and
+            // padding from the launcher itself and the panel needs no special
+            // case for it (DI-017). The launcher's own content height changes
+            // as the result list grows and shrinks, which is what makes the
+            // island morph while you type — inside height the window already
+            // reserved, see maxPillHeight.
+            ViewSlot {
+                id: launcherSlot
+                viewName: "launcher"
+                implicitWidth: launcherView.implicitWidth
+                contentHeight: launcherView.implicitHeight
+                horizontalPadding: launcherView.horizontalPadding
+                verticalPadding: launcherView.verticalPadding
+
+                LauncherView {
+                    id: launcherView
                     anchors.centerIn: parent
                 }
             }

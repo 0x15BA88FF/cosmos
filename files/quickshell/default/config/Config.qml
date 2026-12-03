@@ -132,6 +132,53 @@ Singleton {
   // background that the two corners never meet.)
   readonly property int notificationImageRadius: 8
 
+  // ---- omni launcher -------------------------------------------------
+  //
+  // The launcher is a surface *inside* the island: the pill morphs into it and
+  // back, so these are the metrics of that surface, not of a window.
+  //
+  // It stays deliberately small. The row cap is what keeps it from becoming a
+  // panel: eight rows is enough to recognise what you are looking for without
+  // the island growing into a list you have to read. Anything past eight
+  // scrolls.
+  readonly property int launcherRowHeight: 40
+  readonly property int launcherMaxRows: 8
+  readonly property int launcherRowSpacing: 2
+  readonly property int launcherPadding: 10
+  readonly property int launcherInputHeight: 34
+
+  // A row's internals. These are shared rather than local to the row because
+  // the view measures the rows to size the island (see LauncherView.rowsWidth)
+  // and a measurement taken against different numbers than the layout uses is
+  // a measurement that is wrong.
+  readonly property int launcherRowInset: 8
+  readonly property int launcherRowGap: 10
+  readonly property int launcherIconSize: 24
+  readonly property int launcherBadgeSize: 20
+  // Gap between the input row and the result list
+  readonly property int launcherListGap: 6
+
+  // Width bounds. The launcher grows with its content between these, so a
+  // short mode list is narrow and a long app name widens it — but only as far
+  // as it has to. The maximum stays under IslandModule.maxWidth (640) so the
+  // layer surface's own width never has to change.
+  readonly property int launcherMinWidth: 380
+  readonly property int launcherMaxWidth: 520
+
+  // A panel corner rather than a capsule one, like the notification centre:
+  // the launcher is tall enough that a capsule would read as an oval
+  readonly property int launcherRadius: 20
+  readonly property int launcherRowRadius: 12
+
+  // The tallest the launcher can ever get, i.e. a full eight rows. The island
+  // reserves this in its window height so typing — which changes the row count
+  // on nearly every keystroke — morphs the pill inside room that was reserved
+  // once, instead of resizing the Wayland surface per keystroke (DI-003).
+  readonly property int launcherMaxHeight:
+      launcherPadding * 2 + launcherInputHeight + launcherListGap
+      + launcherMaxRows * launcherRowHeight
+      + (launcherMaxRows - 1) * launcherRowSpacing
+
   // How many arriving cards the pill stacks at once
   readonly property int notificationMaxToasts: 3
 
@@ -151,6 +198,12 @@ Singleton {
 
   // Volume OSD accent: the speaker icon and the bar's fill
   readonly property color purpleColor: "#8b7cf7"
+
+  // Two more accents, added for the launcher: each of its six modes carries
+  // its own, and the five above could not cover six modes without reusing
+  // dangerColor for something that is not a danger
+  readonly property color tealColor: "#2dd4bf"
+  readonly property color pinkColor: "#f472b6"
 
   // Battery alert thresholds as fractions of full charge
   readonly property real batteryLowLevel: 0.20

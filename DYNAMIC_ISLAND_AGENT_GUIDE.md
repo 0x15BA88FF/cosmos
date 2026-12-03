@@ -77,11 +77,12 @@ nothing else.
 ```
 files/quickshell/default/
 ├── shell.qml                  Scope: Wallpaper, FrameModule, IslandDim, IslandModule,
-│                              AlertsModule, LauncherModule  (order matters: IslandDim before
+│                              AlertsModule  (order matters: IslandDim before
 │                              IslandModule so the dim is created first)
 ├── config/Config.qml          Singleton: all shared sizes, colours, durations, pins
-├── services/                  25 singletons. State lives here, not in views.
+├── services/                  26 singletons. State lives here, not in views.
 │   ├── IslandService.qml      ** island visibility, view selection, pin, peek, idle **
+│   ├── LauncherService.qml    the omni launcher's mode registry, query, selection, results
 │   ├── AlertService.qml       alert registry + priority model + lifecycle
 │   ├── TooltipService.qml     the one active tooltip request (one cursor -> one tooltip)
 │   ├── RecorderService.qml    the island's capture session; owns the recording-view rule
@@ -96,7 +97,8 @@ files/quickshell/default/
     │   ├── IslandDebug.qml    read-only runtime introspection over IPC. See §9
     │   ├── OverlayLayer.qml   the one tooltip bubble, above the panel and outside its clip
     │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
-    │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out)
+    │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out),
+    │   │                      LauncherView + LauncherRow (the omni launcher)
     │   └── indicators/        the five compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
@@ -110,8 +112,13 @@ files/quickshell/default/
     │                          HoldToConfirmButton, Tooltip, TooltipRows, Gauge, GaugeLabel,
     │                          MetricGauge, LevelCard, StateCard
     ├── frame/FrameModule.qml  decorative screen border; `mask: Region {}` so it takes no input
-    ├── launcher/, wallpaper/  unrelated to the island
+    ├── wallpaper/             unrelated to the island
 ```
+
+`launcher/` is gone: the launcher used to be `LauncherModule.qml`, a full-screen window of its
+own with a dimmed backdrop and its own `launcher` IPC target. It is now a view inside the island
+(`views/LauncherView.qml`), so the island morphs into it rather than a second window appearing
+over everything. The IPC target kept its name, so the keybinds did not change.
 
 ### 2.2 — Inside `IslandModule.qml`
 
@@ -143,7 +150,7 @@ numbers are a guide, not a contract — re-grep if they look stale):
 - **`ViewSlot`** (`:1036`) — an inline `component`. One per view. Declares its metrics contract
   and its two axes (`cycleMember`/`overlayActive`/`shown`); translates by
   `distance * (pillHeight + padding)` only while it is actually riding the conveyor.
-- **`slotLayer`** (`:1349`) — holds the six `ViewSlot`s. Pinned to `island.pillHeight`, *not*
+- **`slotLayer`** (`:1349`) — holds the seven `ViewSlot`s. Pinned to `island.pillHeight`, *not*
   `anchors.fill`, so its content does not drift when the pill grows past it.
 - **`mediaView` / `notificationView`** — the other two surfaces, `anchors.fill: parent` on the
   pill, permanently instantiated. Each declares a readonly `active` property and binds
@@ -319,7 +326,7 @@ It checks `visible` and **not** `enabled`, deliberately: see §6 pitfall 1.
 
 ### Responding to content changes
 
-Views are never destroyed; all six `ViewSlot`s plus `MediaView` and `NotificationView` are
+Views are never destroyed; all seven `ViewSlot`s plus `MediaView` and `NotificationView` are
 instantiated at all times — only their visibility changes. "Switching views" moves them, fades them,
 and changes which one is `enabled` and `visible`. Content-driven sizes (the media card) propagate
 up through `implicitHeight` into the pill and, via `maxPillHeight`, into the window height. The
@@ -679,6 +686,33 @@ backs out one level or closes. Focus is remembered per context in `focusMemory`,
 
 `selectionRing` re-maps its target via `layoutTick`, because `mapToItem()` is not reactive.
 
+### The omni launcher is the one surface that takes keys as *text*
+
+`LauncherView` holds the keyboard itself, and that makes it the exception to everything above.
+`activeViewRoot()` returns `null` while it is open, so there is no ring to walk; the launcher's
+own `TextInput` owns focus and handles Up/Down (its list), Enter (activate), Tab/Shift+Tab (cycle
+modes), Backspace-on-empty (leave the mode) and Escape (close).
+
+Two consequences worth knowing before touching island focus:
+
+1. **`island.keyboardActive` is `keyHandler.activeFocus || launcherView.inputFocused`.** It has
+   to be. A focused text field takes Qt focus *away* from `keyHandler`, so reading `keyHandler`
+   alone the island would conclude it had lost the keyboard while the user was typing — and then
+   `focusRegain` asserts `Exclusive` focus and never steps down. `Exclusive` suppresses pointer
+   delivery client-wide (DI-005), so clicking a launcher row would stop working.
+2. **Focus has to be handed back.** Because `keyboardActive` stays true across the whole
+   transition, `onKeyboardActiveChanged` never fires on close and never re-focuses `keyHandler`.
+   `onLauncherOpenChanged` does it instead. Without it the island keeps the compositor's keyboard
+   focus but has no focus item inside it, and the ring stays dead.
+
+The launcher is also modal over the views: `IslandService.cycle()`/`cycleUp()`/`peek()` all
+early-return while it is open, and both the wheel handler and the empty-space click handler treat
+it the way they treat the notification centre — its background is content, not empty island space.
+
+It is a **panel-shaped** surface, so it shares the notification centre's corner machinery:
+`island.panelShape` is `notificationOpen || launcherOpen`, and `panelCorner` picks whose radius
+applies. A capsule radius on a 394px-tall pill is an oval.
+
 ### Backdrop
 
 `IslandDim` is a separate full-screen `PanelWindow` on `WlrLayer.Top`, mapped only while pinned,
@@ -1016,6 +1050,25 @@ quickshell -c default ipc call islandDebug bounds someObjectName
   not recreate the Wayland surface.
 - **No click injection exists in this environment.** `wtype` is keyboard-only and Hyprland exposes
   no click dispatcher, so click-path behaviour has to be checked by hand.
+- **The shell can be loaded in a headless compositor**, which is the way to check that a change
+  loads cleanly without putting a second island on the user's screen:
+
+  ```sh
+  WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 sway -d -c /tmp/empty.conf &
+  # sway names its own socket and announces it at INFO level (so -d is required):
+  #   "Running compositor on wayland display 'wayland-2'"
+  WAYLAND_DISPLAY=wayland-2 quickshell -p files/quickshell/default
+  ```
+
+  The island's IPC and `islandDebug` all work there. **Keystroke delivery does not**: sway grants
+  layer-shell `on_demand` keyboard focus only on a click, and a headless session has no pointer,
+  so the island loses the keyboard as soon as it steps down from `Exclusive` (see `focusSettled`).
+  Keyboard *behaviour* therefore has to be exercised through the services directly, or by hand on
+  a real session — do not conclude from a headless run that the island is dropping keys.
+- **A throwaway spec file is a cheap way to exercise a service.** `quickshell -p <file.qml>` runs
+  any single QML file, so a `Scope` with `Component.onCompleted` assertions against a service
+  singleton tests real code with no compositor interaction. Note that `DesktopEntries` populates
+  asynchronously — assert against it from a `Timer`, not `onCompleted`, or it is empty.
 
 ### Driving the island from a script
 
@@ -1025,6 +1078,11 @@ quickshell -c default ipc call islandDebug bounds someObjectName
 
 `openStatus`/`closeStatus` exist purely so the status view — otherwise reachable only by clicking
 the compact status indicator — is testable from a script, mirroring `expandMedia`/`collapseMedia`.
+
+`quickshell -c default ipc call launcher <fn>`: `toggle` (base view — what tapping Super calls),
+`toggleApps` (Super+Space), `open`, `close`, `mode <name>`, and `state`, which returns the
+launcher's mode, query, selection, row count, window offset and whether its field actually holds
+focus. `state` is the fastest answer to "why is the launcher not taking my keystrokes".
 
 The shell also has ~60 IPC targets including hardware simulators (`network-sim`, `bluetooth-sim`,
 `lid-sim`, `battery-sim`, `display-sim`, `critical-sim`) and one `alert-*` target per alert, which
