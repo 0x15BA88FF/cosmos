@@ -2,9 +2,16 @@ import Quickshell
 import Quickshell.Widgets
 import QtQuick
 
+import "../../config"
+
 // Desktop-entry icon: falls back to the generic executable icon when the
-// entry has no icon set or the icon name doesn't resolve, and to a "?"
-// placeholder when even the fallback can't load
+// entry has no icon set or the icon name doesn't resolve, and to the island's
+// own generic-application glyph when even that can't load.
+//
+// The last fallback used to be a "?" character, which read as an error rather
+// than as an application — and plenty of entries legitimately ship no icon, or
+// name one the current theme does not carry. A glyph in the island's own icon
+// style is the honest answer: "an application, no artwork".
 Item {
     id: root
 
@@ -17,7 +24,7 @@ Item {
         id: image
 
         source: Quickshell.iconPath(
-            root.entry.icon || "application-x-executable",
+            (root.entry && root.entry.icon) || "application-x-executable",
             "application-x-executable"
         )
         anchors.fill: parent
@@ -26,14 +33,15 @@ Item {
         asynchronous: true
     }
 
-    // Placeholder if even the fallback icon can't load
-    Text {
+    Icon {
         visible: !image.visible
-        anchors.fill: parent
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        font.pixelSize: 14
-        color: Qt.rgba(1, 1, 1, 0.4)
-        text: "?"
+        anchors.centerIn: parent
+        name: "app-window-mac"
+        size: Math.round(Math.min(root.width, root.height) * 0.75)
+        // Opaque colour, dimmed with opacity: Icon writes `color.toString()`
+        // into the SVG's stroke, and a colour with alpha stringifies as
+        // #AARRGGBB, which SVG does not read in that byte order
+        color: Config.foregroundColor
+        opacity: 0.5
     }
 }

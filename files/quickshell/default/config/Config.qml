@@ -144,8 +144,18 @@ Singleton {
   readonly property int launcherRowHeight: 40
   readonly property int launcherMaxRows: 8
   readonly property int launcherRowSpacing: 2
-  readonly property int launcherPadding: 10
-  readonly property int launcherInputHeight: 34
+
+  // The mode indicator is a circle in the launcher's top-left corner, and its
+  // curve is concentric with the panel's: an inset of `launcherPadding` plus
+  // its own radius comes to exactly launcherRadius, so the circle and the
+  // corner share a centre and the gap between them is even all the way round.
+  // Changing any of these three breaks that, so change them together.
+  readonly property int launcherIndicatorSize: 24
+  readonly property int launcherPadding: 8
+
+  // The input row is exactly as tall as the indicator. Anything taller leaves
+  // dead space above the circle and pushes it off the corner's centre.
+  readonly property int launcherInputHeight: launcherIndicatorSize
 
   // A row's internals. These are shared rather than local to the row because
   // the view measures the rows to size the island (see LauncherView.rowsWidth)
@@ -201,7 +211,12 @@ Singleton {
 
   // Two more accents, added for the launcher: each of its six modes carries
   // its own, and the five above could not cover six modes without reusing
-  // dangerColor for something that is not a danger
+  // dangerColor for something that is not a danger.
+  //
+  // A mode's accent is worn by exactly one thing — the indicator circle beside
+  // the launcher's input. Rows, selection, caret and text all stay monochrome,
+  // so entering a mode recolours one 24px circle and nothing else. The accent
+  // identifies the mode; it is not a theme.
   readonly property color tealColor: "#2dd4bf"
   readonly property color pinkColor: "#f472b6"
 

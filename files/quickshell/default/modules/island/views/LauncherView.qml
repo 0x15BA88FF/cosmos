@@ -93,7 +93,8 @@ Item {
     // and the count — so a launcher with no results yet is still a sensible
     // shape rather than snapping to the minimum
     readonly property real inputWidth:
-        badge.width + 8 + labelMetrics.advanceWidth(input.displayText + "MMMM")
+        Config.launcherIndicatorSize + 8
+        + labelMetrics.advanceWidth(input.displayText + "MMMM")
         + 8 + counter.width
 
     implicitWidth: Math.max(
@@ -160,64 +161,58 @@ Item {
         anchors.right: parent.right
         height: Config.launcherInputHeight
 
-        // The mode badge: the prefix you typed, swapped for the thing it
-        // meant. In a mode it carries that mode's icon, name and accent; on
-        // the base view it is the launcher's own mark, so the badge slot never
-        // appears or disappears and the input never shifts sideways when a
-        // mode is entered.
+        // The mode indicator: the prefix you typed, swapped for the thing it
+        // meant. A circle holding one icon, and the only thing in the launcher
+        // that wears the mode's accent.
+        //
+        // Its size is fixed, so entering a mode never shifts the input
+        // sideways — it recolours the circle and changes the glyph. On the base
+        // view it is the launcher's own mark in neutral grey, so the slot is
+        // never empty and nothing moves when a mode is entered or left.
+        //
+        // Geometry: the circle nests into the panel's top-left corner
+        // concentrically. The view is inset by `launcherPadding` on every side
+        // (declared at its ViewSlot), so the circle's centre sits
+        // `launcherPadding + launcherIndicatorSize / 2` from both edges — which
+        // Config keeps equal to `launcherRadius`. Same centre as the corner, so
+        // the gap between the circle and the corner is even all the way round.
+        // `launcherInputHeight` equals the circle's diameter for the same
+        // reason: a taller row would leave dead space above it.
         Rectangle {
-            id: badge
+            id: indicator
 
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
 
             readonly property bool inMode: root.mode !== null
 
-            width: badgeRow.implicitWidth + 14
-            height: 22
-            radius: 7
-            color: badge.inMode
-                ? Qt.alpha(root.accent, 0.22)
+            width: Config.launcherIndicatorSize
+            height: Config.launcherIndicatorSize
+            radius: width / 2
+            color: indicator.inMode
+                ? Qt.alpha(root.accent, 0.25)
                 : Qt.alpha(Config.foregroundColor, 0.10)
 
             Behavior on color {
                 ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
             }
 
-            // Deliberately no `Behavior on width`: the badge's width feeds
-            // this view's implicitWidth, which the pill animates. Animating it
-            // here too would have two animations driving the same morph at
-            // different rates. The badge snaps, the island glides — which is
-            // the island's existing idiom for content inside a morphing panel.
-
-            Row {
-                id: badgeRow
-
+            // Opaque colours only — see the note on the row icons in
+            // LauncherRow. The accent is already opaque; the neutral case uses
+            // `opacity` rather than an alpha colour.
+            Icon {
                 anchors.centerIn: parent
-                spacing: 5
-
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: badge.inMode ? root.mode.icon : "layout-grid-circles"
-                    size: 13
-                    color: badge.inMode ? root.accent : Qt.alpha(Config.foregroundColor, 0.7)
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: badge.inMode
-                    text: badge.inMode ? root.mode.name : ""
-                    font.pixelSize: 11
-                    font.bold: true
-                    color: root.accent
-                }
+                name: indicator.inMode ? root.mode.icon : "layout-grid-circles"
+                size: 14
+                color: indicator.inMode ? root.accent : Config.foregroundColor
+                opacity: indicator.inMode ? 1 : 0.7
             }
         }
 
         TextInput {
             id: input
 
-            anchors.left: badge.right
+            anchors.left: indicator.right
             anchors.leftMargin: 8
             anchors.right: counter.left
             anchors.rightMargin: 8
@@ -225,7 +220,7 @@ Item {
 
             font.pixelSize: 13
             color: Config.foregroundColor
-            selectionColor: Qt.alpha(root.accent, 0.4)
+            selectionColor: Qt.alpha(Config.foregroundColor, 0.3)
             selectedTextColor: Config.foregroundColor
             selectByMouse: true
             clip: true
@@ -260,13 +255,11 @@ Item {
                 }
             }
 
-            // A caret in the mode's accent, so the one part of the launcher
-            // that is always moving is also the part that says which mode you
-            // are in
+            // Monochrome, like everything else that is not the indicator
             cursorDelegate: Rectangle {
                 width: 2
                 radius: 1
-                color: root.accent
+                color: Config.foregroundColor
 
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
@@ -372,11 +365,13 @@ Item {
             anchors.centerIn: parent
             spacing: 8
 
+            // Opaque colour, dimmed with opacity — see LauncherRow's icon note
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 name: LauncherService.modeReady ? "x" : "coffee"
                 size: 14
-                color: Qt.alpha(Config.foregroundColor, 0.4)
+                color: Config.foregroundColor
+                opacity: 0.4
             }
 
             Text {

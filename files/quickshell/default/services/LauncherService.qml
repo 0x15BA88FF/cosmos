@@ -23,8 +23,9 @@ Singleton {
     // nothing else in the launcher names modes individually.
     //
     //  - `prefix` is the character that enters the mode by being typed as the
-    //    first character of the field. Apps is the default mode and so has
-    //    none: it is what you get without a prefix.
+    //    first character of the field. Apps has one ("/") *and* is the default
+    //    mode, so it is reachable both ways: with no prefix at all, and
+    //    explicitly from inside another mode.
     //  - `accent` tints the mode badge and the selected row, so each mode
     //    reads as its own thing without a second layout.
     //  - `ready` is false for the modes that exist in the registry but have no
@@ -34,7 +35,7 @@ Singleton {
         {
             id: "apps",
             name: "Apps",
-            prefix: "",
+            prefix: "/",
             icon: "layout-grid",
             accent: Config.blueColor,
             hint: "Launch an application",
@@ -120,10 +121,11 @@ Singleton {
     // Rows the launcher is currently showing, as uniform objects so one
     // delegate renders both the mode list and a mode's own results:
     //
-    //   { kind, label, sublabel, icon, accent, id?, entry? }
+    //   { kind, id, label, sublabel, icon, badge, entry? }
     //
     // `kind` is what activating the row does — "mode" enters it, "app"
-    // launches it.
+    // launches it. No accent: rows are monochrome, and a mode's accent is read
+    // from `activeMode` by the one thing that wears it, the indicator circle.
     readonly property var results: {
         if (root.mode === root.baseMode)
             return root.matchModes(root.query);
@@ -158,8 +160,8 @@ Singleton {
     }
 
     // The mode a typed character enters, or null if the character is not a
-    // registered prefix. Apps is skipped: its empty prefix would match every
-    // character.
+    // registered prefix. The empty-prefix guard matters: without it a mode that
+    // declared no prefix would match every character typed.
     function modeForPrefix(character) {
         if (character === "")
             return null;
@@ -189,7 +191,6 @@ Singleton {
                 // view teaches the prefixes just by being looked at
                 sublabel: mode.ready ? mode.hint : mode.hint + " · not available yet",
                 icon: mode.icon,
-                accent: mode.accent,
                 badge: mode.prefix
             }));
     }
@@ -224,7 +225,6 @@ Singleton {
             label: entry.name,
             sublabel: String(entry.genericName ?? entry.comment ?? ""),
             icon: "",
-            accent: Config.blueColor,
             badge: "",
             entry: entry
         }));

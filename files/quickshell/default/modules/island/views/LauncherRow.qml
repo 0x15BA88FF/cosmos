@@ -30,16 +30,16 @@ Rectangle {
     required property int rowIndex
 
     readonly property bool selected: LauncherService.selectedIndex === root.rowIndex
-    readonly property color accent: root.item.accent ?? Config.blueColor
 
     height: Config.launcherRowHeight
     radius: Config.launcherRowRadius
 
-    // The selection is the accent's job: a tinted bed in the mode's own colour
-    // so which mode you are in is legible from the row you are on, not only
-    // from the badge above. Hover is a fainter monochrome tint, so pointing at
-    // a row never looks like selecting it.
-    color: root.selected ? Qt.alpha(root.accent, 0.18)
+    // Monochrome, deliberately. The mode's accent is worn by the indicator
+    // circle beside the input and by nothing else: a tinted selection bed made
+    // the whole list change colour per mode, which read as a theme switch
+    // rather than as a mode. Selection is brightness, hover is a fainter step
+    // of the same, so pointing at a row never looks like selecting it.
+    color: root.selected ? Qt.alpha(Config.foregroundColor, 0.14)
          : area.containsMouse ? Qt.alpha(Config.foregroundColor, 0.07)
          : "transparent"
 
@@ -65,8 +65,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
 
             // An app brings its own artwork; a mode brings a glyph from the
-            // island's icon set, tinted with its accent so the row reads as
-            // that mode even before the label is read.
+            // island's icon set.
             //
             // A Loader rather than a `visible:`-gated AppIcon, because its
             // icon binding dereferences the desktop entry and bindings
@@ -81,13 +80,26 @@ Rectangle {
                 }
             }
 
+            // Every mode row shows its icon, at the same weight, whether or not
+            // it is the selected one.
+            //
+            // `color` must be opaque and dimming must go through `opacity`:
+            // Icon substitutes `color.toString()` into the SVG's `stroke`, and
+            // a colour carrying alpha stringifies as #AARRGGBB, which is not
+            // the byte order SVG reads — the alpha ends up in the colour
+            // channels. Every other Icon in the shell passes an opaque colour
+            // for this reason; measured, see the probe in the commit message.
             Icon {
                 anchors.centerIn: parent
                 visible: root.item.kind === "mode"
                 name: root.item.icon ?? ""
                 size: 18
-                color: root.selected
-                    ? root.accent : Qt.alpha(Config.foregroundColor, 0.75)
+                color: Config.foregroundColor
+                opacity: root.selected ? 1 : 0.8
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
+                }
             }
         }
 
@@ -129,7 +141,9 @@ Rectangle {
         width: Config.launcherBadgeSize
         height: Config.launcherBadgeSize
         radius: 6
-        color: Qt.alpha(root.accent, root.selected ? 0.28 : 0.14)
+        // Monochrome like the rest of the row — the accent belongs to the
+        // indicator circle alone
+        color: Qt.alpha(Config.foregroundColor, root.selected ? 0.16 : 0.09)
 
         Text {
             anchors.centerIn: parent
@@ -137,8 +151,8 @@ Rectangle {
             font.pixelSize: 11
             font.bold: true
             font.family: "monospace"
-            color: root.selected
-                ? Config.foregroundColor : Qt.alpha(Config.foregroundColor, 0.7)
+            color: Config.foregroundColor
+            opacity: root.selected ? 1 : 0.7
         }
     }
 
