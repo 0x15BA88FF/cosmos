@@ -721,6 +721,21 @@ Selection survives all of this. `LauncherService.selectionMemory` keeps the sele
 for the life of one launcher session, so moving between modes and coming back does not reset it;
 `reset()` clears it on open, so a fresh launcher starts at the top.
 
+#### Activating is not backing out — the two have separate exits
+
+| What happened | Call | Where it lands |
+|---|---|---|
+| Escape / Backspace / scroll-back | `IslandService.closeLauncher()` via `goBack()` | one level up: previous mode, else the island, else closed |
+| An app launched, a command run | `IslandService.finishLauncher()` | the island closes, always |
+
+`finishLauncher()` is the one path that ignores `launcherOpenedIsland`. Backing out returns you to
+the island because you are still using it; launching something means you are done with it, and an
+island left sitting open over the app that just started is its own small annoyance.
+
+**Every mode's terminal action must use `finishLauncher()`** — running a shell command, inserting
+an emoji, focusing a window. Entering a mode is navigation and keeps the launcher open; acting on
+a row ends the interaction.
+
 Two consequences worth knowing before touching island focus:
 
 1. **`island.keyboardActive` is `keyHandler.activeFocus || launcherView.inputFocused`.** It has
@@ -1108,9 +1123,11 @@ quickshell -c default ipc call islandDebug bounds someObjectName
 the compact status indicator — is testable from a script, mirroring `expandMedia`/`collapseMedia`.
 
 `quickshell -c default ipc call launcher <fn>`: `toggle` (base view — what tapping Super calls),
-`toggleApps` (Super+Space), `open`, `close`, `mode <name>`, and `state`, which returns the
-launcher's mode, query, selection, row count, window offset and whether its field actually holds
-focus. `state` is the fastest answer to "why is the launcher not taking my keystrokes".
+`toggleApps` (Super+Space), `open`, `close` (back one level), `finish` (the exit an activation
+takes), `mode <name>`, and `state`, which returns the launcher's mode, query, selection, row count,
+window offset and whether its field actually holds focus. `state` is the fastest answer to "why is
+the launcher not taking my keystrokes", and `close` vs `finish` is how the two exits are told apart
+from a script without launching anything.
 
 The shell also has ~60 IPC targets including hardware simulators (`network-sim`, `bluetooth-sim`,
 `lid-sim`, `battery-sim`, `display-sim`, `critical-sim`) and one `alert-*` target per alert, which

@@ -372,6 +372,22 @@ Singleton {
         root.interact();
     }
 
+    // The launcher did the thing it was opened to do — an app was launched, a
+    // command run. That is the end of the interaction rather than a step in
+    // it, so the island goes away entirely.
+    //
+    // Deliberately *not* closeLauncher(): this is the one path that ignores
+    // launcherOpenedIsland. Backing out of the launcher returns you to the
+    // island you came from, because you are still using the island; launching
+    // something means you are done with it, and leaving the island sitting
+    // open over the app that just started would be its own small annoyance.
+    function finishLauncher() {
+        if (!root.launcherOpen)
+            return;
+
+        hide();
+    }
+
     function toggleLauncher(modeId) {
         if (root.launcherOpen)
             closeLauncher();

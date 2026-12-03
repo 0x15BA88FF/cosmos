@@ -396,9 +396,14 @@ Singleton {
         }
 
         if (item.kind === "app") {
-            // Close first, so the island is already collapsing while the app
-            // starts rather than sitting open over it
-            IslandService.closeLauncher();
+            // Dismiss the island outright, not back a level: launching is the
+            // end of the interaction. Every mode's terminal action should use
+            // finishLauncher() for the same reason — entering a mode is
+            // navigation, acting on a row is not.
+            //
+            // Closed first, so the island is already collapsing while the app
+            // starts rather than sitting open over it.
+            IslandService.finishLauncher();
             item.entry.execute();
         }
     }

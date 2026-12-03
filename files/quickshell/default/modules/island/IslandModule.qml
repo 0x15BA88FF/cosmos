@@ -993,7 +993,12 @@ PanelWindow {
         function toggleApps(): void { IslandService.toggleLauncher("apps"); }
 
         function open(): void { IslandService.openLauncher("", true); }
+        // Back one level: a previous mode, else the island, else off screen
         function close(): void { IslandService.closeLauncher(); }
+        // The exit an activation takes — always off screen. Exposed so the
+        // two can be told apart from a script without launching something,
+        // the same reason openStatus/closeStatus exist.
+        function finish(): void { IslandService.finishLauncher(); }
 
         // Open directly into a named mode, for scripting and for a future
         // bind per mode. An unknown name falls back to the base view.
