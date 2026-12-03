@@ -9,6 +9,7 @@ import "modules/wallpaper"
 Scope {
     Wallpaper {}
     FrameModule {}
+    IslandDim {}
     IslandModule {}
     AlertsModule {}
     LauncherModule {}

@@ -1,6 +1,6 @@
 {
-  pkgs,
   lib,
+  pkgs,
   config,
   ...
 }:
@@ -10,6 +10,7 @@
     isNormalUser = true;
     extraGroups = [
       "wheel"
+      "rex"
       "input"
     ]
     ++ lib.optional config.hardware.uinput.enable "uinput"

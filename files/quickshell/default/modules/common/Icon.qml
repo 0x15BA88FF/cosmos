@@ -20,7 +20,9 @@ Item {
         if (!text)
             return "";
 
-        const out = text.replace(/#\{([^}]+)\}/g, () => root.color.toString());
+        const out = text
+            .replace(/#\{([^}]+)\}/g, () => root.color.toString())
+            .replace(/currentColor/g, () => root.color.toString());
 
         return "data:image/svg+xml;utf8," + encodeURIComponent(out);
     }

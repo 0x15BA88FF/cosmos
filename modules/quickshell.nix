@@ -14,6 +14,7 @@ mkFeature args {
       qt6.qtwayland
       qt6.qtmultimedia
       qt6.qtimageformats
+      adwaita-icon-theme
     ];
     files = {
       ".config/quickshell/default" = ../files/quickshell/default;

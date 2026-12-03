@@ -9,17 +9,76 @@ import "../config"
 Singleton {
     id: root
 
-    // Hidden by default; opened by hovering the island area or via IPC
+    // Whether the island is open. Hovering the top edge shows a small notch
+    // instead; `shown` means the real thing is up.
     property bool shown: false
 
-    // Opened indefinitely via Super+I; only Super+I closes it
-    property bool pinned: false
+    // Set while a notification surface needs the island on screen. Unlike a
+    // pin this does not take the keyboard or dim the backdrop; the island
+    // hides normally once the surface goes away.
+    property bool forceVisible: false
+
+    // The island is held open: no idle countdown, Escape closes it, and the
+    // backdrop dims once it actually holds the keyboard.
+    //
+    // Reached two ways, and which one matters:
+    //
+    //  - **a deliberate interaction** (clicking a control, scrolling) promotes
+    //    a hover-opened island. You are using it, so it stays.
+    //  - **Super+I** opens straight into it.
+    //
+    // There is no separate "pinned" concept any more: committing *is* pinning.
+    property bool committed: false
+
+    // Committed from the keyboard (Super+I) rather than from a click.
+    //
+    // This picks the focus policy, and it is the one place the two input
+    // methods genuinely diverge. Measured: WlrKeyboardFocus.OnDemand gives
+    // the keyboard *and* the pointer together, but only once the surface has
+    // been clicked — the compositor grants focus on click. Someone who opened
+    // the island with a keybind cannot click to grant it, so that path takes
+    // the keyboard outright with Exclusive instead (which costs the pointer,
+    // since Exclusive suppresses pointer delivery client-wide).
+    //
+    // So: opened by mouse -> OnDemand, and the click that commits it is the
+    // same click that grants focus. Opened by keyboard -> Exclusive, keyboard
+    // works immediately. Each input method serves whoever reached for it.
+    property bool keyboardFirst: false
+
+    // Whether the island actually holds the keyboard right now. Written by
+    // IslandModule from Qt's own `activeFocus`, i.e. *observed* rather than
+    // assumed — the dim reads this, so it can never claim the keyboard is
+    // captured when it is not. Typing into an island that looked focused but
+    // was not is how keystrokes used to leak into the app behind.
+    property bool keyboardHeld: false
 
     // Whether the applications view is showing the system tray instead of pins
     property bool trayOpen: false
 
+    // The media card is the pill morphed open by clicking the compact media
+    // indicator. It is a state of the pill rather than a cycle view:
+    // scrolling, Escape or a click on empty card space collapses it
+    property bool mediaExpanded: false
+
+    // The detailed status view is intentionally not a scroll-cycle view.
+    // It is entered only through the compact system-status indicator.
+    property bool statusOpen: false
+
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
+
+    // The view the island defaults to while a recording session runs
+    // ("video" or "audio"): the whole island shows the recording submenu
+    // while set, not just the actions view; "" keeps the normal views
+    property string recordingView: ""
+
+    // Speech-to-text sessions: while heldOpen is true the island stays
+    // open on the speech view without cursor or input until the session
+    // ends
+    property bool heldOpen: false
+
+    // The view speech-to-text sessions show
+    readonly property string speechView: "speech"
 
     // Set when the island was opened by a peek rather than the cursor or a
     // keybind; the island hides again when that peek ends unless it is
@@ -40,10 +99,29 @@ Singleton {
     // list, so it works for any number of entries
     readonly property var views: ["default", "workspaces", "applications", "actions"]
 
-    readonly property string view: peeked !== "" ? peeked : views[viewIndex]
+    readonly property string view: {
+        if (peeked !== "")
+            return peeked;
+        if (root.statusOpen)
+            return "status";
+        // A recording session defaults the whole island to the recording
+        // submenu view while it runs
+        if (root.recordingView !== "")
+            return root.recordingView;
+        // A speech session shows its view even when the cycled index still
+        // waits on a regular view
+        if (root.heldOpen)
+            return root.speechView;
+        return views[viewIndex];
+    }
 
-    // Idle time (no cursor, no input) before an unpinned island hides itself
-    readonly property int idleDelay: 3000
+    // Idle time (no cursor, no input) before an uncommitted island hides
+    // itself. Only ever applies to an ambient, hover-opened island: anything
+    // the user actually touched is committed and does not count down at all.
+    // 4s rather than 3s because the countdown starts the moment the cursor
+    // leaves the island's own bounds, and glancing away briefly should not
+    // cost you the panel.
+    readonly property int idleDelay: 4000
 
     // How long a peek lingers after the last input before reverting
     readonly property int debounceDelay: 3000
@@ -59,34 +137,115 @@ Singleton {
     // waiting for it to clear before handing the view back to the user
     property bool criticalOpen: false
 
+    // Ambient open: hover, a peek, or a notification surface wanting the
+    // island on screen. Not committed, so the idle countdown still runs and
+    // the keyboard is left alone — keystrokes belong to whatever the user is
+    // actually working in.
     function show() {
         applyPendingReset();
         peekOpened = false;
-        pinned = false;
+        committed = false;
+        keyboardFirst = false;
         shown = true;
         updateIdle();
     }
 
+    // Hold the island open. `fromKeyboard` selects the focus policy — see
+    // `keyboardFirst` above.
+    function commit(fromKeyboard) {
+        if (!shown)
+            show();
+
+        committed = true;
+        keyboardFirst = fromKeyboard === true;
+        idle.stop();
+
+        // Committing takes ownership of a transient peek, so the peek must
+        // stop being transient. Without this, committing an island that a
+        // workspace switch had peeked open left `peekOpened` set, and the
+        // revert timer still fired `hide()` a second later — the island dimmed
+        // and took focus and then vanished underneath the user.
+        adoptPeek();
+    }
+
+    // Make the currently peeked view the real view, so there is nothing left
+    // to revert to. Used when a peek stops being a peek because the user took
+    // it over: the view they are looking at is the view they keep.
+    function adoptPeek() {
+        peekOpened = false;
+        revert.stop();
+
+        if (peeked === "")
+            return;
+
+        const at = views.indexOf(peeked);
+        if (at >= 0)
+            viewIndex = at;
+
+        peeked = "";
+    }
+
+    // Super+I: open straight into a committed, keyboard-driven island
     function pin() {
-        show();
-        pinned = true;
+        commit(true);
+    }
+
+    // Clicking the notch: open the island properly, committed, with the
+    // backdrop dimmed. Pointer-first, so focus comes from the click that got
+    // us here and both input methods work from the start.
+    function openFromPointer() {
+        commit(false);
+        interact();
+    }
+
+    // Promote an uncommitted island (one a peek or a notification put on
+    // screen) because the user did something in it. Called from interact(),
+    // so every control's click and every scroll gesture commits without each
+    // one having to remember to.
+    function commitFromPointer() {
+        if (!shown || committed)
+            return;
+
+        committed = true;
+        keyboardFirst = false;
         idle.stop();
     }
 
     function hide() {
-        pinned = false;
+        committed = false;
+        keyboardFirst = false;
         shown = false;
-        hovered = false;
+        heldOpen = false;
+        forceVisible = false;
+        // Leave hovered to the island's hover handlers: resetting it here
+        // while the cursor is still over the island would let the next
+        // handler update reopen the island immediately after it closes
         peekOpened = false;
         idle.stop();
         revert.stop();
+        scrollDebounce.stop();
+        scrollDirection = 0;
         trayOpen = false;
         actionsSub = "";
+        statusOpen = false;
+        NotificationService.closeSurfaces();
 
         // Keep showing the current view while the pill animates out; reset
         // to the default view only once that is over so the swap is never
         // seen
         resetView.restart();
+    }
+
+    // A recording session: the whole island defaults to the capturing
+    // submenu view while it runs; "" (the default) keeps the normal views
+    function setRecordingView(name) {
+        root.recordingView = name;
+    }
+
+    // Called when the session ends; only clears if that view is still set
+    function clearRecordingView(name) {
+        if (root.recordingView === name)
+            root.recordingView = "";
     }
 
     // A re-shown island always starts on the default view
@@ -95,17 +254,49 @@ Singleton {
         revert.stop();
         peeked = "";
         viewIndex = 0;
+
+        // A fresh open from hidden starts compact; committing while already
+        // shown keeps an expanded media card open
+        if (!root.shown)
+            root.mediaExpanded = false;
     }
 
+    // Super+I. A committed island closes; anything else — hidden, hovered
+    // open, or peek-opened — becomes a committed keyboard-driven island.
     function toggle() {
-        // A peek-opened island doesn't count as shown: Super+I promotes it
-        // to a pinned open on the default view instead of hiding it
-        if (pinned)
+        if (committed)
             hide();
-        else if (peekOpened)
-            pin();
         else
-            shown ? hide() : pin();
+            pin();
+    }
+
+    function openStatus() {
+        if (!root.shown)
+            root.show();
+        root.statusOpen = true;
+        root.interact();
+    }
+
+    // Morph the pill into the expanded media card; opening from hidden goes
+    // through show() first so the card never appears on an invisible island
+    function expandMedia() {
+        if (!MediaService.player)
+            return;
+
+        if (!root.shown)
+            root.show();
+
+        root.mediaExpanded = true;
+        root.interact();
+    }
+
+    // Morph the card back into the compact pill without closing the island
+    function collapseMedia() {
+        if (!root.mediaExpanded)
+            return;
+
+        root.mediaExpanded = false;
+        root.interact();
     }
 
     // Any input to the island keeps it open and debounces the peek countdown.
@@ -113,6 +304,13 @@ Singleton {
     // peek end but on the usual idle countdown.
     function interact() {
         peekOpened = false;
+
+        // A deliberate interaction holds the island open. This is what makes
+        // "click it and it stays" work everywhere without each control
+        // opting in — every control's click handler and the scroll gesture
+        // already route through here.
+        commitFromPointer();
+
         updateIdle();
         extendPeek(debounceDelay);
     }
@@ -126,9 +324,11 @@ Singleton {
         }
     }
 
-    // The idle countdown only runs while the island is open, unpinned and unhovered
+    // The idle countdown only runs while the island is open, unpinned,
+    // unhovered, not held open for a session and not forced by a
+    // notification surface
     function updateIdle() {
-        if (shown && !pinned && !hovered)
+        if (shown && !committed && !hovered && !heldOpen && !forceVisible)
             idle.restart();
         else
             idle.stop();
@@ -138,22 +338,49 @@ Singleton {
     // cursor holds the peeked view in place and input restarts the countdown
     // instead of letting it cut off mid-interaction.
     function updateRevert() {
-        if (shown && peeked !== "" && !hovered)
+        if (shown && peeked !== "" && !hovered && !heldOpen)
             revert.restart();
         else
             revert.stop();
+    }
+
+    // Position in the conveyor list: the recording submenus stand in for
+    // the actions view while they are the island's default, so transitions
+    // into and out of a recording animate like any other view
+    function viewCycleIndex(name) {
+        const names = views;
+        if (names.includes(name))
+            return names.indexOf(name);
+        if (name === "video" || name === "audio")
+            return names.indexOf("actions");
+        return -1;
     }
 
     // Switch to the next view in the cycle; the change lasts until the
     // island hides. The peeked view, not whichever view the cycled index
     // still waits on, counts as the current position — otherwise clearing
     // the peek and stepping the index would hop through the stale cycled
-    // view on the way, bouncing the conveyor and the pill width
+    // view on the way, bouncing the conveyor and the pill width. An
+    // explicit cycle leaves the recording view behind, so scrolling away
+    // moves the island back to the regular views
     function cycle() {
         if (!shown)
             return;
 
-        const current = views.indexOf(view);
+        // The expanded media card is a state of the pill, not a cycle view:
+        // the first cycle input folds it back to the compact pill
+        if (root.mediaExpanded) {
+            root.collapseMedia();
+            return;
+        }
+
+        if (root.statusOpen) {
+            root.statusOpen = false;
+            return;
+        }
+
+        const current = viewCycleIndex(view);
+        root.recordingView = "";
         peeked = "";
         viewIndex = (current + 1) % views.length;
         updateRevert();
@@ -165,15 +392,99 @@ Singleton {
         if (!shown)
             return;
 
-        const current = views.indexOf(view);
+        if (root.mediaExpanded) {
+            root.collapseMedia();
+            return;
+        }
+
+        if (root.statusOpen) {
+            root.statusOpen = false;
+            return;
+        }
+
+        const current = viewCycleIndex(view);
+        root.recordingView = "";
         peeked = "";
         viewIndex = (current - 1 + views.length) % views.length;
         updateRevert();
     }
 
+    // Parent of an actions submenu; "" is the main row. Screenshot and
+    // video live one level under capture
+    function parentSub(sub) {
+        if (sub === "screenshot" || sub === "video")
+            return "capture";
+        return "";
+    }
+
+    // Back out of the innermost submenu or subview. Returns true when the
+    // island had somewhere to go; false on a base view so the caller can
+    // close the island instead. Scrolling and Escape both use this, so the
+    // submenus no longer need their own back buttons
+    function back() {
+        if (NotificationService.panelOpen) {
+            // The same close the centre's own button performs, so backing out
+            // of it means one thing however you do it: to the island if that
+            // is where the centre was opened from, off screen if the centre
+            // is the only reason the island is up.
+            //
+            // Still `true` either way, deliberately. The contract here is
+            // "there was somewhere to go", and there was — `false` would send
+            // Escape's caller on to hide() an island that dismissPanel() may
+            // have already hidden, and would drop the scroll gesture through
+            // to cycling views underneath a centre that is still open.
+            NotificationService.dismissPanel();
+            return true;
+        }
+
+        if (root.mediaExpanded) {
+            root.collapseMedia();
+            return true;
+        }
+
+        if (root.statusOpen) {
+            root.statusOpen = false;
+            root.interact();
+            return true;
+        }
+
+        if (root.trayOpen) {
+            root.trayOpen = false;
+            root.interact();
+            return true;
+        }
+
+        // A speech session holds the island on its own view; back ends the
+        // session and returns to the actions view
+        if (root.heldOpen) {
+            root.stopSpeech();
+            root.interact();
+            return true;
+        }
+
+        // A recording view replaces the actions submenu while it runs; back
+        // returns to the row it was opened from and leaves the recording
+        // running so it can still be stopped from there
+        if (root.recordingView !== "") {
+            root.actionsSub = root.parentSub(root.recordingView);
+            root.recordingView = "";
+            root.interact();
+            return true;
+        }
+
+        if (root.actionsSub !== "") {
+            root.actionsSub = root.parentSub(root.actionsSub);
+            root.interact();
+            return true;
+        }
+
+        return false;
+    }
+
     // Cycle the island's view in a direction: 1 to the next view, -1 to the
     // previous; wheel input is debounced so a single scroll gesture results
-    // in one consistent cycle
+    // in one consistent cycle. Inside a submenu or subview any direction
+    // backs out one level instead
     function cycleScroll(direction) {
         if (!shown)
             return;
@@ -201,7 +512,8 @@ Singleton {
             peeked = name;
             peekDelay = ms;
             revert.interval = ms;
-            pinned = false;
+            committed = false;
+            keyboardFirst = false;
             shown = true;
             updateIdle();
             updateRevert();
@@ -218,9 +530,12 @@ Singleton {
     // then close again once it is resolved — or leave it to the user to unpin
     function evaluateCritical() {
         if (WorkspacesService.hasCritical()) {
-            if (!root.pinned) {
-                root.openCritical();
+            if (!root.committed) {
+                // Set the flag before pinning so the dim backdrop and
+                // keyboard mode, which read it, never activate for this
+                // automatic open
                 root.criticalOpen = true;
+                root.openCritical();
             }
             return;
         }
@@ -231,17 +546,60 @@ Singleton {
         }
     }
 
-    // Auto-open the workspaces view, pinned, while a critical window is pending
+    // Auto-open the workspaces view while a critical window is pending. Held
+    // open but *not* keyboard-first: an automatic open must never take the
+    // keyboard out from under whatever the user is typing in, and because it
+    // never holds focus the backdrop never dims for it either — both now fall
+    // out of the model instead of needing their own exclusion.
     function openCritical() {
-        pin();
+        commit(false);
         viewIndex = 1; // "workspaces"
+    }
+
+    // Speech-to-text session: hold the island open on the speech view
+    // without cursor or input until stopSpeech; the auto-show runs on the
+    // actions view path so the pill opens onto the speech slot
+    function startSpeech() {
+        if (!root.heldOpen) {
+            root.heldOpen = true;
+            updateIdle();
+            updateRevert();
+            if (!root.shown && !root.committed)
+                root.show();
+        }
+    }
+
+    // End the held session; returns the island to its usual open rules
+    function stopSpeech() {
+        if (!root.heldOpen)
+            return;
+
+        root.heldOpen = false;
+        updateIdle();
+        updateRevert();
     }
 
     // Hovering the island area opens it; the cursor keeps both the island
     // and its current view state in place. Losing the cursor starts the
     // idle and peek countdowns.
     onHoveredChanged: {
-        if (hovered && !shown)
+        // Hover no longer opens the island. It reveals the notch (see
+        // IslandModule), and clicking that is what opens it — so the island
+        // only ever appears in full because the user asked for it, and it
+        // appears already committed and dimmed rather than in a timed
+        // half-state the user never requested.
+        //
+        // Still tracked, because an island auto-shown by a peek, a
+        // notification or a speech session *is* uncommitted and does use the
+        // cursor to hold itself open.
+        updateIdle();
+        updateRevert();
+    }
+
+    // A notification surface asks for the island to appear without a pin or
+    // keyboard focus; once it clears, the normal idle rules take over again.
+    onForceVisibleChanged: {
+        if (forceVisible && !shown)
             show();
         updateIdle();
         updateRevert();
@@ -250,7 +608,13 @@ Singleton {
     Timer {
         id: idle
         interval: root.idleDelay
-        onTriggered: root.hide()
+        onTriggered: {
+            // The cursor, a held session or a notification surface keeps
+            // the island open even if this fired on the same frame that
+            // either became active
+            if (!root.hovered && !root.heldOpen && !root.forceVisible)
+                root.hide();
+        }
     }
 
     // Delays the view reset until the pill has finished animating out
@@ -260,15 +624,23 @@ Singleton {
         onTriggered: {
             root.peeked = "";
             root.viewIndex = 0;
+            // The expanded card stays through the close fade so the pill
+            // fades as one shape, then parks compact for the next open
+            root.mediaExpanded = false;
         }
     }
 
     Timer {
         id: revert
         onTriggered: {
+            // The cursor, a held session or a notification surface keeps
+            // the peeked view in place
+            if (root.hovered || root.heldOpen || root.forceVisible)
+                return;
+
             // An island that was auto-shown by a peek hides again once the
             // peek ends, still showing the peeked view while it fades out
-            if (root.peekOpened && !root.hovered) {
+            if (root.peekOpened) {
                 root.hide();
                 return;
             }
@@ -277,10 +649,11 @@ Singleton {
         }
     }
 
-    // Coalesces scroll input into a single cycle: a scroll gesture can emit
+    // Coalesces scroll input into a single action: a scroll gesture can emit
     // several wheel events (flicks, smooth trackpads), and each of those used
     // to count as its own cycle, so the direction is captured once and applied
-    // when the scroll settles
+    // when the scroll settles. In a submenu or subview any direction backs
+    // out one level; only base views cycle
     Timer {
         id: scrollDebounce
 
@@ -289,6 +662,12 @@ Singleton {
         onTriggered: {
             const direction = root.scrollDirection;
             root.scrollDirection = 0;
+
+            if (direction === 0)
+                return;
+
+            if (root.back())
+                return;
 
             if (direction > 0)
                 cycle();
@@ -340,6 +719,17 @@ Singleton {
             // Workspace state (urgent flags included) can change without a
             // focused-workspace switch, so re-evaluate critical windows
             root.evaluateCritical();
+        }
+    }
+
+    // A track ending can take the player away entirely; fold the card back
+    // to the compact pill rather than leaving it open on an empty player
+    Connections {
+        target: MediaService
+
+        function onPlayerChanged() {
+            if (MediaService.player === null)
+                root.mediaExpanded = false;
         }
     }
 }

@@ -1,4 +1,4 @@
-enter_accept = true
+enter_accept = false
 style = "auto"
 inline_height = 20
 keymap_mode = "auto"

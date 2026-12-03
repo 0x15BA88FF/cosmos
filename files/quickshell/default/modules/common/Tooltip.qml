@@ -1,110 +1,151 @@
 import QtQuick
 
-import "../../config"
+import "../../services"
 
-// Hover tooltip: declared inside any item, fills it, and after hovering it
-// for the show delay fades in a small dark bubble carrying `text`
+// Hover tooltip. Declared inside any control:
 //
-// The bubble re-parents itself to the window when shown so it can escape
-// clipping containers, e.g. the island's pill
+//     IconButton {
+//         onClicked: ...
+//         Tooltip { text: "Power" }
+//     }
+//
+// After the show delay it asks TooltipService to display `text` (or `content`)
+// anchored to the host control; a single OverlayLayer renders it above the
+// panel, outside its clip.
+//
+// Two things about this component are deliberate and should not be "tidied":
+//
+//  1. **It is zero-sized and draws nothing.** It used to fill its host and
+//     carry a hover-only MouseArea at z: 1. A hover-accepting MouseArea
+//     consumes the hover event, so that layer silently stole hover from the
+//     control it was annotating: host hover tints and `cursorShape` never
+//     engaged, and whichever of the two was declared last won (DI-009). With
+//     no bounds, this item cannot intercept anything.
+//
+//  2. **The HoverHandler is attached to the host, imperatively, in
+//     Component.onCompleted.** Three variants were measured:
+//
+//       - handler on a host-sized Tooltip item: tooltip fires, but the item
+//         itself becomes the blocking layer — the host's MouseArea reads
+//         containsMouse=false. No better than before.
+//       - `parent: root.host` as a declarative binding: the handler never
+//         fires at all. At construction `root.parent` is not yet assigned, so
+//         the binding resolves to null first and the handler is not
+//         registered with the host when it later becomes available.
+//       - assignment in `Component.onCompleted` (this): the handler fires and
+//         the host's MouseArea keeps `containsMouse=true`. A HoverHandler does
+//         not consume hover and is reached even when a hover-accepting
+//         MouseArea descendant sits above it.
+//
+//     So the assignment must be imperative and must happen after the parent
+//     chain exists. Do not "simplify" it back into a binding.
 Item {
     id: root
 
-    // Text carried by the bubble
+    // Text carried by the bubble. Ignored when `content` is set.
     property string text: ""
+
+    // Optional rich content for tooltips that are more than a line of text.
+    // Rendered inside the shared bubble.
+    property Component content: null
 
     // Hover time before the bubble appears
     property int showDelay: 500
 
-    // Gap between the item and the bubble, also kept from the window edges
-    // when clamping the bubble on screen
+    // Grace period before a lost hover actually hides the bubble.
+    //
+    // Qt Quick periodically re-validates hover for every handler in the
+    // window — whenever sibling content relayouts, which on this island means
+    // every time a live stat label changes width. That can toggle `hovered`
+    // false and immediately back true while the cursor sits perfectly still.
+    // Releasing on the first loss restarts the fade on every such blip, so a
+    // bubble could never finish appearing. 200ms is well past a revalidation
+    // blip and still reads as instant.
+    property int hideDelay: 200
+
+    // Gap between the control and the bubble
     property int margin: 6
 
-    anchors.fill: parent
+    // Set false to suppress the tooltip without removing it (e.g. a control
+    // that is present but inert).
+    property bool active: true
 
-    readonly property var window: Window.window
+    // The control this tooltip describes: this item's parent. The bubble is
+    // positioned from it, so it is also what the overlay maps from.
+    readonly property Item host: root.parent
+
+    // No bounds, so this item can never intercept anything — see point 1.
+    width: 0
+    height: 0
+
+    readonly property bool hovered: hover.hovered && root.active
 
     HoverHandler {
-        id: hoverHandler
+        id: hover
 
-        onHoveredChanged: {
-            if (hovered)
-                showTimer.restart();
+        enabled: root.active
+    }
+
+    // Attach to the host once the parent chain exists — see point 2. A
+    // declarative `parent:` binding here does not work.
+    Component.onCompleted: if (root.host) hover.parent = root.host
+
+    onHoveredChanged: {
+        if (root.hovered) {
+            hideTimer.stop();
+            // Already showing (the cursor blipped out and back): keep it up
+            if (root.shown)
+                return;
+
+            // A zero-interval Timer is not a dependable "next tick" in QML,
+            // so a no-delay tooltip publishes synchronously instead.
+            if (root.showDelay <= 0)
+                root.publish();
             else
-                root.hide();
+                showTimer.restart();
+        } else {
+            showTimer.stop();
+            hideTimer.restart();
         }
+    }
+
+    // Keep a shown bubble's content current while the cursor stays put — the
+    // clock's date, a toggle's on/off wording and the media title all change
+    // under a stationary cursor.
+    onTextChanged: if (root.shown) root.publish()
+    onContentChanged: if (root.shown) root.publish()
+
+    // Guarded on `host` being real: without it, a Tooltip whose parent is not
+    // yet assigned compares null === null against an idle service, concludes
+    // it is the one on screen, and republishes itself on its next text change
+    // — clobbering whatever tooltip genuinely was showing.
+    readonly property bool shown:
+        root.host !== null && TooltipService.source === root.host
+
+    function publish(): void {
+        if (!root.host)
+            return;
+
+        TooltipService.request(root.host, root.text, root.content, root.margin);
     }
 
     Timer {
         id: showTimer
 
         interval: root.showDelay
-        // Extra guard: never show if hover was already lost
-        onTriggered: if (hoverHandler.hovered)
-            bubble.show()
+        // Guard: hover may already have been lost by the time this fires
+        onTriggered: if (root.hovered) root.publish()
     }
 
-    // The bubble re-parents itself to the window when shown, so without
-    // this it would outlive this item and stay on screen forever if the
-    // item is destroyed mid-hover (e.g. the island hides or switches views)
-    Component.onDestruction: bubble.destroy()
+    // Absorbs hover-revalidation blips — see hideDelay above
+    Timer {
+        id: hideTimer
 
-    function hide(): void {
-        // Stop the pending show, or it would pop the bubble up after the
-        // cursor already left, with nothing left to hide it again
-        showTimer.stop();
-        bubble.hide();
+        interval: root.hideDelay
+        onTriggered: if (!root.hovered) TooltipService.release(root.host)
     }
 
-    Rectangle {
-        id: bubble
-
-        property bool shown: false
-
-        width: bubbleText.implicitWidth + 20
-        height: bubbleText.implicitHeight + 12
-        radius: 8
-        color: Config.backgroundColor
-        border.width: 1
-        border.color: Qt.alpha(Config.foregroundColor, 0.2)
-
-        opacity: shown ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-
-        // Never intercept input meant for what's under it
-        enabled: false
-
-        Text {
-            id: bubbleText
-
-            anchors.centerIn: parent
-            text: root.text
-            color: Config.foregroundColor
-            font.pixelSize: 12
-        }
-
-        function show(): void {
-            if (!root.window)
-                return;
-
-            // Position the bubble just below the item, flipping above when
-            // that would push it out of the window; clamped horizontally so
-            // narrow items near an edge stay on screen
-            const scene = root.mapToItem(null, 0, 0);
-
-            bubble.parent = root.window.contentItem;
-            bubble.x = Math.max(root.margin, Math.min(
-                scene.x + (root.width - bubble.width) / 2,
-                root.window.width - bubble.width - root.margin));
-            bubble.y = scene.y + root.height + root.margin + bubble.height <= root.window.height
-                ? scene.y + root.height + root.margin
-                : scene.y - root.margin - bubble.height;
-
-            bubble.shown = true;
-        }
-
-        function hide(): void {
-            bubble.shown = false;
-        }
-    }
+    // A control destroyed mid-hover (a view swap, a tray toggle, an alert
+    // expiring) must not leave its bubble on screen.
+    Component.onDestruction: TooltipService.release(root.host)
 }

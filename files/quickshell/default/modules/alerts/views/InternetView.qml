@@ -9,9 +9,9 @@ import "../../common"
 // The internet-reachability alerts. A link being up is not the same as
 // being online: NetworkManager's connectivity check separates a working
 // route (Full) from a captive portal (Portal) and a link with no upstream
-// (Limited). This view turns those states into "No Internet", "Captive
-// Portal" and "Internet Restored" cards, always from the state itself —
-// never from the action that changed it. The first state is the baseline
+// (Limited). This view turns those states into internet cards, always from
+// the state itself — never from the action that changed it. The first state
+// is the baseline, never an event
 Item {
     id: root
 
@@ -26,6 +26,22 @@ Item {
 
     property string previous: ""
     property bool seeded: false
+
+    function title() {
+        if (root.status === "full")
+            return "Online";
+        if (root.status === "portal")
+            return "Captive Portal";
+        return "No Internet";
+    }
+
+    function detail() {
+        if (root.status === "full")
+            return "";
+        if (root.status === "portal")
+            return "sign in";
+        return "no upstream";
+    }
 
     onStatusChanged: {
         const now = root.status;
@@ -42,126 +58,47 @@ Item {
         if (now === before)
             return;
 
-        if (now === "offline") {
-            // No link: all three cards would be stale
-            AlertService.beginClose("internet-lost");
-            AlertService.beginClose("captive-portal");
-            AlertService.beginClose("internet-restored");
-        } else if (now === "portal") {
-            AlertService.beginClose("internet-lost");
-            AlertService.beginClose("internet-restored");
-            AlertService.push("captive-portal");
-        } else if (now === "limited") {
-            AlertService.beginClose("captive-portal");
-            AlertService.beginClose("internet-restored");
-            AlertService.push("internet-lost");
-        } else if (now === "full") {
-            AlertService.beginClose("internet-lost");
-            AlertService.beginClose("captive-portal");
-            AlertService.push("internet-restored");
-        }
+        // One alert for the whole phenomenon: the card renders whatever the
+        // current status calls for (portal / limited / full). Offline has
+        // nothing to report, so the card closes instead of showing
+        if (now === "offline")
+            AlertService.beginClose("internet");
+        else
+            AlertService.push("internet");
     }
 
-    // A captive portal: the network is connected but a sign-in page is
-    // intercepting the connectivity check
+    // The internet card content: one component, looks per status
     Component {
-        id: portalCard
+        id: internetCard
 
         RowLayout {
             spacing: 8
 
             Icon {
-                name: "globe"
+                name: root.status === "full" ? "cloud"
+                    : root.status === "portal" ? "globe"
+                    : "cloud-off"
                 size: 16
-                color: Config.amberColor
+                color: root.status === "full" ? Config.greenColor : Config.amberColor
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
-                text: "Captive Portal"
+                text: root.title()
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
             // The detail line takes whatever width is left and right-aligns
             // it, so the halves sit on opposite edges of the shared card width
             Text {
-                text: "sign in to get online"
+                text: root.detail()
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    // Connected to a router, but no route to the internet
-    Component {
-        id: lostCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "cloud-off"
-                size: 16
-                color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "No Internet"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "connected, but not online"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: restoredCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "cloud"
-                size: 16
-                color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Internet Restored"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "connection is online"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -171,29 +108,13 @@ Item {
     }
 
     Component.onCompleted: {
-        AlertService.register("captive-portal", portalCard, AlertService.normal);
-        AlertService.register("internet-lost", lostCard, AlertService.normal);
-        AlertService.register("internet-restored", restoredCard, AlertService.low);
+        AlertService.register("internet", internetCard, AlertService.normal);
     }
 
     IpcHandler {
-        target: "alert-captive-portal"
+        target: "alert-internet"
 
-        // quickshell ipc call alert-captive-portal display
-        function display(): void { AlertService.push("captive-portal"); }
-    }
-
-    IpcHandler {
-        target: "alert-internet-lost"
-
-        // quickshell ipc call alert-internet-lost display
-        function display(): void { AlertService.push("internet-lost"); }
-    }
-
-    IpcHandler {
-        target: "alert-internet-restored"
-
-        // quickshell ipc call alert-internet-restored display
-        function display(): void { AlertService.push("internet-restored"); }
+        // quickshell ipc call alert-internet display
+        function display(): void { AlertService.push("internet"); }
     }
 }

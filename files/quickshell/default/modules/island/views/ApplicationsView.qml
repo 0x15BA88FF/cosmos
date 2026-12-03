@@ -20,6 +20,23 @@ Row {
 
     spacing: root.groupGap
 
+    // Secondary activation for a pinned app: prefer a desktop entry's
+    // new-window action, otherwise launch it normally. Used by right click
+    // and long press so keyboard activation matches the pointer variants
+    function openSecondary(entry) {
+        const actions = entry.actions ?? [];
+        for (let i = 0; i < actions.length; i++) {
+            const action = actions[i];
+            const id = String(action.id ?? "");
+            const name = String(action.name ?? "");
+            if (/new[-_ ]?window/i.test(id) || /new window/i.test(name)) {
+                action.execute();
+                return;
+            }
+        }
+        entry.execute();
+    }
+
     // Launcher button: circle with a bg holding the grid icon
     IconButton {
         icon: "layout-grid-circles"
@@ -40,7 +57,7 @@ Row {
         height: root.size
         clip: true
 
-        Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
 
         Row {
             id: pinsRow
@@ -59,7 +76,7 @@ Row {
 
                     // Press feedback shrinks the icon
                     scale: pinArea.pressed ? 0.85 : 1
-                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
 
                     AppIcon {
                         entry: slot.modelData
@@ -68,11 +85,55 @@ Row {
 
                     MouseArea {
                         id: pinArea
+
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+
+                        signal rightClicked()
+                        signal middleClicked()
+                        signal longClicked()
+                        property bool longClickEnabled: true
+                        property bool longFired: false
+
+                        onPressed: longFired = false
+                        onCanceled: longFired = false
+
+                        onPressAndHold: mouse => {
+                            if (mouse.button === Qt.LeftButton) {
+                                longFired = true;
+                                pinArea.longClicked();
+                            }
+                        }
+
+                        onClicked: mouse => {
+                            const fromKeyboard = mouse === null;
+                            const button = fromKeyboard ? Qt.LeftButton : mouse.button;
+
+                            if (button === Qt.RightButton)
+                                pinArea.rightClicked();
+                            else if (button === Qt.MiddleButton)
+                                pinArea.middleClicked();
+                            else if (fromKeyboard || !longFired) {
+                                IslandService.interact();
+                                slot.modelData.execute();
+                            }
+                            longFired = false;
+                        }
+
+                        onRightClicked: {
+                            IslandService.interact();
+                            root.openSecondary(slot.modelData);
+                        }
+
+                        onMiddleClicked: {
                             IslandService.interact();
                             slot.modelData.execute();
+                        }
+
+                        onLongClicked: {
+                            IslandService.interact();
+                            root.openSecondary(slot.modelData);
                         }
                     }
 
@@ -100,7 +161,7 @@ Row {
 
                     // Press feedback shrinks the icon
                     scale: traySlotArea.pressed ? 0.85 : 1
-                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
 
                     IconImage {
                         source: traySlot.modelData.icon
@@ -111,10 +172,59 @@ Row {
 
                     MouseArea {
                         id: traySlotArea
+
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        acceptedButtons: Qt.LeftButton
-                        onClicked: traySlot.modelData.activate()
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+
+                        // Keyboard parity: Shift+Enter opens the context
+                        // menu, Ctrl+Enter activates, and holding Enter does
+                        // the same as a long press
+                        signal rightClicked()
+                        signal middleClicked()
+                        signal longClicked()
+                        property bool longClickEnabled: true
+                        property bool longFired: false
+
+                        onPressed: longFired = false
+                        onCanceled: longFired = false
+
+                        onPressAndHold: mouse => {
+                            if (mouse.button === Qt.LeftButton) {
+                                longFired = true;
+                                traySlotArea.longClicked();
+                            }
+                        }
+
+                        onClicked: mouse => {
+                            const fromKeyboard = mouse === null;
+                            const button = fromKeyboard ? Qt.LeftButton : mouse.button;
+
+                            if (button === Qt.RightButton)
+                                traySlotArea.rightClicked();
+                            else if (button === Qt.MiddleButton)
+                                traySlotArea.middleClicked();
+                            else if (fromKeyboard || !longFired) {
+                                IslandService.interact();
+                                traySlot.modelData.activate();
+                            }
+                            longFired = false;
+                        }
+
+                        onRightClicked: {
+                            IslandService.interact();
+                            traySlot.modelData.secondaryActivate();
+                        }
+
+                        onMiddleClicked: {
+                            IslandService.interact();
+                            traySlot.modelData.activate();
+                        }
+
+                        onLongClicked: {
+                            IslandService.interact();
+                            traySlot.modelData.secondaryActivate();
+                        }
                     }
 
                     Tooltip {

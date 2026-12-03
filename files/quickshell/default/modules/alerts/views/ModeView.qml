@@ -1,16 +1,17 @@
 import QtQuick
-import QtQuick.Layouts
 import Quickshell.Io
 
 import "../../../config"
 import "../../../services"
 import "../../common"
 
-// The mode alerts: gaming mode, night light, always awake and the
-// do-not-disturb schedule switching on or off. Every trigger watches the
-// resulting state, not the toggle that changed it: the island's buttons,
-// an IPC call from a Steam launch script or a DND schedule in a shell
-// script all pop the same card. The state at startup is the baseline,
+// The mode alerts: gaming mode, night light, always awake and do not disturb
+// switching on or off. Each toggle owns one alert, not one per state — the
+// card reads the live state, so toggling again updates the same card in
+// place instead of stacking its other state as a second alert. Every trigger
+// watches the resulting state, not the toggle that changed it: the island's
+// buttons, an IPC call from a Steam launch script or a DND schedule in a
+// shell script all pop the same card. The state at startup is the baseline,
 // never an event
 Item {
     id: root
@@ -42,7 +43,7 @@ Item {
             return;
 
         root.wasGaming = now;
-        AlertService.push(now ? "gaming-on" : "gaming-off");
+        AlertService.push("gaming-mode");
     }
 
     onNightLightChanged: {
@@ -58,7 +59,7 @@ Item {
             return;
 
         root.wasNight = now;
-        AlertService.push(now ? "night-light-on" : "night-light-off");
+        AlertService.push("night-light");
     }
 
     onAlwaysAwakeChanged: {
@@ -74,7 +75,7 @@ Item {
             return;
 
         root.wasAwake = now;
-        AlertService.push(now ? "always-awake-on" : "always-awake-off");
+        AlertService.push("always-awake");
     }
 
     onDndChanged: {
@@ -90,353 +91,133 @@ Item {
             return;
 
         root.wasDnd = now;
-        AlertService.push(now ? "dnd-started" : "dnd-ended");
+        AlertService.push("do-not-disturb");
     }
 
     Component {
-        id: gamingOnCard
+        id: gamingCard
 
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "gamepad"
-                size: 16
-                color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Gaming Mode On"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "game session active"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
+        StateCard {
+            active: root.gaming
+            icon: "gamepad"
+            title: "Gaming Mode"
+            activeDetail: "game session active"
+            inactiveDetail: "back to desktop"
+            activeColor: Config.greenColor
+            inactiveColor: Config.blueColor
         }
     }
 
     Component {
-        id: gamingOffCard
+        id: nightCard
 
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "gamepad"
-                size: 16
-                color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Gaming Mode Off"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "back to desktop"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
+        StateCard {
+            active: root.nightLight
+            icon: "sunset"
+            activeIcon: "sunset"
+            inactiveIcon: "sun"
+            title: "Night Light"
+            activeDetail: "warm display enabled"
+            inactiveDetail: "normal color temperature"
+            activeColor: Config.amberColor
+            inactiveColor: Config.blueColor
         }
     }
 
     Component {
-        id: nightOnCard
+        id: awakeCard
 
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "sunset"
-                size: 16
-                color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Night Light On"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "warm display enabled"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
+        StateCard {
+            active: root.alwaysAwake
+            icon: "coffee"
+            title: "Always Awake"
+            activeDetail: "idle inhibit enabled"
+            inactiveDetail: "idle inhibit disabled"
+            activeColor: Config.amberColor
+            inactiveColor: Config.blueColor
         }
     }
 
     Component {
-        id: nightOffCard
+        id: dndCard
 
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "sun"
-                size: 16
-                color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Night Light Off"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "normal color temperature"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: awakeOnCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "coffee"
-                size: 16
-                color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Always Awake"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "idle inhibit enabled"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: awakeOffCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "coffee"
-                size: 16
-                color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Always Awake Off"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "idle inhibit disabled"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: dndStartedCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "moon"
-                size: 16
-                color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Do Not Disturb"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "schedule started · notifications silenced"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: dndEndedCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "bell-off"
-                size: 16
-                color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Do Not Disturb"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: "schedule ended · notifications resumed"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
+        StateCard {
+            active: root.dnd
+            icon: "moon"
+            activeIcon: "moon"
+            inactiveIcon: "bell"
+            title: "Do Not Disturb"
+            activeDetail: "notifications silenced"
+            inactiveDetail: "notifications resumed"
+            activeColor: Config.amberColor
+            inactiveColor: Config.greenColor
         }
     }
 
     Component.onCompleted: {
-        AlertService.register("gaming-on", gamingOnCard, AlertService.normal);
-        AlertService.register("gaming-off", gamingOffCard, AlertService.low);
-        AlertService.register("night-light-on", nightOnCard, AlertService.low);
-        AlertService.register("night-light-off", nightOffCard, AlertService.low);
-        AlertService.register("always-awake-on", awakeOnCard, AlertService.low);
-        AlertService.register("always-awake-off", awakeOffCard, AlertService.low);
-        AlertService.register("dnd-started", dndStartedCard, AlertService.normal);
-        AlertService.register("dnd-ended", dndEndedCard, AlertService.low);
+        AlertService.register("gaming-mode", gamingCard, AlertService.normal);
+        AlertService.register("night-light", nightCard, AlertService.low);
+        AlertService.register("always-awake", awakeCard, AlertService.low);
+        AlertService.register("do-not-disturb", dndCard, AlertService.normal);
     }
+
+    // Legacy per-state targets still drive the one state alert, so existing
+    // keybinds and scripts keep working; both directions show whichever
+    // state the toggle is actually in
 
     IpcHandler {
         target: "alert-gaming-on"
 
         // quickshell ipc call alert-gaming-on display
-        function display(): void { AlertService.push("gaming-on"); }
+        function display(): void { AlertService.push("gaming-mode"); }
     }
 
     IpcHandler {
         target: "alert-gaming-off"
 
         // quickshell ipc call alert-gaming-off display
-        function display(): void { AlertService.push("gaming-off"); }
+        function display(): void { AlertService.push("gaming-mode"); }
     }
 
     IpcHandler {
         target: "alert-night-light-on"
 
         // quickshell ipc call alert-night-light-on display
-        function display(): void { AlertService.push("night-light-on"); }
+        function display(): void { AlertService.push("night-light"); }
     }
 
     IpcHandler {
         target: "alert-night-light-off"
 
         // quickshell ipc call alert-night-light-off display
-        function display(): void { AlertService.push("night-light-off"); }
+        function display(): void { AlertService.push("night-light"); }
     }
 
     IpcHandler {
         target: "alert-always-awake-on"
 
         // quickshell ipc call alert-always-awake-on display
-        function display(): void { AlertService.push("always-awake-on"); }
+        function display(): void { AlertService.push("always-awake"); }
     }
 
     IpcHandler {
         target: "alert-always-awake-off"
 
         // quickshell ipc call alert-always-awake-off display
-        function display(): void { AlertService.push("always-awake-off"); }
+        function display(): void { AlertService.push("always-awake"); }
     }
 
     IpcHandler {
         target: "alert-dnd-started"
 
         // quickshell ipc call alert-dnd-started display
-        function display(): void { AlertService.push("dnd-started"); }
+        function display(): void { AlertService.push("do-not-disturb"); }
     }
 
     IpcHandler {
         target: "alert-dnd-ended"
 
         // quickshell ipc call alert-dnd-ended display
-        function display(): void { AlertService.push("dnd-ended"); }
+        function display(): void { AlertService.push("do-not-disturb"); }
     }
 }

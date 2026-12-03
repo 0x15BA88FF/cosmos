@@ -27,7 +27,7 @@ Files
 
 - F1 Raw config lives in files/<feature>/ and is linked through files. Config of 5 lines or fewer may use pkgs.writeText inline.
 - F2 One owner per target path. No feature writes beneath a path another feature links. A path defined twice is an evaluation error by design.
-- F3 Linked files are read-only store symlinks. Only link config the app never rewrites; anything else stays unmanaged (non-goal).
+- F3 Linked files are read-only store symlinks by default. Only link config the app never rewrites; anything else stays unmanaged (non-goal). `my.liveFilesRoot` is a development-only override that links from a mutable checkout instead, so apps with config auto-reload pick up edits without a rebuild.
 - F4 Targets are relative to $HOME, with no leading slash and no ...
 
 Layers

@@ -176,6 +176,16 @@ Singleton {
         return false;
     }
 
+    // The shell's own audio tap: the expanded media card launches cava to
+    // draw the playback spectrum, and that capture flows through the default
+    // source while the card is open. It is the shell listening to its own
+    // audio, not a person capturing the microphone, so it never counts as a
+    // capture for the privacy indicator or the alert it drives
+    function isCava(node) {
+        const name = root.appName(node).toLowerCase();
+        return name.includes("cava");
+    }
+
     // Streams are what clients create; the portal's screen source is the
     // exception, a node of its own that represents the outgoing capture.
     // The class is the reliable marker — PwNode.isStream only matches nodes
@@ -189,10 +199,13 @@ Singleton {
     }
 
     // A screen cast may carry system audio as another capture stream; that
-    // is not a microphone, so streams the portal marks as Screen stay out
+    // is not a microphone, so streams the portal marks as Screen stay out.
+    // The media card's own cava spectrum tap is the same shape of thing and
+    // is filtered out as well
     readonly property var microphones: streams.filter(node =>
         root.mediaClass(node) === "Stream/Input/Audio"
-            && !root.isScreenRole(root.role(node)))
+            && !root.isScreenRole(root.role(node))
+            && !root.isCava(node))
 
     readonly property var cameras: streams.filter(node => root.isCamera(node))
 

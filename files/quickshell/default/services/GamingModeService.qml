@@ -13,11 +13,17 @@ Singleton {
 
     property bool active: false
 
+    // On the singleton, not only inside the IpcHandler: a function declared
+    // there belongs to the handler, so `GamingModeService.toggle()` from QML
+    // was a TypeError and the island's gaming-mode button silently did nothing
+    // (DI-034).
+    function toggle() { root.active = !root.active; }
+
     IpcHandler {
         target: "gaming-mode"
 
         // quickshell ipc call gaming-mode toggle
-        function toggle(): void { root.active = !root.active; }
+        function toggle(): void { root.toggle(); }
         function set(on: bool): void { root.active = on; }
         function isActive(): bool { return root.active; }
     }

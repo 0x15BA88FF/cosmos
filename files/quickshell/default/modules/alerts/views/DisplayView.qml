@@ -6,10 +6,14 @@ import "../../../config"
 import "../../../services"
 import "../../common"
 
-// The display alerts: pills for a monitor appearing or disappearing and
-// for a resolution / layout change. DisplayService polls hyprctl and this
-// view diffs the monitor names plus a signature of every monitor's geometry.
-// The first snapshot is the baseline, never a set of events
+// The display alerts: one pill that pops when a monitor appears or
+// disappears and, separately, when the resolution / layout changes. The
+// appearing / disappearing half is one alert for the whole phenomenon — the
+// card picks its look from whether any display is connected — because an
+// appearance and a disappearance are mutually exclusive. The layout change
+// is its own event. DisplayService polls hyprctl and this view diffs the
+// monitor names plus a signature of every monitor's geometry. The first
+// snapshot is the baseline, never a set of events
 Item {
     id: root
 
@@ -21,6 +25,18 @@ Item {
     property string connectedDetail: ""
     property string disconnectedName: ""
     property string layoutDetail: ""
+
+    // The alert's current look: whether any display is connected, unless
+    // overridden
+    readonly property bool connected: {
+        if (root.stateOverride !== "")
+            return root.stateOverride === "connected";
+        const list = root.snapshot;
+        return !!(list && list.length > 0);
+    }
+
+    // Empty means "follow the live state"; a value forces the alert's look
+    property string stateOverride: ""
 
     function layoutText() {
         const list = root.snapshot;
@@ -53,12 +69,12 @@ Item {
 
         if (added.length > 0) {
             root.connectedDetail = DisplayService.describe(added[0]);
-            AlertService.push("display-connected");
+            AlertService.push("display");
         }
 
         if (removed.length > 0) {
             root.disconnectedName = removed[0].name || "display";
-            AlertService.push("display-disconnected");
+            AlertService.push("display");
         }
 
         // Same monitors but a different geometry or arrangement
@@ -73,34 +89,37 @@ Item {
 
     onSnapshotChanged: root.reconcile()
 
-    // A monitor was plugged in
+    // The display card content: connected or disconnected look, picked by
+    // the connection state
     Component {
-        id: connectedCard
+        id: displayCard
 
         RowLayout {
             spacing: 8
 
             Icon {
-                name: "monitor"
+                name: root.connected ? "monitor" : "monitor-off"
                 size: 16
-                color: Config.greenColor
+                color: root.connected ? Config.greenColor : Config.dangerColor
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
-                text: "Display Connected"
+                text: root.connected ? "Connected" : "Disconnected"
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
             // The detail line takes whatever width is left and right-aligns
             // it, so the halves sit on opposite edges of the shared card width
             Text {
-                text: root.connectedDetail || "new display"
+                text: root.connected ? root.connectedDetail : root.disconnectedName
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -109,41 +128,7 @@ Item {
         }
     }
 
-    Component {
-        id: disconnectedCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "monitor-off"
-                size: 16
-                color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Display Disconnected"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: root.disconnectedName || "display"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
+    // The layout-change card content: the same monitors, different geometry
     Component {
         id: layoutCard
 
@@ -158,19 +143,21 @@ Item {
             }
 
             Text {
-                text: "Display Layout Changed"
+                text: "Layout"
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
             // The detail line takes whatever width is left and right-aligns
             // it, so the halves sit on opposite edges of the shared card width
             Text {
-                text: root.layoutDetail || "resolution or arrangement changed"
+                text: root.layoutDetail
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -180,28 +167,22 @@ Item {
     }
 
     Component.onCompleted: {
-        AlertService.register("display-connected", connectedCard, AlertService.normal);
-        AlertService.register("display-disconnected", disconnectedCard, AlertService.normal);
+        AlertService.register("display", displayCard, AlertService.normal);
         AlertService.register("display-layout-changed", layoutCard, AlertService.low);
     }
 
     IpcHandler {
-        target: "alert-display-connected"
+        target: "alert-display"
 
-        // quickshell ipc call alert-display-connected display "DP-1"
-        function display(name: string): void {
-            root.connectedDetail = name || "new display";
-            AlertService.push("display-connected");
-        }
-    }
-
-    IpcHandler {
-        target: "alert-display-disconnected"
-
-        // quickshell ipc call alert-display-disconnected display "DP-1"
-        function display(name: string): void {
-            root.disconnectedName = name || "display";
-            AlertService.push("display-disconnected");
+        // quickshell ipc call alert-display display "DP-1" "connected";
+        // without a name the current default display is shown
+        function display(name: string, state: string): void {
+            if (state === "disconnected")
+                root.disconnectedName = name || "display";
+            else
+                root.connectedDetail = name || "display";
+            root.stateOverride = state || "";
+            AlertService.push("display");
         }
     }
 
@@ -210,7 +191,7 @@ Item {
 
         // quickshell ipc call alert-display-layout-changed display "2 displays"
         function display(detail: string): void {
-            root.layoutDetail = detail || "resolution or arrangement changed";
+            root.layoutDetail = detail || "layout changed";
             AlertService.push("display-layout-changed");
         }
     }

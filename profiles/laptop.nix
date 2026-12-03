@@ -25,6 +25,7 @@
   my.imv.users = lib.mkDefault config.my.accounts;
   my.mousepad.users = lib.mkDefault config.my.accounts;
   my.opencode.users = lib.mkDefault config.my.accounts;
+  my.claude-code.users = lib.mkDefault config.my.accounts;
   my.latex.users = lib.mkDefault config.my.accounts;
 
   my.anki.users = lib.mkDefault config.my.accounts;

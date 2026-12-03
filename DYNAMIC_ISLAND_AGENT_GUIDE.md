@@ -1,0 +1,1137 @@
+# Dynamic Island — Agent Guide
+
+Primary technical reference for the Quickshell Dynamic Island. **Read this before modifying
+anything in `files/quickshell/default/modules/island`, `modules/alerts`, `modules/notifications`,
+`modules/common`, or `services/IslandService.qml`.**
+
+This describes the system **as it is today**, not as it is proposed to become. Where the current
+design is known to be wrong, it says so and links to the issue.
+
+- Issues and evidence: [`DYNAMIC_ISLAND_ISSUES.md`](DYNAMIC_ISLAND_ISSUES.md)
+- Architecture plan: [`DYNAMIC_ISLAND_REFACTOR.md`](DYNAMIC_ISLAND_REFACTOR.md)
+- Repo-wide rules: [`RULES.md`](RULES.md), [`AGENTS.md`](AGENTS.md)
+
+> **Before you "fix" a hover, tooltip or input bug, read DI-006, DI-008 and DI-019.** Two separate
+> investigations have already drawn the wrong conclusion about the Wayland input region. The region
+> is correct. The problem is almost always an item that looks inactive but is still in the scene.
+
+---
+
+## 1. Overview
+
+### What it is
+
+A Hyprland/Quickshell top-centre shell surface in the style of Apple's Dynamic Island: a small pill
+that appears at the top of the screen, expands on hover, cycles between views, and morphs into
+larger surfaces (an expanded media card, the notification centre).
+
+It lives in one Wayland layer-shell window on the `overlay` layer, plus a second full-screen
+`top`-layer window used only as a dim backdrop while pinned.
+
+### The two panel types — do not confuse them
+
+| | **Main Island** | **Alerts** |
+|---|---|---|
+| Component | `modules/island/IslandModule.qml` → `pill` | `modules/alerts/AlertStack.qml` |
+| What it is | One pill the user drives: hover to open, cycle views, click controls | Transient OSD/notification cards that appear by themselves and expire |
+| Content | exactly one of: the view conveyor, status, speech, media card, notification centre | a priority-ordered stack of independent cards |
+| Lifetime | persistent while the island is open | each card has its own timeout and removes itself |
+| Input | hover, click, scroll, keyboard ring | hover (pauses expiry), click/right-click (dismiss), horizontal swipe (fling away) |
+| State owner | `services/IslandService.qml` | `services/AlertService.qml` |
+| Architectural health | **this is where the problems are** | **healthy — leave it alone** |
+
+They share one window and one vertical arrangement: the floating stacks sit where the island would
+be while the island is hidden, and are pushed below the pill while the island shows. That is the
+*only* coupling between them.
+
+**There is a third thing in that arrangement: the notification toast stack.** It is not an island
+surface and not an `AlertService` alert, but it behaves like an alert and lives in the alert region
+(see the table below). Reading order, top to bottom: pill, toasts, alerts.
+
+| | toasts (`NotificationToast`) | alerts (`AlertStack`) |
+|---|---|---|
+| Content owner | the notification server, via `NotificationService.toasts` | each alert in `modules/alerts/views/`, via `AlertService.register` |
+| Stack owner | itself (a plain `Column` + `Repeater`) | `AlertService`'s priority-sorted `ListModel` |
+| Card | `NotificationCard` (shared with the centre) | `AlertCard` |
+| Shadow | one per card, in the delegate wrapper | one per card, inside `AlertCard` |
+| Open/close | immediate (no animation yet) | height collapse, owned by `AlertCard` |
+
+Why toasts do not simply become `AlertService` alerts: the registry takes one static `Component`
+per key at startup and revives an existing key rather than stacking duplicates, whereas toasts are
+N simultaneous cards whose content and lifetime belong to the notification server. They borrow the
+*region and the behaviour*, not the service.
+
+**The alert subsystem is well separated and should not be restructured.** `AlertService` owns a
+priority-sorted `ListModel` and knows nothing about card content; each of the 30 alerts in
+`modules/alerts/views/` owns its own trigger logic and registers a `Component` with
+`AlertService.register(key, view, priority)`; `AlertStack` owns arrangement; `AlertCard` owns the
+shell (background, open/close animation, lifespan, gestures). Adding an alert touches two files and
+nothing else.
+
+---
+
+## 2. Architecture
+
+### Directory map
+
+```
+files/quickshell/default/
+├── shell.qml                  Scope: Wallpaper, FrameModule, IslandDim, IslandModule,
+│                              AlertsModule, LauncherModule  (order matters: IslandDim before
+│                              IslandModule so the dim is created first)
+├── config/Config.qml          Singleton: all shared sizes, colours, durations, pins
+├── services/                  25 singletons. State lives here, not in views.
+│   ├── IslandService.qml      ** island visibility, view selection, pin, peek, idle **
+│   ├── AlertService.qml       alert registry + priority model + lifecycle
+│   ├── TooltipService.qml     the one active tooltip request (one cursor -> one tooltip)
+│   ├── RecorderService.qml    the island's capture session; owns the recording-view rule
+│   ├── TogglesService.qml     night light, always-awake, dark theme, power profile
+│   ├── NotificationService.qml  notification server, toasts, panel, DND
+│   ├── SystemStats.qml        system metrics; `active` gated by IslandModule (island open)
+│   └── ...                    Battery, Volume, Network, Bluetooth, Media, Workspaces, ...
+└── modules/
+    ├── island/
+    │   ├── IslandModule.qml   ** The whole main island. See §2.2 **
+    │   ├── IslandDim.qml      full-screen dim backdrop, only while pinned
+    │   ├── IslandDebug.qml    read-only runtime introspection over IPC. See §9
+    │   ├── OverlayLayer.qml   the one tooltip bubble, above the panel and outside its clip
+    │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
+    │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out)
+    │   └── indicators/        the five compact widgets inside DefaultView
+    ├── alerts/
+    │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
+    │   ├── AlertStack.qml     arrangement + alert IPC (dismiss/clear/list)
+    │   ├── AlertCard.qml      card shell: bg, shadow, grow/collapse, expiry, swipe-to-dismiss
+    │   └── views/             30 self-contained alerts
+    ├── notifications/         NotificationView (centre host), NotificationToast (floating stack),
+    │                          NotificationPanel (centre chrome + header), NotificationGroup,
+    │                          NotificationCard, CountBadge, AppTile
+    ├── common/                Icon, AppIcon, IconButton, ToggleButton, ButtonSurface,
+    │                          HoldToConfirmButton, Tooltip, TooltipRows, Gauge, GaugeLabel,
+    │                          MetricGauge, LevelCard, StateCard
+    ├── frame/FrameModule.qml  decorative screen border; `mask: Region {}` so it takes no input
+    ├── launcher/, wallpaper/  unrelated to the island
+```
+
+### 2.2 — Inside `IslandModule.qml`
+
+One `PanelWindow`, ~2010 lines. Read it as seven concerns that share one file (line
+numbers are a guide, not a contract — re-grep if they look stale):
+
+| Lines (approx.) | Concern |
+|---|---|
+| 17–205 | Geometry: active-slot metrics, panel/window sizing, `stacksTop` and the stack positions |
+| 207–750 | The keyboard navigation ring: target collection, focus memory, key handling, long-press |
+| 752–873 | Window setup: anchors, `implicitHeight`, layer, keyboard focus, `mask` |
+| 875–919 | `IpcHandler` (target `island`) |
+| 921–1033 | `IslandDebug` wiring (`describeState` / `describeSurfaces` callbacks) |
+| 1035–1388 | Timers, `Connections` to `IslandService`, and `hoverCatcher` + its gesture surface |
+| 1390–1955 | `ViewSlot`, the `pill` and its surfaces, `OverlayLayer` |
+| 1957–2012 | The pill's shadow, then the two floating stacks: `NotificationToast`, `AlertStack` |
+
+**Key objects**
+
+- **`hoverCatcher`** (`:956`) — a transparent `Rectangle` with two jobs that should not be one
+  object: it defines the window's interactive region (fed to `mask` via `Region { item: ... }`), and
+  it carries the island's own gestures (hover-to-open, empty-space tap, scroll-to-cycle). While
+  hidden it is a 4px strip at y 0; while open it covers `outerGap + reservedPillHeight`.
+  Its gesture surface (scroll, empty-space click) is one unguarded `MouseArea` below the pill.
+  Those handlers used to be guarded `enabled: !island.pillOpen` — true for the island's whole
+  visible life — which made all of them dead code (DI-018). Do not re-add such a guard.
+- **`pill`** (`:1171`) — the panel. Owns position, size, radius, the three-piece background,
+  border, an unconditional `clip`, and hosts the content surfaces.
+- **`ViewSlot`** (`:1036`) — an inline `component`. One per view. Declares its metrics contract
+  and its two axes (`cycleMember`/`overlayActive`/`shown`); translates by
+  `distance * (pillHeight + padding)` only while it is actually riding the conveyor.
+- **`slotLayer`** (`:1349`) — holds the six `ViewSlot`s. Pinned to `island.pillHeight`, *not*
+  `anchors.fill`, so its content does not drift when the pill grows past it.
+- **`mediaView` / `notificationView`** — the other two surfaces, `anchors.fill: parent` on the
+  pill, permanently instantiated. Each declares a readonly `active` property and binds
+  `visible: active || opacity > 0.001`, so a faded-out surface leaves the scene. **This used to be
+  the single largest source of bugs in the island (DI-008); do not reintroduce opacity-only
+  hiding — see §6 pitfall 1.**
+- **`selectionRing`** (`:1527`) — the keyboard focus ring, deliberately inside the pill so it is
+  clipped with the control it outlines.
+- **`overlayLayer`** (`:1572`) — the tooltip bubble: a sibling *above* the pill, outside its clip.
+- **`pillShadow`** (`:1593`) — a `RectangularShadow` mirroring the pill's geometry at `z: -1`.
+
+### Communication pathways
+
+```
+Hyprland / D-Bus / sysfs
+        │
+        v
+   services/*  (singletons; the only owners of real state)
+        │  property bindings + signals
+        v
+   IslandService  ──── derived `view` string + flags ────> IslandModule
+        ^                                                      │
+        │  function calls (show/hide/cycle/peek/interact)       │ reads
+        └──────────── views, indicators, IPC ───────────────────┘
+
+   quickshell ipc call <target> <fn>  ──> IpcHandler in whichever component owns it
+```
+
+There are **60 IPC targets** across the shell. The island's own is `island`; alerts use `alerts`
+plus one `alert-*` target per alert; several `*-sim` targets exist purely to simulate hardware
+state for testing (`network-sim`, `bluetooth-sim`, `lid-sim`, `battery-sim`, `display-sim`,
+`critical-sim`). **These simulators are the best way to exercise alert behaviour** —
+`quickshell -c default ipc show` lists everything.
+
+---
+
+## 3. Rendering and layout
+
+### The window
+
+```qml
+anchors.top: true
+visible: true            // ALWAYS mapped, so the hover strip can catch the cursor while hidden
+implicitWidth: 640       // maxWidth
+exclusionMode: ExclusionMode.Ignore
+WlrLayershell.layer: WlrLayer.Overlay
+mask: Region { Region { item: hoverCatcher }
+               Region { item: toastStack }
+               Region { item: alertStack } }
+```
+
+The window is **never** sized to the pill. Its height reserves the worst case of every state up
+front, because resizing a Wayland layer surface forces a buffer resync with the compositor and
+visibly stutters everything the window draws. Two properties carry that:
+
+- `panelReservedHeight = max(reservedPillHeight, notificationSurfaceHeight)` — what the panel holds.
+- `stacksTop = outerGap + panelReservedHeight + alertGap` — **the single source of truth** for
+  where the floating stacks begin once the island is open. `toastStackTop` and `alertStackTop`
+  derive from it (toasts first, alerts below), and both the window height and each stack's `y`
+  measure from those, so they cannot disagree. Deriving them separately is what caused
+  DI-003/DI-010.
+- `stacksLift` — how far the stacks slide *up* into the island's spot while it is closed. The
+  stacks' `y` is `stackTop - stacksLift`; the window reserves from `stackTop` alone, which is
+  always the lower position, so opening the island cannot resize the surface (DI-041).
+
+Two rules for the height terms:
+
+- Each stack contributes **only while it has cards**. An empty stack still has a top, and adding
+  `shadowRoom` to it reserved 40px for cards that did not exist — enough to resize the surface by
+  12px every time the notification centre opened (DI-041).
+- `stackTop(top, height)` clamps a stack so it stays on screen. With the centre at full height
+  there is only room for about one card beneath it.
+
+`implicitHeight` is clamped to `screenHeight` as a guard.
+
+Measured reference geometry (1366x768, scale 1): window **640x708**, constant across every state —
+closed, the centre open, the centre closed, toasts up — at screen x 363. Pill 200x36 at window
+(220,8) on the default view; 200x9 at (220,-9) as the closed notch; 426x58 at (107,8) on the status
+view; 428x660 at (107,8) with the notification centre open. Toast stack 364 wide at window x 138,
+y 8 with the island closed and y 56 with it open.
+
+`mask` is the **input region only**; it does not clip rendering. It was measured correct — do not
+"fix" it (DI-019).
+
+### How the pill is sized
+
+```
+pill.width  = notificationOpen? Config.notificationPanelWidth
+            : mediaExpanded?    mediaView.implicitWidth
+            : activeSlotWidth + pillHorizontalPadding*2
+pill.height = notificationOpen? Config.notificationPanelHeight
+            : mediaExpanded?    mediaView.implicitHeight
+            : pillHeight                  // = activeSlotHeight, or compactPillHeight
+```
+
+**Size comes from the ACTIVE slot, resolved when the view changes** — never derived from the
+animated conveyor. Each slot contributes `active ? value : 0` and the panel takes a `Math.max`,
+which picks out the one active slot:
+
+```qml
+// on ViewSlot — the metrics contract. Defaults suit the compact views; a view
+// with its own needs declares them at its slot, so the panel never has to
+// know about any particular view (DI-017).
+property real contentHeight: island.compactPillHeight
+property real horizontalPadding: island.padding
+property real verticalPadding: 0
+```
+
+The old form was `max(over slots: |distance| < 1 ? implicitWidth : 0)` — a step function of an
+animated value, so the width target only became correct when the slide *finished* and the panel
+then animated again from there. That is why shrinking took twice as long as growing and stood still
+for the first half (DI-004). Mid-slide content is contained by the clip instead.
+
+Measured settled `implicitWidth` per view: default 188, workspaces 284, applications 204, actions
+402, status 414, speech 224, media 400 — panels 200/296/216/414/426 with padding.
+
+### The background
+
+Three pieces, not one `Rectangle`: `topCap` (rounded top, flat bottom), `middleFill` (sharp), and
+`bottomCap` (rounded bottom, flat top) that slides down as the pill grows, plus `pillBorder` tracing
+the real outline. Each cap is a clipped window onto a full pill twice its own height, so Qt's
+"radius cannot exceed half the smaller dimension" clamp never kicks in.
+
+**Keep this.** A single rounded `Rectangle` reads as an oval while width and height animate
+together; the decomposition keeps the top corners planted and only moves the bottom ones.
+
+### Clipping
+
+```qml
+clip: true   // unconditional, and must stay that way
+```
+
+The panel always clips. **Rule for new work: never add anything to the pill that needs to draw
+outside it.** If it must escape, it belongs in `OverlayLayer`, not in the panel.
+
+This used to be conditional — `MetricGauge` kept its tooltip bubble as a child of the gauge,
+positioned below the pill, so the pill switched `clip` off for the whole time the status view was
+active in order to let it show. With containment gone, the outgoing view (parked +128px down,
+fading over 250ms) was plainly visible under the panel on every entry: that was DI-001. An earlier
+attempt tied `clip` to the aggregate hover state instead, which re-clipped the instant hover was
+lost and swallowed the tooltip. Phase 3 removed the trade-off by moving annotation out of the
+panel.
+
+### The one-visible-surface invariant
+
+The pill hosts three mutually exclusive surfaces — the view conveyor (`slotLayer`), the expanded
+media card (`mediaView`) and the notification surface (`notificationView`). **At most one may be
+`visible` at a time**, apart from the brief cross-fade when one replaces another.
+
+Each declares:
+
+```qml
+readonly property bool active: /* is this the surface that owns the pill? */
+visible: active || opacity > 0.001
+```
+
+`active` keeps the surface in the scene for the whole of a fade-in, so it is never missing for a
+frame; the opacity term keeps it there for the rest of a fade-out and drops it once it is genuinely
+invisible. `notificationView` has no single opacity of its own (its panel child owns the fade), so
+it watches `notificationOpen || notificationSurfaceHeight > 0` instead — the held reserved height
+already spans the close morph.
+
+The toast stack is **not** part of this invariant: it is not a pill surface. It is a sibling of the
+pill, always in the scene, and visible whenever a toast is up regardless of what the pill is doing.
+
+Assert it at any time with:
+
+```sh
+node scripts/island-probe.js surfaces
+```
+
+It checks `visible` and **not** `enabled`, deliberately: see §6 pitfall 1.
+
+### Responding to content changes
+
+Views are never destroyed; all six `ViewSlot`s plus `MediaView` and `NotificationView` are
+instantiated at all times — only their visibility changes. "Switching views" moves them, fades them,
+and changes which one is `enabled` and `visible`. Content-driven sizes (the media card) propagate
+up through `implicitHeight` into the pill and, via `maxPillHeight`, into the window height. The
+toast stack's own height reaches the window through `toastStackHeight` instead, since it is not in
+the pill.
+
+---
+
+## 4. State and transitions
+
+### `IslandService` (22 properties, 4 timers)
+
+| Property | Meaning |
+|---|---|
+| `shown` | the island is open (hover, keybind, peek or force) |
+| `pinned` | opened indefinitely via Super+I; also set by critical windows |
+| `criticalOpen` | the pin was automatic (a critical window) — excluded from dim + keyboard |
+| `forceVisible` | a notification surface needs the island up; no pin, no keyboard, no dim |
+| `hovered` | the cursor is over the island (written by `IslandModule.updateHover()`) |
+| `peeked` | a transient view shown for `peekDelay` ms; wins over everything |
+| `peekOpened` | the island was opened *by* a peek, so it hides again when the peek ends |
+| `viewIndex` | position in `views` |
+| `statusOpen` | the status overlay is up |
+| `mediaExpanded` | the pill is morphed into the media card |
+| `heldOpen` | a speech session is holding the island open on the speech view |
+| `recordingView` | `"video"`/`"audio"` while a recording runs; defaults the whole island there |
+| `actionsSub` | which actions submenu is open; `""` is the main row |
+| `trayOpen` | the applications view is showing the tray instead of pins |
+| `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
+
+**The derived view** — one string resolving a 5-level priority chain (`IslandService.qml:70`):
+
+```
+peeked  >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
+```
+
+`views` is `["default", "workspaces", "applications", "actions"]`.
+
+**Two further booleans override the pill's content entirely and are *not* in that chain:**
+`mediaExpanded` and `NotificationService.panelOpen`. (`NotificationService.toastActive` used to be
+a third — it no longer touches the pill at all, see DI-041.)
+
+So "what the island shows" is really two orthogonal axes (*which cycle view* and *which surface
+occupies the pill*) stored as one string plus two booleans across two singletons. Overlay views
+(status, speech, recording) are smuggled into the string axis and then need special cases in
+`ViewSlot.distance` to stop them behaving like conveyor steps. Expect that to be the reason a
+view-related change behaves oddly.
+
+Timers: `idle` (3000ms, hides an unpinned, unhovered island), `revert` (ends a peek),
+`scrollDebounce` (100ms, coalesces one wheel gesture into one action), `resetView`
+(`animationDuration + 20`, resets to the default view *after* the close animation so the swap is
+never seen).
+
+### The conveyor
+
+Views ride a vertical conveyor:
+
+- `conveyorTarget` (int) — the settled position in cycle steps, kept **unwrapped** so consecutive
+  cycles never jump. `onViewChanged` advances it by the shortest signed step count.
+- `conveyor` (real) — follows `conveyorTarget` through a `Behavior`, `enabled: IslandService.shown`
+  so changes made while hidden snap instead of sliding.
+- `ViewSlot.distance` — signed distance from the active view, wrapping at ±length/2 so the one slot
+  that teleports across the seam always does so outside the visible range.
+- Position comes from `transform: Translate { y: distance * (pillHeight + padding) }`, with
+  **no `Behavior`** — motion is supposed to come entirely from `conveyor`'s own animation.
+
+**Two axes, stated explicitly on `ViewSlot`** — read these before touching view transitions:
+
+- `cycleMember` — is this slot part of `IslandService.views` (the scroll cycle)?
+- `overlayActive` — does an overlay (status, speech, a recording submenu) own the panel right now?
+- `shown` — should this slot be on screen? True for the active slot, and for a cycle member
+  mid-slide, because its neighbour is passing it.
+- `distance` — a conveyor **position** and nothing else. Overlays, and cycle members while an
+  overlay is up, sit at 0 and cross-fade.
+
+`distance` used to return a position of `2` to mean "not shown", which snapped the outgoing view
+128px down while its opacity eased out over 250ms — position and opacity disagreeing, which made
+overlay swaps pop and was two of DI-001's three mechanisms. **Do not reintroduce a sentinel
+position to mean "hidden".** Visibility is `shown`; position is `distance`.
+
+A faded-out slot also leaves the scene (`visible: opacity > 0.001`), because an overlay-hidden slot
+now sits at distance 0 *inside* the panel's clip and would otherwise stay in the input path.
+
+### Pinning and visibility
+
+| Opened by | `shown` | `committed` | `keyboardFirst` | dim | hides when |
+|---|---|---|---|---|---|
+| hover the top edge | — (notch only) | — | — | — | with the cursor |
+| clicking the notch | ✓ | ✓ | — | ✓ | Escape, Super+I, or a backdrop click |
+| Super+I | ✓ | ✓ | ✓ | ✓ | Escape, Super+I, or a backdrop click |
+| peek | ✓ | — | — | — | when the peek ends, unless hovered/interacted |
+| notification (`forceVisible`) | ✓ | — | — | — | when the surface clears |
+| speech (`heldOpen`) | ✓ | — | — | — | when the session ends |
+| critical window | ✓ | ✓ | — | — | when the window resolves |
+
+**Three states, and the island only opens when asked.** Hover reveals a notch; clicking it opens
+the island. There are no modes to switch between.
+
+- **Hover the top edge** = a **notch**, nothing more. The notch **is the pill**, at its smallest:
+  `island.closedWidth` x `Config.notchHeight`, flush with the screen edge. Clicking it animates one
+  object down and open rather than cross-fading two (DI-032), which is why the geometry `Behavior`s
+  are unconditional and `slotLayer.active` requires `IslandService.shown`. No
+  dim, no keyboard, no content the user did not ask for. `notchVisible` is `!shown && hovered`.
+- **Clicking the notch** = open, committed, dimmed. The click is also what makes the compositor
+  grant focus, so the keyboard *and* the pointer are both live from then on and Escape closes.
+  `OnDemand` must therefore already be set **while the notch shows** — if the surface is still
+  `None` when that click lands, the grant never happens.
+- **Clicking anything in an already-open island** also commits it (a peek or notification can put
+  the island up uncommitted).
+- **Super+I** = committed, keyboard-first. Takes `Exclusive` focus so the arrow keys work with no
+  click to grant them, then **steps down to `OnDemand` one transition later** (`focusSettled`),
+  which keeps the keyboard it acquired and gives the pointer back.
+
+**Focus is held by re-taking it, not by keeping Exclusive.** This is the part to understand before
+changing anything here:
+
+| | |
+|---|---|
+| `wantsKeyboard` | `committed && !criticalOpen` — a committed island wants the keyboard however it was opened |
+| `wantsExclusiveFocus` | `wantsKeyboard && !focusSettled` — Exclusive is a *momentary grab* |
+| `focusSettled` | true a transition after focus arrives (→ `OnDemand`); false again whenever focus is lost while `wantsKeyboard` |
+| `focusRegain` | 80ms debounce before re-asserting, so a momentary handover settles first |
+
+Why it has to work this way, from two measurements that pull in opposite directions:
+
+- **Holding `Exclusive` suppresses pointer delivery for the whole client** — not just this surface.
+  That is what stopped the dim backdrop ever receiving a click (DI-005, DI-011, DI-031).
+- **Under `OnDemand` the compositor may reassign keyboard focus freely**, and a workspace switch
+  does exactly that: it focuses the new workspace's window and the island silently stops receiving
+  keys, permanently (DI-033).
+
+So neither value works as a steady state. Exclusive is asserted only to *acquire* focus and released
+as soon as focus is in hand; if something later takes it, it is asserted again. Steady state is
+`OnDemand`, so the pointer and the backdrop work.
+
+**Do not "simplify" this to a fixed `keyboardFocus` value.** Both fixed values have been tried and
+each breaks one half of the island.
+
+`OnDemand` giving both at once is measured, not assumed (DI-025). An earlier design assumed they
+were mutually exclusive and built two modes plus Super+Tab around it; that was wrong.
+
+**The dim means: you deliberately opened this.** It reads `IslandService.committed`.
+
+**Clicking the backdrop dismisses the island in every committed state**, because no state holds
+`Exclusive` for longer than it takes to acquire focus.
+
+It used to read observed focus (`keyboardHeld`), which was the honest signal while an unfocused
+*open* island could exist — but focus is not **stable**: it can drop and return across a view
+change, and a workspace-switch peek under an open island made the backdrop visibly blink (DI-027).
+`committed` is state this shell owns and only changes when the user asks.
+
+It is still honest, because committing is only reachable by clicking the island or pressing Super+I,
+both of which hand over the keyboard. `criticalOpen` is the exception and is excluded: it commits
+automatically, never holds focus, and so must never dim.
+
+The **selection ring** still reads observed focus (`keyboardActive` = `keyHandler.activeFocus`),
+because it promises something narrower — that the arrow keys will work right now. Each reads what it
+actually means; **do not collapse them into one flag.**
+
+`criticalOpen` needs no exclusions: an automatic open commits with `keyboardFirst: false`, so it
+never takes the keyboard and therefore never dims.
+
+### Transitions
+
+There is **no transition lifecycle**. Nothing signals "a transition started/finished". Six timers
+guess it from `Config.animationDuration + 20`:
+
+```
+IslandModule.pillClose        park the pill as a circle after the close fade
+IslandModule.mediaCollapse    release the media card's reserved height
+IslandDim.hideTimer           unmap the backdrop after its fade
+AlertCard.removeTimer         remove the card after its close animation
+NotificationView.heightHold   release the reserved surface height
+IslandService.resetView       reset to the default view after hiding
+```
+
+Plus **9** `Qt.callLater` deferrals in `IslandModule.qml` (letting bindings settle before rebuilding
+the keyboard ring) and **4** files carrying manual `layoutTick`/`notificationTick` counters to force
+non-reactive expressions (`mapToItem`, `repeater.itemAt`) to re-evaluate. See DI-014.
+
+Two flags exist purely to keep animations out of the open/close fade:
+
+- `pillOpen` — geometry stays at the open size until the close fade finishes, then snaps to the
+  12px parked circle while invisible. **True for the island's entire visible life** — several
+  `enabled: !pillOpen` guards depend on this and are consequently always off (DI-018).
+- `animatePillWidth` — set `false` on open, then `true` via `Qt.callLater`, so the first frame snaps
+  to the opening view's width instead of morphing.
+
+---
+
+## 5. Interaction
+
+### Hover
+
+Two reporters feed one aggregate:
+
+```qml
+function updateHover() {
+    IslandService.hovered = pillHover.hovered || catcherHover.hovered;
+}
+```
+
+`catcherHover` is `enabled: !island.pillOpen` (so it only works while closed); `pillHover` covers
+the pill. Either one holds the island open, so moving from the strip onto the pill never starts the
+idle countdown.
+
+**Hover is single-winner.** A `MouseArea` with `hoverEnabled: true` *consumes* the hover event, so
+items beneath it never see it. A `HoverHandler` does not consume — but it sets `acceptHoverEvents`
+on its **parent item**, so attaching one to a new full-size `Item` layered over other content blocks
+them just as effectively (this was measured the hard way; see DI-006's note on the accidental probe).
+
+One live consequence:
+
+- The shared `Tooltip`'s own full-size `MouseArea` steals hover from the control it annotates, so
+  host hover tints and `cursorShape` never engage. **DI-009, still open** (phase 3). Tooltips
+  themselves fire reliably; it is the host's own hover feedback that is suppressed.
+
+Historically there was a second, worse one: the hidden `MediaView`'s transport `MouseArea`s owned
+hover across the pill's **right half** in every view (DI-008). Fixed in phase 1 by the
+one-visible-surface invariant above. If a control stops responding, check that invariant first.
+
+### Clicks, scroll, gestures
+
+- Controls handle their own clicks (`IconButton`, `ToggleButton`, `ButtonSurface`, raw `MouseArea`s
+  for pins/workspaces/tray items).
+- `StatusView` has a root `TapHandler { gesturePolicy: ReleaseWithinBounds }` to consume clicks on
+  the meters so they never fall through to the backdrop dismissal.
+- **Scroll direction is per device.** The wheel and the touchpad are configured with different
+  natural-scroll settings (`input:natural_scroll = false`, `input:touchpad:natural_scroll = true`),
+  but the compositor applies those before the event reaches the island, so the sign already follows
+  the scroll direction on both. The handler detects high-resolution scrolling (a touchpad populates
+  `pixelDelta` and reports partial 120-unit notches) only to select which device's invert escape
+  hatch applies; `Config.scrollInvertCycleTouchpad` and `Config.scrollInvertCycle` both default to
+  `false`. Inverting the touchpad as well double-inverts its natural scrolling (DI-024 follow-up).
+  QML's `WheelEvent` does not expose the device, so that heuristic is the only discriminator
+  available. `islandDebug geom`'s `.scroll.lastWheel` shows the last event and which device it was
+  attributed to.
+- **A deliberate interaction commits the island.** `IslandService.interact()` calls
+  `commitFromPointer()`, and every control's click handler and the scroll gesture already route
+  through `interact()` — so "use it and it stays" needs no per-control wiring. If you add a control,
+  calling `interact()` is all it takes.
+- **Committing also adopts a peek.** `commit()` calls `adoptPeek()`, which promotes the peeked view
+  to the real one and stops the revert timer. Without it, committing an island that a workspace
+  switch had peeked open left `peekOpened` set and the peek's own timer hid it a second later
+  (DI-028).
+- **A surface that owns the pill owns its background and its scrolling.** `hoverCatcher`'s gesture
+  `MouseArea` sits below the pill and handles the island's *empty space* — a click dismisses, a
+  wheel cycles. Both return early while `notificationOpen`, because the notification centre's
+  background is content, not empty space: clicking a gap between cards used to dismiss the island
+  and scrolling a short list used to close the panel (DI-036). The media card is deliberately
+  excluded — folding it by clicking its empty space, and collapsing it by scrolling, are intended.
+- **If QML needs to call a service function, declare it on the singleton** and let the
+  `IpcHandler` delegate to it. A `function` inside an `IpcHandler { }` block is a method of *the
+  handler*, not of the enclosing `Singleton` — so `SomeService.doThing()` from QML is a TypeError.
+  Three island buttons were silently dead for exactly this reason (DI-034).
+- **`hoverCatcher`'s geometry *is* the window's Wayland input region.** It must cover whatever the
+  panel currently shows, which is why it measures from `panelReservedHeight` and not
+  `reservedPillHeight` — the latter does not know about notification surfaces, and with the
+  notification centre up the region was 428x44 against a 428x420 panel, so most clicks in it fell
+  through to the backdrop and dismissed the island (DI-030). **If you add a taller surface, make
+  sure `panelReservedHeight` accounts for it.**
+- **Scroll and empty-space clicks** are one unguarded `MouseArea` on `hoverCatcher`, below the
+  pill. Scrolling cycles views (or backs out of a submenu); clicking empty space collapses the
+  media card, or dismisses the island in keyboard mode. It is a `MouseArea` and not a
+  `TapHandler` on purpose: a `MouseArea` only receives a press that no item above it accepted,
+  which is exactly "empty space". A `TapHandler` takes a passive grab and would fire *alongside*
+  the control under the cursor — clicking a button in keyboard mode would also dismiss the island.
+  All of this was dead code until phase 6, guarded `enabled: !island.pillOpen` (DI-018).
+- `AlertCard` carries its own `TapHandler`s (left and right dismiss), a `DragHandler` for
+  swipe-to-fling, and a `HoverHandler` that pauses expiry.
+- `NotificationCard` implements swipe-to-dismiss with a raw `MouseArea` and scene-mapped deltas,
+  declared *before* its content so header buttons still get their own clicks.
+
+### Tooltips
+
+One implementation, three parts:
+
+```
+Tooltip (modules/common)      zero-sized; a HoverHandler attached to its HOST
+      |  request/release
+      v
+TooltipService (singleton)    the ONE active request: source item, text or content, margin
+      |
+      v
+OverlayLayer (modules/island) the ONE bubble, sibling of the panel at z:5, enabled: false
+```
+
+Declared at a call site exactly as before:
+
+```qml
+IconButton {
+    onClicked: ...
+    Tooltip { text: "Power" }
+}
+```
+
+Properties: `text`, `content` (a `Component` for rich tooltips), `showDelay` (500ms default; `0`
+publishes synchronously), `hideDelay` (200ms grace), `margin`, `active`.
+
+For a rich tooltip use **`TooltipRows`** — an accented title over a two-column key/value grid,
+shared by the status meters and the status indicator's system overview:
+
+```qml
+Tooltip { content: overview }
+
+Component {
+    id: overview
+    TooltipRows {
+        title: "System"
+        accent: Qt.alpha(Config.foregroundColor, 0.85)
+        rows: [{ k: "CPU", v: "23%" }, { k: "GPU", v: gpuPresent ? "11%" : "" }]
+    }
+}
+```
+
+A row whose `v` is empty is dropped, so callers can list optional hardware unconditionally instead
+of building the array conditionally.
+
+The bubble pads its label by 12/8 for plain text and 14/12 for rich content (`OverlayLayer`).
+
+**Three things here are deliberate. Do not "tidy" them:**
+
+1. **`Tooltip` is zero-sized and draws nothing.** It used to fill its host with a hover-only
+   `MouseArea` at `z: 1`, which silently stole hover from the control it annotated — host tints and
+   `cursorShape` never engaged, and declaration order decided which of the two won (DI-009).
+2. **The `HoverHandler` is attached to the host imperatively, in `Component.onCompleted`.** A
+   declarative `parent: root.host` binding never fires (`root.parent` is unset at construction), and
+   a host-sized item with a local handler blocks the host. Both were measured.
+3. **`hideDelay` exists because Qt periodically re-validates hover** for every handler in the
+   window — measured as ~100 synthetic samples at a stale position while the cursor sat still — so
+   `hovered` can blip false and back true under a stationary cursor. Releasing on the first loss
+   restarts the fade on every blip.
+
+Only one tooltip can be wanted at a time (one cursor), which is why a single shared request and a
+single bubble are enough. `release()` only clears if the caller still owns the request, so a
+control losing hover *after* its neighbour claimed the tooltip cannot cancel the neighbour's
+bubble.
+
+**`OverlayLayer` latches the request** (`latchedSource`/`latchedText`/`latchedContent`) and drops
+it only once the fade-out has finished. Do not bind the bubble's geometry straight to
+`TooltipService`: releasing a tooltip nulls `source` mid-fade, which collapsed the anchor to (0,0)
+and left the bubble fading out as a small box at the window's left edge (DI-023). Showing is also
+gated on `measured`, so a rich tooltip's unmeasured `Loader` stub is never positioned.
+
+The keyboard selection ring deliberately stays **inside** the panel: it outlines a control that
+rides the conveyor, so it must be clipped along with it.
+
+### Keyboard ring (pinned only)
+
+`collectKeyboardItems()` walks the active surface depth-first; anything exposing a `clicked` or
+`held` function is a target, and its children are then skipped so a button's inner `MouseArea` is not
+collected twice. Opt out of the walk with `property bool keyboardSkip: true` (the media card's seek
+track does). Left/Right move, Up/Down cycle views, Enter/Space activate on *release* (so a held key
+can become a long press at 650ms), Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape
+backs out one level or closes. Focus is remembered per context in `focusMemory`, keyed by view (or
+`"actions:<sub>"`), and dropped when the island closes.
+
+`selectionRing` re-maps its target via `layoutTick`, because `mapToItem()` is not reactive.
+
+### Backdrop
+
+`IslandDim` is a separate full-screen `PanelWindow` on `WlrLayer.Top`, mapped only while pinned,
+whose mask is the backdrop rect when active and an empty `Region` during the fade-out. Its
+`MouseArea` calls `IslandService.hide()`. It is correct, and it **never receives the click**, because
+the island's `Exclusive` keyboard focus suppresses pointer delivery (DI-005).
+
+---
+
+## 6. Development conventions
+
+### Existing conventions (follow these)
+
+- **4-space indent** in `modules/`, **2-space** in `config/Config.qml`. Match the file you are in.
+- **Comments explain *why*, in prose, often several lines.** This codebase is unusually
+  well-commented and the comments carry real history ("this used to pop instantly", "a resize forces
+  a buffer resync"). Preserve them; if you change the code they describe, update the comment in the
+  same edit. **If a comment explains a workaround you are removing, say so in the commit.**
+- **State lives in `services/` singletons**, views render it. `WorkspacesView` is the model to
+  follow: *"Workspace data lives in WorkspacesService; this view only renders it."*
+  (`ActionsView` violates this — DI-016.)
+- **All shared constants go in `config/Config.qml`.** No magic numbers for colours, gaps, radii or
+  shared durations.
+- `readonly property` for anything derived; plain `property` only for genuinely mutable state.
+- `id: root` for a component's own root.
+- Repo rules in `RULES.md` apply: one logical change per commit, never mix a refactor with a
+  behaviour change, and never edit import lists to register a module.
+
+### Adding a cycle view
+
+1. Create `modules/island/views/MyView.qml`. Root an `Item` exposing `implicitWidth`; copy
+   `WorkspacesView`, which is the model to follow in every respect (it renders service state and
+   owns none).
+2. Add a `ViewSlot` in `slotLayer`, with `viewName: "myview"` and
+   `implicitWidth: myView.implicitWidth`, and the view `anchors.centerIn: parent`.
+3. Add `"myview"` to `IslandService.views` — that is what puts it in the scroll cycle and makes it
+   peekable.
+4. Add the slot to the four `Math.max` lists at the top of `IslandModule.qml`
+   (`activeSlotHeight`, `activeSlotWidth`, `activeSlotPadding`) and to `IslandDebug`'s
+   `slotShown`. **This is the one piece of boilerplate left** — the lists have to name every slot.
+5. If the view needs its own height or padding, declare it *at the slot*:
+
+```qml
+ViewSlot {
+    viewName: "myview"
+    implicitWidth: myView.implicitWidth
+    contentHeight: myView.implicitHeight    // optional
+    horizontalPadding: 10                   // optional
+    verticalPadding: 4                      // optional
+    MyView { id: myView; anchors.centerIn: parent }
+}
+```
+
+Do **not** add a special case to the panel's geometry — that was DI-017.
+
+For a **non-cycle overlay** (like status or speech), do *not* add it to `views`. Add a flag to
+`IslandService`, fold it into the derived `view` priority chain, and make sure `overlayActive` on
+`ViewSlot` accounts for it. You do not need to touch `distance`: overlays stay at position 0 and
+cross-fade, which is what `shown` handles. Encoding "hidden" as a position is the mistake that
+produced DI-001.
+
+**Session state belongs in a service, not the view** — see `RecorderService`/`TogglesService` and
+DI-016. A view may be unloaded; a session must not be.
+
+### Adding an alert
+
+Two files, no plumbing:
+
+1. Create `modules/alerts/views/MyAlertView.qml`: an `Item` holding a `Component` for the card
+   content (reuse `LevelCard` or `StateCard` where they fit), a
+   `Component.onCompleted: AlertService.register("my-alert", myCard, AlertService.normal)`, and
+   whatever watches the state and calls `AlertService.push("my-alert")`.
+2. Add `MyAlertView {}` to `modules/alerts/AlertsModule.qml`.
+
+Conventions that matter here:
+
+- **Priorities**: `critical` (0, 7000ms), `normal` (1, 4000ms), `low` (2, 2500ms). Max 4 cards.
+- **Pushing an already-showing key revives it** (fresh lifespan) rather than stacking a duplicate —
+  that is how OSDs that keep refreshing work.
+- **Distinguish a state from an event.** Nearly every alert needs a settle guard so the *first*
+  sync after startup (or a device switch) does not pop a card. `VolumeView` is the reference
+  implementation: a `settled` flag, a 300ms `settle` timer armed on readiness, and a 100ms
+  `announce` coalescer for bursts. `AlertsModule` additionally suppresses all pushes for the first
+  8 seconds.
+- Add an `alert-<name>` IPC function so it can be fired without the hardware.
+
+### Implementing animations consistently
+
+**Every animation names a duration token and an easing token from `Config`. No literals, and never
+rely on the default easing.** The tokens are named for what the motion *means*:
+
+| Token | ms | For |
+|---|---|---|
+| `durationReactive` | 80 | audio-rate motion (the media card's spectrum bars) |
+| `durationInstant` | 120 | press feedback |
+| `durationQuick` | 150 | hover tints, small state changes |
+| `durationSmooth` | 200 | opacity fades, icon rotation, submenu widths |
+| `durationStandard` | 250 | panel morphs and view transitions (alias: `animationDuration`) |
+| `durationReveal` | 600 | one-shot reveal sweeps (gauges, rings filling from empty) |
+| `durationPulse` | 600 | one half-cycle of a looping pulse |
+| `durationAmbient` | 7000 | artwork rotation |
+
+`easingStandard` (`OutCubic`) for everything one-shot; `easingPulse` (`InOutSine`) for loops.
+`durationReveal` and `durationPulse` are both 600 deliberately — different meanings, may diverge.
+
+Check the convention holds:
+
+```sh
+grep -rhoE "duration: [A-Za-z0-9_.]+" modules/ | sort | uniq -c   # tokens only
+grep -rhoE "easing\.type: [A-Za-z0-9_.]+" modules/ | sort | uniq -c
+```
+
+Three hard rules, each earned:
+
+- **Never animate `implicitWidth`/`implicitHeight`** — animate the explicit size and leave the
+  implicit one as a stable layout input (DI-020).
+- **Never make a layout input a function of an animated value** (DI-004).
+- **Do not use `SmoothedAnimation` with `duration`/`easing.type`** and expect them to apply; it is
+  driven by `velocity`, so those are silently ignored.
+
+### Pitfalls — read before changing input, layout or animation
+
+1. **`enabled: false` does not take a subtree out of the input path.** Measured: descendant
+   `MouseArea`s stay effectively enabled under a disabled ancestor and keep owning pointer input
+   (DI-008) — Qt's effective-enable propagation early-returns on a subtree that already matches the
+   new value, so descendants with their own `enabled` bindings can be left enabled. Use
+   `visible: false`, or unload it. Keep `enabled` as the *semantic* gate; never rely on it for
+   input isolation, and never assert an input invariant against it.
+2. **`opacity: 0` hides rendering, not input.** Same thing from the other direction. An
+   opacity-0 subtree is fully interactive.
+3. **Hover is single-winner.** Any hover-accepting `MouseArea` above your control takes its hover.
+   Check what is layered over you before concluding your handler is wrong.
+4. **The input region (`mask`) is correct.** Two investigations have blamed it wrongly. Measure
+   before touching it (DI-019), and keep `Region { item: ... }` rather than hand-rolled geometry.
+5. **Nothing inside the pill may draw outside it** — the pill's clip is the only containment, and it
+   is already compromised for one view (DI-013).
+6. **Resizing the window mid-animation stutters everything.** The height must be constant across a
+   transition — verify with `island-probe.js notify` / `watch`, not by eye. Anything that feeds the
+   window height must measure from `stacksTop` and the stack tops derived from it, never add a
+   surface height a second time.
+7. **A QML hot reload does not recreate the Wayland surface or its input region.** Restart Quickshell
+   fully before concluding anything about input.
+8. **`mapToItem()` and `repeater.itemAt()` are not reactive.** Bindings that use them need a
+   `layoutTick`-style dependency, which is why those counters exist.
+9. **Views are never destroyed.** Anything you store in a view persists for the session — and will
+   silently break if views ever become unloadable (DI-016).
+10. **`pillOpen` is true for the island's whole visible life.** An `enabled: !pillOpen` guard means
+    "never, while the island is open" (DI-018).
+
+---
+
+## 7. Known issues and limitations
+
+Full tracker: [`DYNAMIC_ISLAND_ISSUES.md`](DYNAMIC_ISLAND_ISSUES.md). The seven reported issues
+reduce to four architectural causes:
+
+| Cause | Summary | Issues | State |
+|---|---|---|---|
+| **A** | Three mutually exclusive surfaces stacked in one pill, hidden by opacity only, so hidden ones intercept input | DI-006, DI-007, DI-008, DI-009 | **fixed** (phases 1 and 3) |
+| **B** | Tooltips lived inside the clipped panel, so clipping was switched off for the status view | DI-001, DI-012, DI-013 | **fixed in phase 3** |
+| **C** | Size targets derived from animated or stepped values | DI-002, DI-003, DI-004, DI-010, DI-020 | **fixed** (phases 2, 5, 7) |
+| **D** | Input mode conflated into one `pinned` flag; the island's own gestures disabled while open | DI-005, DI-011, DI-018 | **fixed in phase 6** |
+
+**All seven reported issues are fixed.** What remains open:
+
+- **DI-014** — no transition-complete signal; six `duration + 20` timers stand in for one. **Left
+  open by decision** — replacing them was considered and declined (the timers are robust precisely
+  because they are unconditional). Read its entry before changing it.
+- **DI-021** — a standing burst of `modelData is not defined` errors from the notification
+  delegates. Pre-existing and harmless in effect, but it is log noise that hides real errors.
+- **DI-022** — Quickshell's hot reload misses `modules/common/` edits. Tooling, not the island.
+
+**Three fixed failure modes worth knowing, because they were all misleading:**
+
+- **DI-008** — hidden surfaces owned pointer input over the right half of the pill, in every view.
+  If a control stops responding, run `node scripts/island-probe.js surfaces` first.
+- **DI-011** — `Exclusive` keyboard focus suppresses pointer input for the whole client, not just
+  the focused surface. That is why pinning and keyboard navigation are separate modes.
+- **DI-019** — the Wayland input region was blamed twice and was correct both times.
+
+### Framework-specific quirks worth knowing
+
+- **`WlrKeyboardFocus.Exclusive` suppresses pointer delivery** to the surface *and* to lower
+  surfaces of the same client, on Hyprland 0.56.2. Quickshell documents only the keyboard effect.
+  `OnDemand` grants keyboard focus on *click*, so a surface opened by a keybind never gets it.
+- **Qt effective-enable propagation early-returns** when a subtree already matches the new state, so
+  independently-bound descendants can be left enabled under a disabled ancestor.
+- **Qt periodically re-validates hover** for every handler in the window, at the last known pointer
+  position, whenever sibling content relayouts. Code that binds visual state directly to a raw hover
+  signal will flicker; `MetricGauge`'s 200ms grace timer exists for this.
+- **Quickshell `Region`**: `item:` tracks geometry automatically and is what you want; hand-rolled
+  `x/y/width/height` regions sometimes need `changed()` emitted manually, which is why an earlier
+  workaround failed to commit new input regions.
+- **`mask` is input-only** and does not clip rendering.
+- **A cursor warp delivers enter/leave but not motion within a surface** — relevant when testing
+  hover programmatically (see the recipe in `DYNAMIC_ISLAND_ISSUES.md`).
+- On this Hyprland build the config is Lua, so `hyprctl dispatch movecursor X Y` is a **syntax
+  error that fails silently**. Use `hyprctl dispatch 'hl.dsp.cursor.move({x=X,y=Y})'` (absolute).
+- Qt reference for hover and overlapping pointer areas:
+  [MouseArea](https://doc.qt.io/qt-6/qml-qtquick-mousearea.html),
+  [Item](https://doc.qt.io/qt-6/qml-qtquick-item.html),
+  [Repeater](https://doc.qt.io/qt-6/qml-qtquick-repeater.html).
+
+---
+
+## 8. Refactoring status
+
+Plan: [`DYNAMIC_ISLAND_REFACTOR.md`](DYNAMIC_ISLAND_REFACTOR.md).
+
+**Current state: complete.** All eight phases have landed and §2–§8 above describe the result.
+All seven originally reported issues are fixed, along with DI-008 through DI-020.
+
+| Phase | State |
+|---|---|
+| 0 — debug IPC + probe tooling | **done** |
+| 1 — one surface at a time | **done** — DI-006/007/008 |
+| 1b — session state into services | **done** — DI-016 |
+| 2 — window height | **done** — DI-003/010 |
+| 3 — overlay layer, one tooltip | **done** — DI-001/009/012/013 |
+| 4 — two explicit axes (scoped down) | **done** — lifecycle rewrite declined, see DI-014 |
+| 5 — panel/content split, pre-resolved targets | **done** — DI-004/017/020 |
+| 6 — input mode, gestures | **done** — DI-005/011/018 |
+| 7 — animation vocabulary, guards | **done** — DI-002/015 |
+
+**Still open by decision: DI-014** (no transition-complete signal; six `duration + 20` timers).
+Read its entry before "fixing" it — replacing those timers was considered and declined with
+reasons. Also open: DI-021 (pre-existing notification delegate errors) and DI-022 (a hot-reload
+tooling quirk).
+
+### Decisions already made
+
+| Decision | Reasoning |
+|---|---|
+| `enabled: false` is not an acceptable way to deactivate a subtree; use `visible: false` or unload | Measured in DI-008 |
+| The devicePixelRatio input-region hypothesis is rejected | Measured in DI-019 |
+| Panel clipping is non-negotiable; anything that must escape goes in an overlay layer | DI-001 is caused by relaxing it |
+| The alert subsystem is not being restructured | It is well separated and healthy |
+| The three-piece pill background is kept verbatim | It solves a real problem, documented in place |
+| Pinning splits into two modes: *pinned* (pointer-live, `OnDemand`, dim, backdrop dismisses) and *keyboard mode* (`Exclusive`, explicit entry); `criticalOpen` becomes a third case | Pointer and keyboard are mutually exclusive under one `WlrKeyboardFocus` value (DI-005) |
+| Panel width animates straight to the incoming surface's width in both directions; outgoing content is clipped | Makes expansion and contraction the same operation (DI-004) |
+| The status view stays an overlay, out of the scroll cycle | Deliberate interaction design — so the surface/conveyor split must keep a first-class overlay path, not treat overlays as a special case to be removed |
+| Tooltips hide on transition start, re-arm on finish | The described control is moving away |
+| The animation vocabulary sweep lands last, in its own commit | It must cover whatever the earlier phases write |
+
+### Open decisions
+
+None outstanding. All five design questions were settled on 2026-12-02 — see
+`DYNAMIC_ISLAND_REFACTOR.md` §6 for the reasoning behind each.
+
+### Deprecated patterns and their replacements
+
+Nothing is deprecated yet. When the refactor lands, this table records each retired pattern and what
+replaced it, so future work does not reintroduce it.
+
+| Pattern | Replaced by | Phase |
+|---|---|---|
+| Hiding a pill surface with `opacity: 0` + `enabled: false` | `visible: active \|\| opacity > 0.001` on each surface; `enabled` kept only as the semantic gate | 1 |
+| Asserting an input invariant against `enabled` | Assert against `visible` — effective-enable does not reliably propagate (DI-008) | 1 |
+| Throwaway probes added to the island's own `IpcHandler` for each investigation | The permanent `islandDebug` target + `scripts/island-probe.js` (§9) | 0 |
+| A `Tooltip` that fills its host and carries a hover `MouseArea` | Zero-sized `Tooltip`; one `HoverHandler` attached to the host in `Component.onCompleted` | 3 |
+| A per-Tooltip bubble reparented to the window on show | One `TooltipService` request + one bubble in `OverlayLayer` | 3 |
+| `pill.clip` switched off so a child can draw outside the panel | `clip: true` always; anything that must escape goes in `OverlayLayer` | 3 |
+| Session state owned by a view (`ActionsView`) | `RecorderService` / `TogglesService`; views render, services own | 1b |
+| `ViewSlot.distance` returning a sentinel position (`2`) to mean "hidden" | `cycleMember` / `overlayActive` / `shown` as separate properties; `distance` is only a position | 4 |
+| Panel size from `max(over slots: |distance| < 1 ? w : 0)` | `activeSlotWidth`/`Height`/`Padding` from the active slot's declared metrics | 5 |
+| The panel reaching into `statusView` for its own geometry | The `ViewSlot` metrics contract (`contentHeight`, `horizontalPadding`, `verticalPadding`) | 5 |
+| `alertShift` added on top of `maxPillHeight` | `stacksTop`, the single source of truth for both the window height and each floating stack's `y` | 2 |
+| `pinned` meaning "held open + dim + keyboard" | `pinned` (pointer-live) and `keyboardMode` (`Exclusive`) as separate modes | 6 |
+| Gesture handlers guarded `enabled: !island.pillOpen` | One unguarded `MouseArea` below the pill | 6 |
+| Hard-coded animation durations and bare (Linear) easings | `Config` duration/easing tokens; every animation names both | 7 |
+
+### Maintaining these documents
+
+- A new bug → a new `DI-NNN` in the issue tracker, with observed/expected behaviour, the diagnosis,
+  and how the fix was verified. Never reuse an ID.
+- **An issue moves to `FIXED` only after runtime verification**, never because a change was expected
+  to fix it.
+- An architectural decision → the log in §8 here *and* in `DYNAMIC_ISLAND_REFACTOR.md` §8.
+- A structural change → update §2–§5 of this guide in the same commit. A guide that describes an
+  architecture the code no longer has is worse than no guide.
+
+---
+
+## 9. Debugging the island
+
+`modules/island/IslandDebug.qml` exposes read-only runtime introspection on the `islandDebug` IPC
+target, and `scripts/island-probe.js` wraps it with the recipes that actually catch island bugs.
+**Use these before forming a hypothesis.** Two separate investigations into island input problems
+reached the wrong conclusion for want of measurement (DI-019).
+
+```sh
+node scripts/island-probe.js surfaces        # assert the one-visible-surface invariant
+node scripts/island-probe.js hover           # who owns hover across the default view
+node scripts/island-probe.js hover status    # ... across the status view
+node scripts/island-probe.js scene 320 26    # full item stack at a window point
+node scripts/island-probe.js geom            # window/panel/transition geometry
+node scripts/island-probe.js cycle           # grow vs shrink symmetry (DI-004)
+node scripts/island-probe.js notify          # surface resize during a toast (DI-003)
+node scripts/island-probe.js watch 40 25     # sample geometry over time
+```
+
+Raw IPC, if you want it directly:
+
+```sh
+quickshell -c default ipc call islandDebug geom
+quickshell -c default ipc call islandDebug surfaces
+quickshell -c default ipc call islandDebug scene 320 26
+quickshell -c default ipc call islandDebug bounds someObjectName
+```
+
+### Things to know before you trust a measurement
+
+- **`IslandDebug` takes its payload as functions, not bound object literals.** `describeState` and
+  `describeSurfaces` are arrow functions `IslandModule` supplies, called on demand. A bound literal
+  over that many live properties closed a binding loop through the island's layout, and the warning
+  then sat in the log hiding real errors (DI-035). A debug probe must add no bindings to the thing
+  it observes.
+- **`IslandDebug` is a `Scope`, not an `Item`, and must stay that way.** During the investigation a
+  full-window `HoverHandler` probe was added to the island — and made the *entire* island
+  hover-dead, because a `HoverHandler` sets `acceptHoverEvents` on its parent item and a
+  hover-accepting item layered over content blocks everything beneath it. Instrumentation must not
+  be able to affect what it measures.
+- **A cursor warp delivers enter/leave, not motion.** `hyprctl dispatch 'hl.dsp.cursor.move(...)'`
+  crossing a surface boundary produces a real `wl_pointer.enter`, but moving *within* a surface
+  delivers no motion. So a hover reading is only valid on a fresh entry — park the cursor off the
+  island first. `island-probe.js` does this for you; ad-hoc tests must do it too.
+- **`hyprctl dispatch movecursor X Y` is a silent syntax error** on this Lua-configured Hyprland.
+  Use `hyprctl dispatch 'hl.dsp.cursor.move({x=X,y=Y})'` (absolute).
+- **`scene()` reports a unified `hover` field** — `containsMouse` for a `MouseArea`, else `hovered`,
+  else `tooltipOpen`. `HoverHandler` is not an `Item` and never appears in a scene walk, so a
+  component that observes hover with one must publish it as a property to be observable here.
+- **Repeated siblings are told apart by their parent-relative `x`** (the status view's nine
+  identically sized meters sit at 0, 46, 92, 138, 184, 230, 276, 322, 368).
+- **Restart Quickshell fully** before concluding anything about input regions; a QML hot reload does
+  not recreate the Wayland surface.
+- **No click injection exists in this environment.** `wtype` is keyboard-only and Hyprland exposes
+  no click dispatcher, so click-path behaviour has to be checked by hand.
+
+### Driving the island from a script
+
+`quickshell -c default ipc call island <fn>`: `display`, `hide`, `toggle`, `cycle`, `cycleScroll`,
+`peek <name> <ms>`, `back`, `interact`, `expandMedia`, `collapseMedia`, `openStatus`, `closeStatus`,
+`isShown`, `activeView`, `mediaDebug`.
+
+`openStatus`/`closeStatus` exist purely so the status view — otherwise reachable only by clicking
+the compact status indicator — is testable from a script, mirroring `expandMedia`/`collapseMedia`.
+
+The shell also has ~60 IPC targets including hardware simulators (`network-sim`, `bluetooth-sim`,
+`lid-sim`, `battery-sim`, `display-sim`, `critical-sim`) and one `alert-*` target per alert, which
+are the best way to exercise alert behaviour. `quickshell -c default ipc show` lists everything.
+
+### The two notification surfaces are different things on purpose
+
+Both render `NotificationCard`, and that is all they share.
+
+| | toast stack | notification centre |
+|---|---|---|
+| What it is | an alert surface floating below the island | the pill, morphed |
+| Component | `NotificationToast` (sibling of `pill`) | `NotificationView` (child of `pill`) |
+| Opens the island | **no** | yes (`forceVisible`) |
+| Background | **none** — bare cards | full surface, header, divider, scrollbar |
+| Shadow | one per card | one, the pill's |
+| Width | 364 (`notificationToastWidth`) | 428 (`notificationPanelWidth`) |
+| Input region | its own `Region { item: toastStack }` | the pill's `hoverCatcher` |
+| Flag | `NotificationService.toastActive` | `NotificationService.panelOpen` = `island.notificationOpen` |
+
+The toasts are bare cards because each already has its own background, border and radius — a surface
+behind them was a black box around things that already looked like cards (DI-039). The centre is the
+opposite case and keeps its surface: the cards there genuinely sit *on* a panel.
+
+### Clicking a notification: two gestures that must not compete
+
+| Where | Click does |
+|---|---|
+| A collapsed group — card body, peeking stack layers, or chevron | expands the group |
+| An expanded group's header row or chevron | collapses it |
+| An individual notification inside an expanded group | the sender's default action (`NotificationService.activate`) |
+| A toast | the sender's default action |
+| An action button, the X, the chevron | its own thing — these are above the body `MouseArea` |
+
+`NotificationCard.bodyExpands` is the switch: set, a body click fires `expandRequested()` instead
+of activating. `NotificationGroup` sets it on the collapsed card only, which is what keeps the
+two gestures from overlapping (DI-043).
+
+The group also has a `MouseArea` filling its root, declared **first** so it sits under the card
+and only catches the stack layers peeking out behind it. It is gated with `visible`, never
+`enabled` — see §6 pitfall 1 — so an expanded group cannot swallow the gaps between its cards.
+
+### Counts are circles, via `CountBadge`
+
+`radius: height / 2` on a label-plus-padding width gives a **capsule**, not a circle: it is only
+circular while the label happens to be as wide as it is tall. `CountBadge` drives its size off
+the label but applies it to both axes, so a longer number grows the circle instead of stretching
+it, and clamps the label at `99+` so the circle has a known largest size. Used for the header
+total and a group's member count — the latter shows the **group total**, not the hidden
+remainder, because a bare number reads correctly in a circle where a "+N" has to explain itself.
+
+### `IconButton` hover is opt-in
+
+Set `hoverColor` and the button tints on hover; leave it unset and nothing changes. The opt-in is
+the point: `MouseArea.hoverEnabled` **consumes** hover (single-winner, unlike a `HoverHandler`),
+and `IconButton` is used right across the island, so switching it on unconditionally would change
+who owns hover in forty places. `tracksHover` (= `hoverColor.a > 0`) is what gates
+`hoverEnabled`. Verified: with the panel open, only the clear-all button reports
+`hoverEnabled=true`.
+
+`island.notificationOpen` means **the centre only**. Everything it guards — the pill's size, the
+conveyor's visibility, the click and wheel handlers, the keyboard ring — is about the centre. If you
+find yourself wanting it to cover toasts too, re-read DI-041: that was the bug.
+
+### Demo notifications
+
+`scripts/notify-demo.sh` fills the notification view with a spread chosen to exercise every branch
+the cards have — grouping, all three urgencies, action rows of one to three buttons, an image
+preview, summary and body elision, and an app with no desktop entry (falling back to the bell badge).
+
+```sh
+scripts/notify-demo.sh            # fill the panel and open it
+scripts/notify-demo.sh toasts     # three arriving toasts instead
+scripts/notify-demo.sh reset      # clean slate, criticals included
+scripts/notify-demo.sh count      # what the service is holding
+```
+
+Two things it had to work around, both worth knowing:
+
+- It opens the panel **before** sending, because `shouldToast()` is false while the panel is open.
+  Sent with the panel closed, most of the set would become toasts and *expire* — and an expiring
+  toast calls `expire()`, which drops the notification from the tracked set, so the demo would
+  delete itself after five seconds.
+- `notifications clearAll` spares criticals by design, and the server is created with
+  `keepOnReload`, so a critical survives both. `notifications dismissAll` is the escape hatch that
+  takes everything; `reset` uses it.
+
+### Editing shared components: force a reload
+
+Quickshell's watcher reliably picks up edits to `IslandModule.qml`, but **was measured missing edits
+to `modules/common/`** (DI-022). Two consecutive measurements of a changed `Tooltip.qml` reported
+the previous version's behaviour and produced a wrong conclusion before it was caught. After editing
+anything under `modules/common/`:
+
+```sh
+touch files/quickshell/default/shell.qml && sleep 3
+```
+
+If a measurement contradicts the source, re-take it after a forced reload before believing it.
+
+### Reading the log
+
+```sh
+quickshell log -t 40        # last 40 lines
+quickshell log -f           # follow
+```
+
+Note there is a standing burst of `modelData is not defined` / `Cannot read property ... of
+undefined` warnings from the notification delegates (DI-021, pre-existing). They are noise that can
+hide real errors — check timestamps and file names before attributing a warning to your change.

@@ -1,11 +1,13 @@
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import QtQuick
 import QtQuick.Effects
 
 import "../../config"
 import "../../services"
 import "../alerts"
+import "../notifications"
 
 import "views"
 
@@ -14,20 +16,185 @@ PanelWindow {
 
     readonly property int maxWidth: 640
     readonly property int padding: 6
-    readonly property int pillHeight: 36
+    readonly property int compactPillHeight: 36
 
-    // Diameter of the small circle the pill opens from and collapses back to
-    readonly property int circleDiameter: 12
+    // Panel metrics come from whichever slot is active, which declares them
+    // itself (see ViewSlot.contentHeight / horizontalPadding). Exactly one
+    // slot is active, so the Math.max picks that one out.
+    //
+    // This used to be `view === "status" ? statusView.implicitHeight ... `,
+    // i.e. the container reaching into one particular view for its own
+    // geometry (DI-017). Adding a second view with its own metrics meant
+    // adding a second special case here; now it means declaring metrics at
+    // that view's slot.
+    readonly property real activeSlotHeight: Math.max(
+        defaultSlot.targetHeight, statusSlot.targetHeight,
+        workspacesSlot.targetHeight, applicationsSlot.targetHeight,
+        actionsSlot.targetHeight, speechSlot.targetHeight)
+
+    readonly property real activeSlotWidth: Math.max(
+        defaultSlot.targetWidth, statusSlot.targetWidth,
+        workspacesSlot.targetWidth, applicationsSlot.targetWidth,
+        actionsSlot.targetWidth, speechSlot.targetWidth)
+
+    readonly property real activeSlotPadding: Math.max(
+        defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
+        workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
+        actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding)
+
+    // Falls back to the compact pill while no slot is active, which happens
+    // for a frame during startup and whenever a notification surface owns
+    // the panel instead of the conveyor
+    readonly property real pillHeight: activeSlotHeight > 0
+        ? activeSlotHeight : compactPillHeight
+    readonly property int pillHorizontalPadding: activeSlotPadding > 0
+        ? activeSlotPadding : padding
+    // Tallest the conveyor ever gets, for the window's reservation
+    readonly property int statusPillHeight:
+        statusSlot.contentHeight + 2 * statusSlot.verticalPadding
 
     // Vertical room reserved under the pill for its drop shadow
     readonly property int shadowRoom: 40
+    // The default status view owns a tooltip that extends below its pill.
+    // Reserve the largest reference tooltip once, rather than resizing the
+    // layer surface on every hover animation.
+    readonly property int statusTooltipRoom: 120
+
+    // The tallest the pill ever gets (the expanded media card) and the
+    // largest room any of its states needs underneath it. The layer surface
+    // reserves both in every state, so entering/leaving the media card or
+    // the status view never resizes the surface mid-animation: a resize
+    // forces a buffer resync with the compositor and reads as a small jolt
+    // at the start/end of the morph.
+    // Also reserves the notification centre's fixed height unconditionally —
+    // same trick as mediaView.implicitHeight above: reserving it whether or
+    // not the panel is actually open means opening/closing it never changes
+    // this max, so it never triggers a surface resize (and its jolt) at all.
+    // The centre is the only notification surface the pill ever becomes; the
+    // toasts float below the island and get their own term in implicitHeight.
+    readonly property real maxPillHeight:
+        Math.max(compactPillHeight, statusPillHeight, mediaView.implicitHeight,
+                 Config.notificationPanelHeight)
+    // NOTE: shadowRoom and statusTooltipRoom are deliberately *not* combined
+    // into one reservation any more — see implicitHeight below.
 
     // Height of the hover strip that catches the cursor while the island
     // is hidden
     readonly property int hoverStripHeight: 4
 
+    // The notch: shown while the cursor is on the top edge and the island is
+    // not open. It is the affordance for opening — hover reveals it, clicking
+    // it opens the island committed and dimmed.
+    readonly property bool notchVisible: !IslandService.shown && IslandService.hovered
+
+    // Width of the island while closed: the default view's own width, since
+    // that is the view a click will open into. Shared by the notch and the
+    // hover catch strip so the thing the user sees and the thing that accepts
+    // the click are the same size by construction.
+    readonly property real closedWidth:
+        defaultSlot.implicitWidth + island.pillHorizontalPadding * 2
+
+    // The expanded media card is taller than the pill. The window already
+    // reserves that room in every state (maxPillHeight above), so this flag
+    // only keeps the reserved height for the hover catcher and alert stack
+    // through the collapse morph, which plays out inside the reserved room
+    property bool mediaRoom: false
+
+    readonly property int reservedPillHeight:
+        (IslandService.mediaExpanded || mediaRoom) ? mediaView.implicitHeight : pillHeight
+
     // Gap kept between the island pill and the alert stack while both show
     readonly property int alertGap: 12
+
+    // The notification *centre* takes over the pill: the island morphs into
+    // the panel and widens to its reading width.
+    //
+    // Arriving toasts deliberately do not. They are an alert surface — their
+    // own stack floating below the island (see toastStack at the bottom of
+    // this file) — so a notification never drops the view you were on, never
+    // widens the pill and never forces the island open (DI-041). Everything
+    // guarded by this flag is about the centre only.
+    readonly property bool notificationOpen: NotificationService.panelOpen
+
+    // The notification centre lives in the pill (declared later in this
+    // file); the id still resolves document-wide, but guard against it being
+    // unset during the very first binding evaluation.
+    readonly property real notificationSurfaceHeight:
+        notificationView ? notificationView.reservedHeight : 0
+    // How much vertical room the panel is currently holding. The reserved
+    // pill height only covers the compact pill and the media card, so the
+    // notification centre — which is taller and reserves its own held
+    // height — wins whenever it is up.
+    readonly property real panelReservedHeight:
+        Math.max(reservedPillHeight, island.notificationSurfaceHeight)
+
+    // Held height of the floating toast stack (declared at the bottom of this
+    // file); 0 whenever no toast is up.
+    readonly property real toastStackHeight:
+        toastStack ? toastStack.reservedHeight : 0
+
+    // Clamp a stack of `height` starting at `top` so it stays on screen. At
+    // the notification centre's full height there is only room for about one
+    // card underneath it, so without this a tall panel would push the stacks
+    // off the bottom entirely.
+    function stackTop(top, height) {
+        return Math.max(Config.outerGap,
+            Math.min(top, island.screenHeight - island.shadowRoom - height));
+    }
+
+    // Where the floating stacks begin once the island is open: directly below
+    // whatever the pill is holding.
+    //
+    // Single source of truth, used by both the stacks' own positions and the
+    // window height below. Those were two separate expressions that happened
+    // to agree on the stack's position but disagreed on the window's: the
+    // height expression added the shift on top of maxPillHeight, which already
+    // contains the notification panel's full height, double-counting the
+    // surface by 384px. That overshoot was what resized the Wayland surface at
+    // the start of every notification morph (DI-003) and pushed the window
+    // past the bottom of the screen (DI-010).
+    readonly property real stacksTop:
+        Config.outerGap + panelReservedHeight + island.alertGap
+
+    // While the island is closed the stacks slide up into its spot, which is
+    // the arrangement the alert stack has always had. Expressed as a lift off
+    // the open positions rather than a second set of them, so the window keeps
+    // reserving from the open — always the lower — positions and opening the
+    // island never resizes the layer surface.
+    readonly property real stacksLift: IslandService.shown
+        ? 0 : island.stacksTop - Config.outerGap
+
+    // Toasts come first, directly under the island; alerts stack below them.
+    //
+    // That order is deliberate. An OSD (volume, workspace, charger) is
+    // glanceable and lasts a moment; a toast is something you read and may
+    // click an action on. Putting the alerts on top would let a volume tap
+    // shove a notification down the screen out from under the cursor, which is
+    // how you end up pressing the wrong action. This way an arriving OSD
+    // appears below everything and moves nothing.
+    readonly property real toastStackTop:
+        island.stackTop(island.stacksTop, island.toastStackHeight)
+
+    readonly property real alertStackTop: island.stackTop(
+        island.toastStackHeight > 0
+            ? island.toastStackTop + island.toastStackHeight + island.alertGap
+            : island.stacksTop,
+        alertStack.targetContentHeight)
+
+    // Fallback keeps the clamp below inert until the screen is known
+    readonly property real screenHeight: island.screen ? island.screen.height : 100000
+
+    // Scroll-to-cycle direction preferences, one per device kind, seeded
+    // from Config and flippable at runtime so they can be tried without an
+    // edit. Both default to false: the compositor has already applied each
+    // device's natural-scroll setting, so the base sign mapping is correct
+    // for them. See Config.scrollInvertCycle*
+    property bool scrollInvert: Config.scrollInvertCycle
+    property bool scrollInvertTouchpad: Config.scrollInvertCycleTouchpad
+
+    // Last wheel event the island acted on, for diagnosing touchpad scroll
+    // behaviour: read it with `quickshell ipc call islandDebug geom`
+    property var lastWheel: ({})
 
     // The views ride a vertical conveyor. conveyorTarget is the settled
     // position in cycle steps, kept unwrapped so consecutive cycles never
@@ -53,28 +220,533 @@ PanelWindow {
         enabled: IslandService.shown
         NumberAnimation {
             duration: Config.animationDuration
-            easing.type: Easing.OutCubic
+            easing.type: Config.easingStandard
         }
     }
 
     readonly property string view: IslandService.view
 
-    // Seed with the initial view; the first onViewChanged assignment below
-    // breaks this binding and takes over imperatively
-    property string previousView: view
+    // Whether the island actually holds the keyboard, *observed* rather than
+    // assumed: Qt reports activeFocus only when the compositor has given this
+    // surface keyboard focus. Everything that tells the user where their
+    // keystrokes are going reads this — the selection ring, and the dim
+    // backdrop — so the UI cannot claim the keyboard when it does not have it.
+    //
+    // It becomes true either because the island asked for Exclusive focus
+    // (Super+I), or because the user clicked it while it held OnDemand focus.
+    readonly property bool keyboardActive: keyHandler.activeFocus
+
+    // A committed island wants the keyboard, however it was opened. The
+    // keyboardFirst distinction only decides whether focus has to be *taken*
+    // without a click; once the island is up and dimmed, keystrokes belong to
+    // it either way. criticalOpen is excluded: an automatic open must never
+    // steal the keyboard from whatever the user is typing in.
+    readonly property bool wantsKeyboard:
+        IslandService.committed && !IslandService.criticalOpen
+
+    // Exclusive is the only way to take focus without a click, but holding it
+    // costs the pointer for the whole client — that is what stopped the dim
+    // backdrop receiving a click (DI-031). So it is held only until focus is
+    // actually in hand, then released to OnDemand.
+    //
+    // The catch, and why focus has to be re-taken: under OnDemand the
+    // compositor may reassign keyboard focus freely, and a workspace switch
+    // does exactly that — it focuses the new workspace's window and the island
+    // silently stops receiving keys (DI-033). So whenever focus is lost while
+    // the island still wants it, Exclusive is asserted again and the cycle
+    // repeats. Steady state is OnDemand; Exclusive is a momentary grab.
+    property bool focusSettled: false
+
+    readonly property bool wantsExclusiveFocus:
+        island.wantsKeyboard && !island.focusSettled
+
+    onWantsKeyboardChanged: {
+        if (!island.wantsKeyboard) {
+            focusStepDown.stop();
+            focusRegain.stop();
+            island.focusSettled = false;
+            return;
+        }
+
+        // Already focused (the click that committed it also granted focus):
+        // nothing to grab, just release Exclusive again. Otherwise leave
+        // focusSettled false so Exclusive takes it.
+        if (island.keyboardActive)
+            focusStepDown.restart();
+        else
+            island.focusSettled = false;
+    }
+
+    // Release Exclusive once focus has actually arrived
+    Timer {
+        id: focusStepDown
+
+        interval: Config.durationStandard
+        repeat: false
+        onTriggered: island.focusSettled = true
+    }
+
+    // Re-take focus that something else claimed while the island still wants
+    // it. Debounced so a momentary handover during a workspace switch settles
+    // before we assert Exclusive, rather than both sides fighting in the same
+    // frame.
+    Timer {
+        id: focusRegain
+
+        interval: 80
+        repeat: false
+        onTriggered: {
+            if (island.wantsKeyboard && !island.keyboardActive)
+                island.focusSettled = false;
+        }
+    }
+
+    // Geometry stays at the open size until the close fade finishes, then
+    // snaps to the tiny parked circle while invisible. This keeps opening
+    // and closing size-free instead of shrinking through the fade
+    property bool pillOpen: false
+
+    // Clickable targets in the active view, in visual order. Common buttons
+    // expose their own clicked signal; raw MouseAreas (pins, workspaces, tray
+    // items) are the targets themselves. Refresh whenever the view or its
+    // contents change
+    property var keyboardItems: []
+    property int selectedIndex: -1
+
+    // Focus memory, keyed by keyboard context (the cycle view, or an actions
+    // submenu row as "actions:<sub>"). While the island stays open it holds
+    // the button that had focus last, so back-navigation and view changes can
+    // resume there instead of snapping to the first button; dropped when the
+    // island closes, so a fresh open starts from the first button again
+    property var focusMemory: ({})
+
+    // Keyboard press state. Enter/Space fires the primary action on release
+    // so a held key can become a long press; hold-to-confirm buttons arm on
+    // press instead. pressedItem is captured so a view change cannot redirect
+    // a release to a different target
+    property var pressedItem: null
+    property bool selectionKeyDown: false
+    property bool selectionLongFired: false
+    property bool selectionModifierFired: false
+    readonly property int longPressDelay: 650
+
+    readonly property var selectedItem:
+        selectedIndex >= 0 && selectedIndex < keyboardItems.length
+            ? keyboardItems[selectedIndex] : null
+
+    // Bumped whenever the selected item or its geometry may have moved.
+    // mapToItem() is not reactive, so the selection ring binding reads this
+    // to re-map the target
+    property int layoutTick: 0
+
+    onKeyboardActiveChanged: {
+        if (keyboardActive) {
+            refreshSelection(true);
+            Qt.callLater(function() { keyHandler.forceActiveFocus(); });
+
+            focusRegain.stop();
+
+            // Exclusive has done its job once focus is in hand; step down to
+            // OnDemand so the pointer comes back (see focusSettled)
+            if (island.wantsExclusiveFocus)
+                focusStepDown.restart();
+        } else {
+            focusStepDown.stop();
+            cancelSelectionPress();
+            selectedIndex = -1;
+
+            // Something else took the keyboard while the island still wants
+            // it — take it back
+            if (island.wantsKeyboard)
+                focusRegain.restart();
+        }
+    }
 
     onViewChanged: {
-        const names = IslandService.views;
-        const from = names.indexOf(previousView);
-        const to = names.indexOf(view);
-        if (from >= 0 && to >= 0) {
-            const n = names.length;
-            let d = (to - from + n) % n;
+        // Anchor the settled conveyor position to the active cycle view
+        // itself instead of the previous view name. A view can change while
+        // a status or speech view is parked on top (e.g. a notification
+        // peek), and leaving that parked state must not keep the conveyor
+        // on the old view: the active slot would render there while focus
+        // and clicks go to the new view.
+        const n = IslandService.views.length;
+        const to = IslandService.viewCycleIndex(view);
+        if (to >= 0) {
+            const current = ((conveyorTarget % n) + n) % n;
+            let d = (to - current + n) % n;
             if (d > n / 2)
                 d -= n;
             conveyorTarget += d;
         }
-        previousView = view;
+
+        if (keyboardActive) {
+            cancelSelectionPress();
+            refreshSelection(true);
+            // ...and again once the swap has faded in — see selectionSettle
+            selectionSettle.restart();
+        }
+    }
+
+    // Active view's root item, used to collect its clickable targets
+    function activeViewRoot() {
+        // A notification surface replaces the cycled view while it is up, so
+        // there is no keyboard ring to walk on the hidden content
+        if (island.notificationOpen)
+            return null;
+
+        // The expanded media card replaces the cycled view while it is open,
+        // so the keyboard ring walks its transport controls instead
+        if (IslandService.mediaExpanded)
+            return mediaView;
+
+        switch (view) {
+        case "default": return defaultView;
+        case "status": return statusView;
+        case "workspaces": return workspacesView;
+        case "applications": return applicationsView;
+        // "video"/"audio" are actions submenus while a recording runs
+        case "actions":
+        case "video":
+        case "audio":
+            return actionsView;
+        case "speech": return speechView;
+        default: return null;
+        }
+    }
+
+    // Depth-first walk of the active view. A common button (clicked signal)
+    // or a hold-to-confirm button (held signal) is a target; raw MouseAreas
+    // are targets too. Once a target is found its children are skipped so
+    // the MouseArea inside a button isn't collected twice
+    function collectKeyboardItems(item, out) {
+        if (!item || !item.visible)
+            return;
+
+        for (let i = 0; i < item.children.length; i++) {
+            const child = item.children[i];
+            if (!child.visible)
+                continue;
+
+            // Wide pointer-only areas (the card's seek track) opt out so
+            // Left/Right stay on the buttons
+            if (child.keyboardSkip === true)
+                continue;
+
+            if (typeof child.clicked === "function" || typeof child.held === "function") {
+                if (child.width > 0 && child.height > 0)
+                    out.push(child);
+                continue;
+            }
+
+            collectKeyboardItems(child, out);
+        }
+    }
+
+    // Key of the button group the current selection lives in: a cycle view,
+    // or an actions submenu row ("actions" plus ":" plus the sub, "" for the
+    // main row). Focus memory is kept per key so back-navigation into a parent
+    // context resumes that context's own remembered button
+    function keyboardContext(): string {
+        if (view === "actions")
+            return "actions" + (IslandService.actionsSub !== "" ? ":" + IslandService.actionsSub : "");
+        // The recording submenus stand in for the actions view while a
+        // session runs, so they key their own context
+        if (view === "video" || view === "audio")
+            return view;
+        return view;
+    }
+
+    // Remember the settled focus for the current context, so back-navigation
+    // and view changes can resume here instead of snapping to the first button
+    function rememberFocus() {
+        if (selectedIndex >= 0 && selectedIndex < keyboardItems.length
+            && !IslandService.mediaExpanded)
+            focusMemory[keyboardContext()] = selectedIndex;
+    }
+
+    // Rebuild the target list. reset moves the selection back to the first
+    // target (new view, new submenu); otherwise the old index is kept when
+    // it still exists, so activating a toggle doesn't jump the ring away.
+    // The one exception is the expanded media card, which seeds its ring on
+    // the transport's primary action (play/pause)
+    // While the island stays open, a reset-driven rebuild (view change,
+    // submenu swap, tray toggle) resumes at the remembered button of the
+    // context being entered when one exists, so going into a submenu and back
+    // or into a view and back returns to where the user was instead of
+    // starting over at the first button
+    function refreshSelection(reset) {
+        if (reset)
+            cancelSelectionPress();
+
+        const previous = selectedIndex;
+        const items = [];
+        const rootItem = activeViewRoot();
+
+        if (rootItem)
+            collectKeyboardItems(rootItem, items);
+
+        keyboardItems = items;
+
+        if (items.length === 0)
+            selectedIndex = -1;
+        else if (reset || previous < 0 || previous >= items.length) {
+            // The expanded media card seeds its keyboard ring on the
+            // transport's primary action (play/pause) instead of the first
+            // skip button, so Enter/Space land on play/pause to start with
+            selectedIndex = -1;
+            if (IslandService.mediaExpanded) {
+                for (let i = 0; i < items.length; i++) {
+                    const item = items[i];
+                    if (item && item.primary === true) {
+                        selectedIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (selectedIndex < 0) {
+                // Resume the remembered focus when this context was visited
+                // before within this open session; a context seen for the
+                // first time starts at the first target
+                const remembered = focusMemory[keyboardContext()];
+                selectedIndex = (remembered !== undefined
+                    && remembered >= 0 && remembered < items.length)
+                    ? remembered : 0;
+            }
+        }
+        else
+            selectedIndex = previous;
+
+        layoutTick++;
+
+        rememberFocus();
+    }
+
+    function moveSelection(delta) {
+        cancelSelectionPress();
+
+        if (keyboardItems.length === 0)
+            refreshSelection(false);
+
+        const count = keyboardItems.length;
+        if (count === 0)
+            return;
+
+        selectedIndex = ((selectedIndex + delta) % count + count) % count;
+        layoutTick++;
+
+        rememberFocus();
+    }
+
+    // Hold-to-confirm buttons expose beginHold/endHold instead of acting on
+    // activation; everything else activates on release
+    function isHoldItem(item) {
+        return item !== null
+            && typeof item.beginHold === "function"
+            && typeof item.endHold === "function";
+    }
+
+    // Optional long-press action. Common buttons opt in with
+    // longClickEnabled; raw MouseAreas set the same property on the area when
+    // they define an onLongClicked handler
+    function hasLongAction(item) {
+        return item !== null
+            && item.longClickEnabled === true
+            && typeof item.longClicked === "function";
+    }
+
+    function primaryAction(item) {
+        if (!item)
+            return;
+
+        IslandService.interact();
+
+        if (item instanceof MouseArea)
+            item.clicked(null);
+        else if (typeof item.clicked === "function")
+            item.clicked();
+        else if (typeof item.held === "function")
+            item.held();
+    }
+
+    // Right click / context menu: Shift+Enter, Shift+Space or the Menu key
+    function secondaryAction(item) {
+        if (!item)
+            return;
+
+        IslandService.interact();
+        if (typeof item.rightClicked === "function")
+            item.rightClicked();
+
+        Qt.callLater(function() { island.refreshSelection(false); });
+    }
+
+    // Middle click: Ctrl+Enter or Ctrl+Space
+    function middleAction(item) {
+        if (!item)
+            return;
+
+        IslandService.interact();
+        if (typeof item.middleClicked === "function")
+            item.middleClicked();
+
+        Qt.callLater(function() { island.refreshSelection(false); });
+    }
+
+    // Long press: holding Enter/Space past longPressDelay. Hold-to-confirm
+    // buttons have their own held signal and are armed on press instead
+    function longAction(item) {
+        if (!item)
+            return;
+
+        IslandService.interact();
+        if (typeof item.longClicked === "function")
+            item.longClicked();
+        else if (typeof item.held === "function")
+            item.held();
+
+        Qt.callLater(function() { island.refreshSelection(false); });
+    }
+
+    // Stop an in-flight keyboard press: used when the view or target changes,
+    // focus is lost, or the island hides
+    function cancelSelectionPress() {
+        longPressTimer.stop();
+
+        if (isHoldItem(pressedItem))
+            pressedItem.endHold();
+
+        pressedItem = null;
+        selectionKeyDown = false;
+        selectionLongFired = false;
+        selectionModifierFired = false;
+    }
+
+    function beginSelectionPress() {
+        cancelSelectionPress();
+
+        const item = selectedItem;
+        if (!item)
+            return;
+
+        pressedItem = item;
+        selectionKeyDown = true;
+        IslandService.interact();
+
+        if (isHoldItem(item)) {
+            item.beginHold();
+            return;
+        }
+
+        if (hasLongAction(item))
+            longPressTimer.restart();
+    }
+
+    function releaseSelection() {
+        if (!selectionKeyDown)
+            return;
+
+        longPressTimer.stop();
+
+        const item = pressedItem;
+        const longFired = selectionLongFired;
+
+        pressedItem = null;
+        selectionKeyDown = false;
+        selectionLongFired = false;
+
+        if (isHoldItem(item))
+            item.endHold();
+        else if (!longFired)
+            primaryAction(item);
+
+        // A submenu or tray toggle can replace the target list; refresh once
+        // the handler has finished so the ring follows the new contents
+        Qt.callLater(function() { island.refreshSelection(false); });
+    }
+
+    function handleKey(event) {
+        if (!keyboardActive)
+            return;
+
+        switch (event.key) {
+        case Qt.Key_Left:
+            moveSelection(-1);
+            break;
+        case Qt.Key_Right:
+            moveSelection(1);
+            break;
+        case Qt.Key_Up:
+            IslandService.cycleUp();
+            break;
+        case Qt.Key_Down:
+            IslandService.cycle();
+            break;
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+        case Qt.Key_Space:
+            // Auto-repeat must not restart a hold or click a button over and
+            // over while the key is held
+            if (!event.isAutoRepeat) {
+                if (event.modifiers & Qt.ShiftModifier) {
+                    selectionModifierFired = true;
+                    secondaryAction(selectedItem);
+                } else if (event.modifiers & Qt.ControlModifier) {
+                    selectionModifierFired = true;
+                    middleAction(selectedItem);
+                } else {
+                    beginSelectionPress();
+                }
+            }
+            break;
+        case Qt.Key_Menu:
+        case Qt.Key_MenuKB:
+        case Qt.Key_MenuPB:
+            if (!event.isAutoRepeat)
+                secondaryAction(selectedItem);
+            break;
+        case Qt.Key_F10:
+            if (!(event.modifiers & Qt.ShiftModifier))
+                return;
+            if (!event.isAutoRepeat)
+                secondaryAction(selectedItem);
+            break;
+        case Qt.Key_Escape:
+            cancelSelectionPress();
+            // Escape backs out of a submenu or subview one level; on a base
+            // view it closes the island
+            if (!IslandService.back())
+                IslandService.hide();
+            break;
+        default:
+            return;
+        }
+
+        event.accepted = true;
+    }
+
+    // Releasing Enter/Space ends a keyboard hold or fires the primary click
+    // after a short press; a modifier press consumes the release without also
+    // firing the primary action
+    function handleKeyRelease(event) {
+        if (!keyboardActive)
+            return;
+
+        switch (event.key) {
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+        case Qt.Key_Space:
+            if (!event.isAutoRepeat) {
+                if (selectionModifierFired)
+                    selectionModifierFired = false;
+                else
+                    releaseSelection();
+            }
+            break;
+        default:
+            return;
+        }
+
+        event.accepted = true;
     }
 
     anchors.top: true
@@ -91,23 +763,112 @@ PanelWindow {
     // height: resizing a Wayland window per animation frame forces a
     // buffer resync with the compositor on every frame, which stutters
     // everything the window shows. The surface jumps to its new size once
-    // per stack change and the open/close motion plays out inside it
-    implicitHeight: Math.max(
-        Config.outerGap + pillHeight + island.shadowRoom,
-        Config.outerGap + island.pillHeight + island.alertGap
-            + alertStack.targetContentHeight + island.shadowRoom)
+    // per stack change and the open/close motion plays out inside it.
+    // maxPillHeight reserves the tallest pill state up front so view and media
+    // morphs never resize the surface either — and it already includes the
+    // notification centre's full height, so the stack terms must measure from
+    // their own tops rather than adding the surface a second time
+    // (DI-003/DI-010).
+    //
+    // The stack terms use the open-state tops, which are always the lower of
+    // the two, so the reservation does not change when the island opens or
+    // closes — the stacks slide inside the room already reserved for them.
+    //
+    // An empty stack contributes nothing. It still *has* a top, and adding
+    // shadowRoom to it reserved 40px of room for cards that do not exist: with
+    // the alert stack empty that term came to `8 + 660 + 12 + 40` = 720 the
+    // moment the notification centre opened, so opening the centre resized the
+    // layer surface by 12px for no reason at all — a DI-003 jolt with no
+    // content behind it.
+    //
+    // The status view's meter tooltips get their *own* term rather than being
+    // folded into one reservation with the shadow. They used to share a
+    // `reservedRoom = max(shadowRoom, statusTooltipRoom)` that was added on top
+    // of maxPillHeight — so the 120px of tooltip room was reserved underneath
+    // the notification panel too, even though a tall panel and the status
+    // view's tooltips can never be on screen at once. That stacking is what
+    // capped how tall the notification centre could be (DI-037).
+    //
+    // Clamped to the display: a layer surface taller than the screen is
+    // meaningless and the compositor will happily accept one.
+    implicitHeight: Math.min(island.screenHeight, Math.max(
+        // the tallest panel, plus room for its shadow
+        Config.outerGap + island.maxPillHeight + island.shadowRoom,
+        // the status view, plus room for the tooltips that hang below it
+        Config.outerGap + island.statusPillHeight + island.statusTooltipRoom,
+        // the floating toast stack, wherever it currently starts
+        island.toastStackHeight > 0
+            ? island.toastStackTop + island.toastStackHeight + island.shadowRoom
+            : 0,
+        // the alert stack, below the toasts
+        alertStack.targetContentHeight > 0
+            ? island.alertStackTop + alertStack.targetContentHeight
+                + island.shadowRoom
+            : 0))
     margins.top: 0
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
 
+    // Above the dim backdrop (WlrLayer.Top) while it shows, and above normal
+    // windows the rest of the time
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "cosmos-island"
+
+    // A user pin takes the keyboard so the arrow keys and Enter drive the
+    // island; unpinned and critical auto-opens leave focus alone
+    // Three-way, and each case is deliberate:
+    //
+    //  - Exclusive while the island was opened from the keyboard, so the
+    //    arrow keys work immediately with no click to grant focus. Costs the
+    //    pointer: Exclusive suppresses pointer delivery for the whole client.
+    //  - OnDemand whenever the island is merely on screen. The compositor
+    //    grants focus on click, which is exactly the gesture that also commits
+    //    the island — so clicking it gives the keyboard *and* keeps the mouse
+    //    (measured: after one click, arrow keys move the ring while hover and
+    //    tooltips keep working).
+    //  - None while there is nothing to click, so the resting 4px strip can
+    //    never take focus.
+    //
+    // OnDemand has to be in place *while the notch is showing*, not just once
+    // the island is open: the click on the notch is the click the compositor
+    // grants focus for, and if the surface is still `None` at that moment the
+    // grant never happens and the arrow keys stay dead until something else
+    // nudges focus. OnDemand does not take the keyboard on hover — the
+    // compositor only acts on a click — so exposing it this early costs
+    // nothing.
+    WlrLayershell.keyboardFocus: island.wantsExclusiveFocus
+        ? WlrKeyboardFocus.Exclusive
+        : (IslandService.shown || island.notchVisible)
+            ? WlrKeyboardFocus.OnDemand
+            : WlrKeyboardFocus.None
+
+    // Publish observed focus so IslandDim — a separate window — can dim only
+    // when the keyboard is genuinely captured
+    Binding {
+        target: IslandService
+        property: "keyboardHeld"
+        value: island.keyboardActive
+    }
+
     // While hidden the island's input region is just a 4px strip at the
     // very top of the screen so it doesn't block the UI below; whenever the
     // island is visible (peeked or open) it covers the whole island so
-    // hovering it keeps the island and its view state up. The alert stack
-    // adds its own card-sized region so the cards are hoverable and
-    // clickable while everything around them passes through
+    // hovering it keeps the island and its view state up. The toast and alert
+    // stacks each add their own card-sized region so their cards are
+    // hoverable, clickable and swipeable while everything around them passes
+    // through — the toast stack needs its own because it is no longer inside
+    // the pill, so the pill's region no longer covers it (DI-041).
     mask: Region {
+        // Track the actual items rather than copying their animated geometry
+        // into a compositor region by hand: a hand-rolled x/y/width/height
+        // binding only commits a new native input region when Quickshell
+        // notices the Region's own properties change, and that notification
+        // path does not reliably fire on every pill-resize frame, leaving a
+        // stale input region that lags behind the pill's current width.
+        // Region{item:...} tracks the item's geometry directly and updates
+        // the committed region on every geometry change.
         Region { item: hoverCatcher }
+        Region { item: toastStack }
         Region { item: alertStack }
     }
 
@@ -117,12 +878,349 @@ PanelWindow {
         function display(): void { IslandService.show(); }
         function hide(): void { IslandService.hide(); }
         function toggle(): void { IslandService.toggle(); }
+        // Flip which way scrolling cycles, for trying both without an edit.
+        // Config.scrollInvertCycle is the value it starts at.
+        function scrollInvert(on: bool): void { island.scrollInvert = on; }
+        function scrollInvertTouchpad(on: bool): void {
+            island.scrollInvertTouchpad = on;
+        }
+        function isScrollInverted(): bool { return island.scrollInvert; }
+        function isScrollInvertedTouchpad(): bool {
+            return island.scrollInvertTouchpad;
+        }
         function cycle(): void { IslandService.cycle(); }
         function peek(name: string, ms: int): void { IslandService.peek(name, ms); }
         function interact(): void { IslandService.interact(); }
         function cycleScroll(direction: int): void { IslandService.cycleScroll(direction); }
+        function back(): void { IslandService.back(); }
+        function expandMedia(): void { IslandService.expandMedia(); }
+        function collapseMedia(): void { IslandService.collapseMedia(); }
+        // The status view is otherwise reachable only by clicking the compact
+        // status indicator, which leaves it untestable from a script. Mirrors
+        // expandMedia/collapseMedia, which exist for the same reason.
+        function openStatus(): void { IslandService.openStatus(); }
+        function closeStatus(): void { IslandService.statusOpen = false; }
+        function mediaDebug(): string {
+            return JSON.stringify({
+                expanded: IslandService.mediaExpanded,
+                player: MediaService.player ? MediaService.player.dbusName : null,
+                playing: MediaService.playing,
+                cavaActive: CavaService.active,
+                cavaConfig: CavaService.configPath,
+                cavaFrames: CavaService.frames,
+                cavaLine: CavaService.lastLine,
+                cavaValues: CavaService.values
+            });
+        }
         function isShown(): bool { return IslandService.shown; }
         function activeView(): string { return IslandService.view; }
+    }
+
+    // Runtime introspection over IPC. Read-only, and deliberately not an Item
+    // so it can never take part in input delivery — see IslandDebug.qml
+    IslandDebug {
+        sceneRoot: island.contentItem
+
+        describeState: () => ({
+            view: IslandService.view,
+            shown: IslandService.shown,
+            committed: IslandService.committed,
+            keyboardFirst: IslandService.keyboardFirst,
+            keyboardHeld: IslandService.keyboardHeld,
+            focusSettled: island.focusSettled,
+            exclusiveFocus: island.wantsExclusiveFocus,
+            wantsKeyboard: island.wantsKeyboard,
+            hovered: IslandService.hovered,
+            // The three things that hold the island open against its idle
+            // countdown. Worth reporting: "why did this close on its own?" is
+            // otherwise unanswerable without adding a probe each time.
+            forceVisible: IslandService.forceVisible,
+            heldOpen: IslandService.heldOpen,
+            peekOpened: IslandService.peekOpened,
+            pillOpen: island.pillOpen,
+            window: {
+                w: Math.round(island.width), h: Math.round(island.height),
+                ih: Math.round(island.implicitHeight),
+                screenH: island.screen ? island.screen.height : -1,
+                dpr: island.screen ? island.screen.devicePixelRatio : -1
+            },
+            panel: {
+                x: Math.round(pill.x), y: Math.round(pill.y),
+                w: Math.round(pill.width), h: Math.round(pill.height),
+                radius: Math.round(pill.radius), clip: pill.clip
+            },
+            inputRegion: {
+                x: Math.round(hoverCatcher.x), y: Math.round(hoverCatcher.y),
+                w: Math.round(hoverCatcher.width), h: Math.round(hoverCatcher.height)
+            },
+            heights: {
+                pill: island.pillHeight,
+                maxPill: island.maxPillHeight,
+                reservedPill: island.reservedPillHeight,
+                notificationSurface: island.notificationSurfaceHeight,
+                panelReserved: island.panelReservedHeight,
+                stacksTop: island.stacksTop,
+                stacksLift: island.stacksLift,
+                toastStackTop: island.toastStackTop,
+                toastStackHeight: island.toastStackHeight,
+                // The live stack height next to the reservation above. The
+                // two are deliberately different things — cards animate
+                // their own exit inside room that was reserved once — so
+                // "did that resize the surface per frame?" is answerable
+                // without reading the source (DI-003)
+                toastStackLive: Math.round(toastStack.height),
+                alertStackTop: island.alertStackTop,
+                alertTarget: alertStack.targetContentHeight
+            },
+            conveyor: { value: island.conveyor, target: island.conveyorTarget },
+            keyboard: {
+                active: island.keyboardActive,
+                selected: island.selectedIndex,
+                targets: island.keyboardItems.length
+            },
+            notchVisible: island.notchVisible,
+            tooltip: {
+                // null source means no tooltip is being requested
+                active: TooltipService.source !== null,
+                text: TooltipService.text,
+                rich: TooltipService.content !== null,
+                suppressed: overlayLayer.suppressed,
+                shown: overlayLayer.visibleNow,
+                measured: overlayLayer.measured
+            },
+            scroll: {
+                invertWheel: island.scrollInvert,
+                invertTouchpad: island.scrollInvertTouchpad,
+                lastWheel: island.lastWheel
+            }
+        })
+
+        describeSurfaces: () => ({
+            conveyor: {
+                visible: slotLayer.visible, enabled: slotLayer.enabled,
+                opacity: Math.round(slotLayer.opacity * 100) / 100
+            },
+            media: {
+                visible: mediaView.visible, enabled: mediaView.enabled,
+                opacity: Math.round(mediaView.opacity * 100) / 100
+            },
+            notification: {
+                visible: notificationView.visible, enabled: notificationView.enabled,
+                opacity: Math.round(notificationView.opacity * 100) / 100
+            },
+            slots: {
+                default: defaultSlot.distance, status: statusSlot.distance,
+                workspaces: workspacesSlot.distance,
+                applications: applicationsSlot.distance,
+                actions: actionsSlot.distance, speech: speechSlot.distance
+            },
+            slotShown: {
+                default: defaultSlot.shown, status: statusSlot.shown,
+                workspaces: workspacesSlot.shown,
+                applications: applicationsSlot.shown,
+                actions: actionsSlot.shown, speech: speechSlot.shown
+            },
+            activeSlot: {
+                width: island.activeSlotWidth,
+                height: island.activeSlotHeight,
+                padding: island.pillHorizontalPadding
+            }
+        })
+    }
+
+    // System metrics poll while the island is open, on any view.
+    //
+    // This gate used to live in StatusView and read
+    // `shown && view === "status"`, which made the status view responsible for
+    // whether the whole shell collected stats. There are two consumers now —
+    // the status meters and the status indicator's overview tooltip, which is
+    // on the default view — so the island owns the question of whether anyone
+    // can see them. Polling is 2s and only runs while the island is up.
+    Binding {
+        target: SystemStats
+        property: "active"
+        value: IslandService.shown
+    }
+
+    // Focus holder for keyboard navigation; it has no mouse handlers so
+    // clicks still reach the pill underneath
+    Item {
+        id: keyHandler
+
+        anchors.fill: parent
+        // Always the focus item *within* the window, so activeFocus reflects
+        // whether the compositor gave this surface the keyboard — which is
+        // what island.keyboardActive reads. Gating this on our own flag would
+        // make the flag define the answer instead of observing it.
+        focus: true
+
+        Keys.onPressed: event => island.handleKey(event)
+        Keys.onReleased: event => island.handleKeyRelease(event)
+    }
+
+    // Turns a held Enter/Space into a long press for targets that opt in
+    Timer {
+        id: longPressTimer
+
+        interval: island.longPressDelay
+        repeat: false
+
+        onTriggered: {
+            if (!island.selectionKeyDown || !island.pressedItem)
+                return;
+
+            island.selectionLongFired = true;
+            island.longAction(island.pressedItem);
+        }
+    }
+
+    // Keeps the open geometry through the close fade, then parks the pill
+    // while it is invisible
+    Timer {
+        id: pillClose
+
+        interval: Config.animationDuration + 20
+        repeat: false
+
+        onTriggered: {
+            if (!IslandService.shown)
+                island.pillOpen = false;
+        }
+    }
+
+    // The media card's reserved window height is held through the collapse
+    // morph, then handed back so the surface shrinks while nothing animates
+    Timer {
+        id: mediaCollapse
+
+        interval: Config.animationDuration + 20
+        repeat: false
+
+        onTriggered: {
+            if (!IslandService.mediaExpanded)
+                island.mediaRoom = false;
+        }
+    }
+
+    // Rebuild the target list when a submenu or the tray replaces the buttons
+    // under the ring
+    Connections {
+        target: IslandService
+
+        function onShownChanged() {
+            // The open/close transition is opacity-only; width animation is
+            // enabled only after the pill has settled open so cycling and
+            // submenu changes slide instead of snapping
+            if (IslandService.shown) {
+                pillClose.stop();
+                island.pillOpen = true;
+            } else {
+                pillClose.restart();
+
+                // The island is closed: drop the remembered focus so the
+                // next open starts from the first button again
+                island.focusMemory = {};
+            }
+        }
+
+        function onMediaExpandedChanged() {
+            if (IslandService.mediaExpanded) {
+                mediaCollapse.stop();
+                island.mediaRoom = true;
+            } else {
+                mediaCollapse.restart();
+            }
+
+            // The active target list swaps between the conveyor and the
+            // card's transport controls, so restart the keyboard walk — and
+            // again once the swap has faded through, since the incoming
+            // surface is not collectable while it is still at opacity 0
+            // (see selectionSettle)
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive)
+                    island.refreshSelection(true);
+            });
+        }
+
+        function onActionsSubChanged() {
+            // Let the submenu's visibility bindings settle first, otherwise
+            // the walk still sees the old row
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive)
+                    island.refreshSelection(true);
+            });
+        }
+
+        function onTrayOpenChanged() {
+            // The tray swap replaces the pin row with the tray row, but the
+            // toggle button itself is the same widget, so the ring holds on it
+            // across the swap instead of restoring a remembered index that
+            // now points into whichever list took over
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive) {
+                    island.refreshSelection(true);
+
+                    // The tray toggle is the last target of the applications
+                    // row and survives the swap, so keep the focus on it
+                    if (island.keyboardItems.length > 0) {
+                        island.selectedIndex = island.keyboardItems.length - 1;
+                        island.layoutTick++;
+                        island.rememberFocus();
+                    }
+                }
+            });
+        }
+    }
+
+    // The cursor holds the island open indefinitely. The hidden hover strip
+    // and the pill itself both report hover; either one is enough, so moving
+    // from the strip onto the open pill never starts the idle countdown
+    function updateHover() {
+        IslandService.hovered = pillHover.hovered || catcherHover.hovered;
+    }
+
+    // The keyboard walk follows whichever surface owns the pill. A
+    // notification surface replaces the media card too, so the pill can
+    // morph back to its compact shape when the notifications go away.
+    onNotificationOpenChanged: {
+        if (notificationOpen && IslandService.mediaExpanded)
+            IslandService.collapseMedia();
+
+        if (keyboardActive) {
+            refreshSelection(true);
+            // ...and again once the surface swap has finished, see below
+            selectionSettle.restart();
+        }
+    }
+
+    // Rebuilds the keyboard ring once a view or surface swap has actually
+    // finished fading.
+    //
+    // `collectKeyboardItems` skips items that are not `visible`, and both the
+    // conveyor's slots and the pill's surfaces are gated on
+    // `visible: opacity > 0.001`. An incoming view is therefore *not*
+    // collectable on the frame the swap is announced — it is still at opacity
+    // 0 — so a refresh fired right then walks the scene and finds no targets,
+    // leaving `selectedIndex` at -1 and no ring. It stayed that way until some
+    // later input happened to rebuild it, which is why keyboard navigation
+    // appeared to die when leaving the notification panel or the status view:
+    // any swap into a view whose targets were still invisible lost the ring.
+    //
+    // Every handler that changes the target set fires the immediate refresh
+    // *and* restarts this. The immediate pass wins when the targets are
+    // already up; this is the backstop when they are mid-fade.
+    Timer {
+        id: selectionSettle
+
+        interval: Config.durationStandard + 20
+        repeat: false
+        onTriggered: if (island.keyboardActive) island.refreshSelection(true)
     }
 
     Rectangle {
@@ -130,31 +1228,168 @@ PanelWindow {
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        width: pill.width
-        height: IslandService.shown ? Config.outerGap + island.pillHeight : island.hoverStripHeight
+        // Closed, this is a thin strip spanning the width the island would
+        // occupy, so the cursor finds it anywhere along the top edge. Once the
+        // notch is showing it grows to cover the notch too, so the thing the
+        // user is aiming at is a comfortable click target rather than 4px.
+        //
+        // It stays no larger than it needs to be: this geometry *is* the
+        // window's input region, so every pixel of it is a pixel that stops
+        // clicks reaching the window underneath.
+        width: island.pillOpen ? pill.width : island.closedWidth
+        // Measures from panelReservedHeight, not reservedPillHeight: the
+        // latter only covers the conveyor and the media card, so with the
+        // notification centre up the region was 428x44 against a 428x420
+        // panel. Everything below 44px — most of the centre —
+        // fell outside the window entirely, so those clicks reached the dim
+        // backdrop underneath and dismissed the island instead of pressing
+        // the thing under the cursor.
+        //
+        // This was latent for as long as the notification surface has existed;
+        // it only became destructive once the backdrop started closing the
+        // island on click, because before that the fall-through did nothing.
+        height: island.pillOpen
+            ? Config.outerGap + island.panelReservedHeight
+            : island.notchVisible
+                ? Config.notchHeight + island.hoverStripHeight
+                : island.hoverStripHeight
         color: "transparent"
 
         // Hovering the catcher (the strip while hidden, the whole island
         // while open) opens it and keeps it open
         HoverHandler {
-            onHoveredChanged: IslandService.hovered = hovered
+            id: catcherHover
+            // Once the pill is open this catcher overlaps the visible pill.
+            // Keep its geometry for the layer-shell input mask, but do not
+            // let its pointer handler compete with controls inside the pill.
+            enabled: !island.pillOpen
+            onHoveredChanged: island.updateHover()
         }
 
-        // Left/middle clicks count as input and keep it open
-        TapHandler {
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-            onTapped: IslandService.interact()
-        }
-
-        // Scroll anywhere on the island to cycle its view; scroll down cycles
-        // forward and scroll up cycles back, with the input debounced so a
-        // single scroll gesture results in one consistent cycle
+        // The island's own gestures: scroll to cycle, and a click on empty
+        // space.
+        //
+        // A MouseArea, below the pill, with no `enabled` guard. Both matter:
+        //
+        //  - These used to be a TapHandler plus a wheel MouseArea, each
+        //    guarded `enabled: !island.pillOpen` — and `pillOpen` is true for
+        //    the island's entire visible life, so all of it was dead code
+        //    whenever it could have mattered. Scroll-to-cycle (the only
+        //    onWheel handler in the shell, and the documented way to change
+        //    views and back out of submenus), folding the media card by
+        //    clicking empty space, and dismissing a pinned island by clicking
+        //    empty space were all unreachable (DI-018). The guard had been
+        //    added to stop this catcher competing for hover with the pill's
+        //    controls — a problem a HoverHandler never had, and which was not
+        //    the real cause of the hover bug anyway (that was DI-008).
+        //
+        //  - A MouseArea rather than a TapHandler, because a MouseArea only
+        //    receives a press no item above it accepted. That is exactly the
+        //    "empty space" semantics wanted here: a click on any control
+        //    inside the pill is claimed by that control and never reaches
+        //    this. A TapHandler takes a passive grab and would fire *as well*
+        //    as the control, so clicking a button in keyboard mode would also
+        //    dismiss the island.
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.NoButton
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+
+            onClicked: {
+                // Closed: the notch is the affordance, so a click here is the
+                // gesture that opens the island — committed and dimmed, and
+                // the same click is what makes the compositor hand over
+                // keyboard focus, so both input methods work immediately.
+                if (!IslandService.shown) {
+                    IslandService.openFromPointer();
+                    return;
+                }
+
+                // Empty space inside the expanded card folds it back to the
+                // pill, like dismissing a popover
+                if (IslandService.mediaExpanded) {
+                    IslandService.collapseMedia();
+                    return;
+                }
+
+                // A notification surface owns the whole pill, so its own
+                // background is *content*, not empty island space. Clicking a
+                // gap between cards used to fall through to here and be read
+                // as an empty-space click, which dismissed the island — so
+                // most of the notification centre closed it (DI-036).
+                if (island.notificationOpen) {
+                    IslandService.interact();
+                    return;
+                }
+
+                if (island.keyboardActive)
+                    IslandService.hide();
+                else
+                    IslandService.interact();
+            }
+
+            // On a base view this cycles (down forward, up back); inside a
+            // submenu or subview any direction backs out one level. Debounced
+            // in IslandService so one gesture is one action.
+            //
+            // A touchpad reports high-resolution scrolling through
+            // `pixelDelta` and may leave `angleDelta` at zero, so read
+            // pixelDelta first and fall back to angleDelta — reading only
+            // angleDelta is how a touchpad ends up feeling unresponsive or
+            // inconsistent against a wheel. Horizontal is folded in so a
+            // sideways swipe still cycles rather than doing nothing.
+            //
+            // The compositor has already applied the device's own
+            // natural-scroll setting by this point, so the delta sign already
+            // matches the scroll direction (negative is down) and no
+            // correction is needed; `island.scrollInvert` is an escape hatch
+            // for the island, flippable at runtime over IPC.
             onWheel: wheel => {
+                // A notification surface scrolls its own list. This handler
+                // sits below the pill, so it only ever sees a wheel event the
+                // panel's Flickable did not take — which happens whenever the
+                // list is short enough to fit. Cycling then read as the panel
+                // closing itself under the cursor (DI-036), so scrolling over
+                // a notification surface does nothing here by design.
+                if (island.notificationOpen)
+                    return;
+
+                const dy = wheel.pixelDelta.y !== 0
+                    ? wheel.pixelDelta.y : wheel.angleDelta.y;
+                const dx = wheel.pixelDelta.x !== 0
+                    ? wheel.pixelDelta.x : wheel.angleDelta.x;
+                const delta = dy !== 0 ? dy : dx;
+                if (delta === 0)
+                    return;
+
+                // Touchpads scroll at high resolution: they populate
+                // pixelDelta and report angles that are not whole wheel
+                // notches (a notch is 120). A wheel gives multiples of 120
+                // with no pixelDelta. That is the only way to tell the two
+                // apart here — QML's WheelEvent does not expose the device —
+                // and it only selects which per-device invert preference
+                // applies. The signs themselves are not opposite for the same
+                // scroll direction, because the compositor already applies
+                // each device's natural-scroll setting. See
+                // Config.scrollInvertCycle*.
+                const highRes = wheel.pixelDelta.y !== 0 || wheel.pixelDelta.x !== 0
+                    || wheel.angleDelta.y % 120 !== 0 || wheel.angleDelta.x % 120 !== 0;
+
+                const invert = highRes
+                    ? island.scrollInvertTouchpad : island.scrollInvert;
+                const direction = (delta < 0 ? 1 : -1) * (invert ? -1 : 1);
+
+                island.lastWheel = {
+                    pixel: [wheel.pixelDelta.x, wheel.pixelDelta.y],
+                    angle: [wheel.angleDelta.x, wheel.angleDelta.y],
+                    qtInverted: wheel.inverted,
+                    device: highRes ? "touchpad" : "wheel",
+                    used: delta,
+                    inverting: invert,
+                    direction: direction
+                };
+
                 IslandService.interact();
-                IslandService.cycleScroll(wheel.angleDelta.y < 0 ? 1 : -1);
+                IslandService.cycleScroll(direction);
             }
         }
     }
@@ -170,14 +1405,51 @@ PanelWindow {
         // Which service view this slot holds, e.g. "workspaces"
         required property string viewName
 
+        // The actions view hosts the recording submenus, so its slot is
+        // active while the island is on "video"/"audio"
         readonly property bool active: IslandService.view === viewName
+            || (viewName === "actions"
+                && (IslandService.view === "video" || IslandService.view === "audio"))
 
-        // Signed conveyor distance from the active view: 0 for the active
-        // view itself, up to ±length/2 at the wrap seam. The seam maps into
-        // the positive half, so the one slot that wraps from one end of the
-        // line to the other teleports at exactly |distance| = length/2 —
-        // always outside the visible range below, no matter the view count
+        // ---- the two axes, made explicit -------------------------------
+        //
+        // A slot is either a member of the scroll cycle or an overlay. Cycle
+        // members ride the conveyor; overlays (status, speech, the recording
+        // submenus) replace the conveyor outright and cross-fade in place.
+        //
+        // These used to be tangled together inside `distance`, which returned
+        // a *position* of 2 to mean "not shown" — so an overlay swap snapped
+        // the outgoing view 128px down (instantly out of the panel) while its
+        // opacity eased out over 250ms. Position and opacity disagreed, which
+        // is what made the swap pop instead of animating like every other
+        // transition, and it is also what DI-001 exposed once the panel
+        // stopped clipping. Separating "where is it" from "is it shown" fixes
+        // both.
+        readonly property bool cycleMember: IslandService.views.includes(viewName)
+
+        // An overlay owns the panel. A transient peek outranks every parked
+        // view in IslandService.view, so it has to outrank them here too:
+        // otherwise the visible slot and the focus/click targets disagree
+        // while a notification or workspace switch peeks over the status,
+        // speech or recording view.
+        readonly property bool overlayActive: IslandService.peeked === ""
+            && (IslandService.statusOpen
+                || IslandService.heldOpen
+                || IslandService.recordingView !== "")
+
+        // Signed conveyor distance, in cycle steps, for slots that are
+        // actually riding the conveyor: 0 for the active view, up to
+        // ±length/2 at the wrap seam. The seam maps into the positive half,
+        // so the one slot that wraps from one end of the line to the other
+        // teleports at exactly |distance| = length/2 — always outside the
+        // visible range, whatever the view count.
+        //
+        // Overlays, and cycle members while an overlay is up, stay at 0: they
+        // do not move, they fade.
         readonly property real distance: {
+            if (!slot.cycleMember || slot.overlayActive)
+                return 0;
+
             const names = IslandService.views;
             const n = names.length;
             let d = (names.indexOf(viewName) - island.conveyor) % n;
@@ -187,24 +1459,72 @@ PanelWindow {
             return d;
         }
 
-        // How much horizontal room this slot occupies right now: its own
-        // width whenever it is visible inside the pill's clip, 0 once
-        // parked outside it. The pill sizes itself to the widest visible
-        // slot, so during a slide between views of different widths the
-        // pill stays wide enough for the outgoing view until it is gone
-        // and only then collapses onto the incoming one — a wide view is
-        // never crushed mid-slide. At rest only the active slot is inside
-        // the clip, so the resting width stays the active view's own
-        readonly property real visibleWidth: Math.abs(distance) < 1 ? implicitWidth : 0
+        // Whether this slot should be on screen. The active slot always is;
+        // a cycle member mid-slide also is, because its neighbour is coming
+        // in past it and both are visible for the length of the slide.
+        readonly property bool shown: slot.active
+            || (slot.cycleMember && !slot.overlayActive
+                && Math.abs(slot.distance) <= 1)
+
+        // The panel sizes itself from the ACTIVE slot, resolved the instant
+        // the view changes rather than derived from the animated conveyor.
+        //
+        // This replaced `Math.abs(distance) < 1 ? implicitWidth : 0` summed
+        // with Math.max over every slot. That was a step function of an
+        // animated value: the outgoing view contributed its full width until
+        // the 250ms slide *finished*, so the panel's width target only became
+        // correct at the end and `Behavior on width` then ran a second, fresh
+        // 250ms animation — contraction took twice as long as expansion and
+        // stood still for the first half of it (DI-004). Mid-slide content is
+        // now contained by the panel's clip instead, which is what clipping
+        // is for.
+        readonly property real targetWidth: slot.active ? implicitWidth : 0
+
+        // Content metrics this slot contributes to the panel when it is
+        // active. Defaults suit the compact views; a view that needs its own
+        // height or padding declares it at the instantiation site, so the
+        // panel never has to reach into one particular view (DI-017).
+        property real contentHeight: island.compactPillHeight
+        property real horizontalPadding: island.padding
+        property real verticalPadding: 0
+
+        readonly property real targetHeight: slot.active
+            ? contentHeight + 2 * verticalPadding : 0
+        readonly property real targetHorizontalPadding: slot.active
+            ? horizontalPadding : 0
 
         anchors.fill: parent
-        // Parked slots never take input, even mid-flight through the pill
+        // Parked slots never take input, even mid-flight through the pill.
+        // `enabled` states the intent; `visible` below is what actually
+        // enforces it — see DI-008.
         enabled: active
 
-        // Only the active view and its immediate conveyor neighbors render;
-        // everyone else hides instantly (no fade) — including the slot
-        // teleporting across the wrap seam
-        opacity: Math.abs(distance) <= 1 ? 1 : 0
+        // During a normal cycle this never toggles: the outgoing and incoming
+        // slots both satisfy `shown` for the whole slide (including the one
+        // slot teleporting across the wrap seam, which jumps between two
+        // positions that are both out of range), so the Behaviors below have
+        // nothing to animate and the Translate alone carries the motion.
+        //
+        // They do the work for overlay swaps, which now stay at distance 0
+        // and cross-fade — the same motion the media and notification
+        // surfaces use, so every surface change in the island animates the
+        // same way.
+        opacity: slot.shown ? 1 : 0
+        scale: slot.shown ? 1 : 0.96
+
+        // A faded-out slot leaves the scene, for the same reason the pill's
+        // surfaces do (DI-008): an overlay-hidden slot sits at distance 0,
+        // inside the panel's clip, so unlike the old parked-at-128px slots it
+        // would otherwise still be in the input path.
+        visible: opacity > 0.001
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+        }
+
+        Behavior on scale {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+        }
 
         transform: Translate {
             // A full pill's travel clears the clip in either direction;
@@ -213,90 +1533,493 @@ PanelWindow {
         }
     }
 
-    Rectangle {
+    Item {
         id: pill
 
         anchors.horizontalCenter: parent.horizontalCenter
-        // Opens as a small circle that slides down from behind the top
-        // screen edge while expanding to its content size; closing reverses
-        // it — the pill shrinks back to the circle and slides up out of view
-        y: IslandService.shown ? Config.outerGap : -island.circleDiameter
-        height: IslandService.shown ? island.pillHeight : island.circleDiameter
-        // Pill width follows the widest slot currently visible inside the
-        // clip: the active view's own width at rest, and during a slide the
-        // wider of the outgoing and incoming views — see
-        // ViewSlot.visibleWidth
-        width: IslandService.shown
-               ? Math.max(defaultSlot.visibleWidth, workspacesSlot.visibleWidth,
-                          applicationsSlot.visibleWidth, actionsSlot.visibleWidth)
-                 + island.padding * 2
-               : island.circleDiameter
-        // Clamped to height/2 so the small state is a perfect circle
-        radius: Math.min(Config.cornerRadius, height / 2)
-        color: Config.backgroundColor
+        // The notch *is* this pill, at its smallest: closed, it sits flush
+        // with the screen edge showing only Config.notchHeight of itself, and
+        // opening drops it down to its gap and grows it to the view's height.
+        // So clicking the notch animates the island into place rather than
+        // cross-fading between two separate objects.
+        //
+        // Fully hidden it parks just above the edge, out of sight.
+        y: IslandService.shown
+            ? Config.outerGap
+            : island.notchVisible ? 0 : -Config.notchHeight
+        // The pill grows into the media card when the indicator is clicked.
+        // The notification centre takes precedence: the same pill morphs into
+        // it instead of sitting above it. Every open size change rides the
+        // Behaviors below; the hidden notch stays a snap so the open/close
+        // fade never morphs
+        height: !IslandService.shown
+            ? Config.notchHeight
+            : island.notificationOpen
+                ? Config.notificationPanelHeight
+                : IslandService.mediaExpanded
+                    ? mediaView.implicitHeight : island.pillHeight
+        // Pill width is the ACTIVE view's own width, resolved the moment the
+        // view changes — not derived from the animated conveyor. The
+        // notification centre takes the whole reading width; the expanded
+        // card takes the whole card width.
+        //
+        // Mid-slide, the outgoing view keeps its own width and is clipped by
+        // the shrinking panel rather than holding the panel open. That makes
+        // growing and shrinking the same operation in opposite directions
+        // (DI-004); previously shrinking waited for the slide to finish
+        // before it even started.
+        width: !IslandService.shown
+            ? island.closedWidth
+            : island.notificationOpen
+                ? Config.notificationPanelWidth
+                : IslandService.mediaExpanded
+                    ? mediaView.implicitWidth
+                    : island.activeSlotWidth + island.pillHorizontalPadding * 2
+        // Always exactly half the height in the compact and media states.
+        readonly property real capsuleRadius: height / 2
+
+        // The notification centre is a panel, not a capsule, but its radius
+        // still tracks the pill's own live (animated) size rather than
+        // snapping straight to the panel's fixed corner radius: while the
+        // pill is still short the capsule radius wins out, and once it grows
+        // past twice the panel radius the corner settles there.
+        readonly property real panelRadius:
+            Math.min(Config.notificationRadius, height / 2, width / 2)
+
+        // 1 while the pill wears the panel's corner, 0 while it wears its
+        // own. Driven imperatively rather than bound to notificationOpen
+        // because the two directions are deliberately *not* symmetric:
+        //
+        //  - Opening snaps it over. The pill is compact-height when the morph
+        //    starts, where the capsule radius (18) and the panel radius (20)
+        //    are the same corner to the eye, so there is nothing to animate —
+        //    and anything slower would let the panel grow tall while the
+        //    corner was still half-capsule, which is an oval.
+        //  - Closing holds it, so the panel shrinks at the corner it already
+        //    had, and only hands that corner back over the tail of the morph
+        //    (Config.durationCornerHold / durationCornerRelease). Flipping it
+        //    with the state instead took the radius from 20 straight to half
+        //    the panel height, so the centre visibly became a circle and then
+        //    an island rather than just getting smaller.
+        property real cornerMorph: 0
+
+        // Exact at both ends: the endpoints are the two formulas above, so
+        // every settled state has precisely the radius it always had.
+        readonly property real radius: pill.cornerMorph * pill.panelRadius
+            + (1 - pill.cornerMorph) * pill.capsuleRadius
+
+        Connections {
+            target: island
+
+            function onNotificationOpenChanged() {
+                cornerHold.stop();
+                cornerRelease.stop();
+
+                if (island.notificationOpen)
+                    pill.cornerMorph = 1;
+                else
+                    cornerHold.restart();
+            }
+        }
+
+        Timer {
+            id: cornerHold
+
+            interval: Config.durationCornerHold
+            repeat: false
+
+            // Guarded: the centre can be reopened inside the hold, in which
+            // case the corner it is holding is the one it should keep
+            onTriggered: if (!island.notificationOpen) cornerRelease.restart()
+        }
+
+        NumberAnimation {
+            id: cornerRelease
+
+            target: pill
+            property: "cornerMorph"
+            to: 0
+            duration: Config.durationCornerRelease
+            easing.type: Config.easingStandard
+        }
+
+        // The background is three pieces, not one uniformly-rounded
+        // rectangle: a capped top (rounded top corners, flat bottom), a
+        // capped bottom (rounded bottom corners, flat top) that slides down
+        // as the pill grows, and a sharp-edged fill stretching between them.
+        // A single Rectangle that merely clamps its own radius still reads
+        // as one blob stretching into an oval while width and height animate
+        // together; this decomposition keeps the top corners planted in
+        // place and only ever moves the bottom corners down — and the sides
+        // in or out to match the target width — so growth reads as the
+        // shape getting taller with its rounded ends staying rounded,
+        // never as it passing through a circle or oval.
+        //
+        // Each cap is a clipped window onto a full, properly-proportioned
+        // pill twice its own height (radius exactly half that height, so
+        // Qt's own "radius can't exceed half the smaller dimension" clamp
+        // never kicks in) showing only its rounded half. A per-corner radius
+        // sized to the cap's own short height would ask for a corner twice
+        // as large as that clamp allows and get silently halved instead.
+        Item {
+            id: topCap
+            width: pill.width
+            height: pill.radius
+            clip: true
+
+            Rectangle {
+                width: topCap.width
+                height: pill.radius * 2
+                radius: pill.radius
+                color: Config.backgroundColor
+            }
+        }
+
+        Rectangle {
+            id: middleFill
+            y: pill.radius
+            width: pill.width
+            height: Math.max(0, pill.height - pill.radius * 2)
+            color: Config.backgroundColor
+        }
+
+        Item {
+            id: bottomCap
+            y: pill.height - pill.radius
+            width: pill.width
+            height: pill.radius
+            clip: true
+
+            Rectangle {
+                y: -pill.radius
+                width: bottomCap.width
+                height: pill.radius * 2
+                radius: pill.radius
+                color: Config.backgroundColor
+            }
+        }
+
+        // Traces the pill's real outline. Unlike the fill above there is no
+        // internal seam to hide here, so the border stays one rectangle,
+        // clamped by the exact same radius as the fill pieces.
+        Rectangle {
+            id: pillBorder
+            anchors.fill: parent
+            color: "transparent"
+            radius: pill.radius
+            // The notch is the closed pill, and its outline reads as a box
+            // sitting on the screen edge rather than a shape. Trace the pill
+            // only once it is open; the border returns as the notch grows.
+            border.width: island.notchVisible ? 0 : 1
+            border.color: Qt.rgba(1, 1, 1, 0.08)
+        }
+
+        // The panel always clips. Nothing inside it may draw outside it.
+        //
+        // This used to be conditional: the status view's meters owned in-tree
+        // tooltip bubbles positioned below the pill, so `clip` was switched
+        // off for the whole time that view was active — and with containment
+        // gone, the outgoing view (parked 128px down, fading out over 250ms)
+        // was plainly visible under the panel on every entry (DI-001). An
+        // earlier attempt tied `clip` to the aggregate hover state instead,
+        // which re-clipped the instant hover was lost and swallowed the
+        // tooltip. Tooltips now render in OverlayLayer, a sibling above this
+        // panel, so there is nothing left that needs to escape and the
+        // trade-off is gone. The `z` flip that went with it is gone too.
         clip: true
 
-        // All three share duration and easing so the pill morphs out of the
-        // circle uniformly instead of one axis lagging behind the others
-        Behavior on width { NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic } }
-
-        Behavior on y { NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic } }
-        Behavior on height { NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic } }
-
-        ViewSlot {
-            id: defaultSlot
-            viewName: "default"
-            implicitWidth: defaultView.implicitWidth
-
-            DefaultView {
-                id: defaultView
-                anchors.centerIn: parent
-            }
+        // The pill sits above the hidden hover catcher, so it reports its
+        // own hover too; together they hold the island open while the
+        // cursor is anywhere on the visible island
+        HoverHandler {
+            id: pillHover
+            onHoveredChanged: island.updateHover()
         }
 
-        ViewSlot {
-            id: workspacesSlot
-            viewName: "workspaces"
-            implicitWidth: workspacesView.implicitWidth
+        // Visible as the notch as well as when open, since they are the same
+        // object. Only a fully hidden island fades out.
+        opacity: (IslandService.shown || island.notchVisible) ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard } }
 
-            WorkspacesView {
-                id: workspacesView
-                anchors.centerIn: parent
-            }
+        // Always animated, including the open and close morphs. These used to
+        // be gated behind a flag so showing and hiding stayed "a pure fade"
+        // with the geometry snapping while invisible — which made
+        // sense when the closed pill was a 12px circle parked off-screen and
+        // nobody was meant to see it move. Now the closed state is the notch,
+        // which the user looks at and clicks, so the open *is* the morph: the
+        // notch drops and grows into the island, and closing reverses it.
+        Behavior on width {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
         }
 
-        ViewSlot {
-            id: applicationsSlot
-            viewName: "applications"
-            implicitWidth: applicationsView.implicitWidth
-
-            ApplicationsView {
-                id: applicationsView
-                anchors.centerIn: parent
-            }
+        Behavior on height {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
         }
 
-        ViewSlot {
-            id: actionsSlot
-            viewName: "actions"
-            implicitWidth: actionsView.implicitWidth
-
-            ActionsView {
-                id: actionsView
-                anchors.centerIn: parent
-            }
+        Behavior on y {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
         }
 
-        // ViewSlot {
-        //     id: agentSlot
-        //     viewName: "agent"
-        //     implicitWidth: agentView.implicitWidth
+        // Keep the keyboard selection ring mapped to its target while the
+        // pill changes size (view changes and the media morph animate both)
+        onWidthChanged: island.layoutTick++
+        onHeightChanged: island.layoutTick++
+
+        // Compact views ride the conveyor inside this layer. Expanding the
+        // media card fades and scales the whole conveyor down so the pill
+        // appears to morph into the card rather than swap its contents.
         //
-        //     AgentView {
-        //         id: agentView
-        //         anchors.centerIn: parent
-        //     }
-        // }
+        // Pinned to the compact pill height rather than filling the pill
+        // (anchors.fill would track pill.height, which keeps growing well
+        // past this layer's own content while media/notification surfaces
+        // are open). Centering content inside a height that's still rising
+        // toward a 420px panel would drag the indicators visibly down the
+        // island before the fade finishes; keeping this layer's own height
+        // fixed at the compact size means its content never has anywhere
+        // to drift to, and it just fades/scales out in place.
+        Item {
+            id: slotLayer
+
+            anchors.top: parent.top
+            width: parent.width
+            height: island.pillHeight
+            // This surface owns the pill whenever no overlay surface does.
+            // Requires the island to be open: while the pill is showing as the
+            // notch there is only Config.notchHeight of it, and the clip would
+            // otherwise show a sliver of the indicators through the tab.
+            readonly property bool active: IslandService.shown
+                && !IslandService.mediaExpanded && !island.notificationOpen
+
+            enabled: !IslandService.mediaExpanded
+            opacity: slotLayer.active ? 1 : 0
+            scale: slotLayer.active ? 1 : 0.92
+
+            // A fully faded-out surface leaves the scene entirely.
+            //
+            // `enabled: false` alone is not enough: Qt's effective-enable
+            // propagation early-returns on a subtree that already matches the
+            // new state, so descendants with their own `enabled` bindings can
+            // stay effectively enabled under a disabled ancestor and keep
+            // owning pointer input. That is DI-008 — the hidden media card's
+            // transport buttons were stealing hover and clicks across the
+            // right half of the pill in every view. Only `visible: false`
+            // reliably removes a subtree from input delivery.
+            //
+            // `active` covers the whole time this surface should be on screen
+            // (so it is never missing for a frame at the start of a fade-in),
+            // and the opacity term keeps it in the scene for the rest of a
+            // fade-out, dropping it only once it is actually invisible.
+            visible: slotLayer.active || slotLayer.opacity > 0.001
+
+            Behavior on opacity {
+                NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+            }
+
+            Behavior on scale {
+                NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+            }
+
+            ViewSlot {
+                id: defaultSlot
+                viewName: "default"
+                implicitWidth: defaultView.implicitWidth
+
+                DefaultView {
+                    id: defaultView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // The one view with metrics of its own: its meters are taller
+            // than a compact row and it wants tighter horizontal padding.
+            // Declared here rather than special-cased in the panel (DI-017).
+            ViewSlot {
+                id: statusSlot
+                viewName: "status"
+                implicitWidth: statusView.implicitWidth
+                contentHeight: statusView.implicitHeight
+                horizontalPadding: statusView.horizontalPadding
+                verticalPadding: statusView.verticalPadding
+
+                StatusView {
+                    id: statusView
+                    anchors.centerIn: parent
+                }
+            }
+
+            ViewSlot {
+                id: workspacesSlot
+                viewName: "workspaces"
+                implicitWidth: workspacesView.implicitWidth
+
+                WorkspacesView {
+                    id: workspacesView
+                    anchors.centerIn: parent
+                }
+            }
+
+            ViewSlot {
+                id: applicationsSlot
+                viewName: "applications"
+                implicitWidth: applicationsView.implicitWidth
+
+                ApplicationsView {
+                    id: applicationsView
+                    anchors.centerIn: parent
+                }
+            }
+
+            ViewSlot {
+                id: actionsSlot
+                viewName: "actions"
+                implicitWidth: actionsView.implicitWidth
+
+                ActionsView {
+                    id: actionsView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // Speech-to-text view: shown while IslandService holds the island
+            // open for a session
+            ViewSlot {
+                id: speechSlot
+                viewName: "speech"
+                implicitWidth: speechView.implicitWidth
+
+                SpeechView {
+                    id: speechView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // ViewSlot {
+            //     id: agentSlot
+            //     viewName: "agent"
+            //     implicitWidth: agentView.implicitWidth
+            //
+            //     AgentView {
+            //         id: agentView
+            //         anchors.centerIn: parent
+            //     }
+            // }
+        }
+
+        // Expanded media card. It fills the same pill, so the rounded
+        // background, clipping and drop shadow are the island's own shape
+        // morphing around it.
+        MediaView {
+            id: mediaView
+
+            anchors.fill: parent
+            readonly property bool active:
+                IslandService.mediaExpanded && !island.notificationOpen
+
+            enabled: mediaView.active
+            opacity: mediaView.active ? 1 : 0
+            scale: mediaView.active ? 1 : 0.96
+
+            // Leaves the scene once faded out — see slotLayer.visible above.
+            // This is the surface DI-008 was actually about: its transport row
+            // is anchored to the pill's right edge, so while it lingered in
+            // the scene it intercepted input over whichever controls happened
+            // to sit on the right of the active view.
+            visible: mediaView.active || mediaView.opacity > 0.001
+
+            Behavior on opacity {
+                NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+            }
+
+            Behavior on scale {
+                NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+            }
+        }
+
+        // The notification centre. The pill itself morphs into this surface:
+        // same background, border, shadow and rounded outline, with the
+        // current island content fading out behind it. Toasts are not here —
+        // they float below the island (see toastStack at the bottom of this
+        // file).
+        NotificationView {
+            id: notificationView
+
+            anchors.fill: parent
+            enabled: island.notificationOpen
+
+            // Leaves the scene once faded out — see slotLayer.visible above.
+            // The panel owns its own opacity, so there is no single opacity to
+            // watch here. reservedHeight is the equivalent signal: it is set
+            // the moment the centre is wanted and held for the length of the
+            // close morph, so it covers the whole fade in both directions.
+            visible: island.notificationOpen
+                || island.notificationSurfaceHeight > 0
+        }
+
+        // Keyboard selection ring: a border around the target Left/Right
+        // cycles through. Lives inside the pill so it is clipped with the
+        // view and rides the same conveyor
+        Rectangle {
+            id: selectionRing
+
+            readonly property var target: island.selectedItem
+
+            // mapToItem() is not reactive, so layoutTick forces this to
+            // re-map when the target or the pill geometry changes
+            readonly property point targetPos: {
+                const tick = island.layoutTick;
+                return target ? target.mapToItem(pill, 0, 0) : Qt.point(0, 0);
+            }
+
+            visible: island.keyboardActive && target !== null
+                && !island.notificationOpen
+            x: targetPos.x - 3
+            y: targetPos.y - 3
+            width: target ? target.width + 6 : 0
+            height: target ? target.height + 6 : 0
+            // Round the outline to the target's shape: half the smaller
+            // dimension of the ring rect means a circle for square buttons
+            // and a pill for wider (e.g. clock) ones, so the outline matches
+            // the rounded buttons instead of staying a fixed-radius rect.
+            // Raw app-icon slots (pinned apps, tray icons) keep a square
+            // outline instead of getting rounded
+            readonly property real ringRadius: {
+                if (target === null)
+                    return 8;
+
+                if (island.view === "applications" && target instanceof MouseArea)
+                    return 8;
+
+                return (Math.min(target.width, target.height) + 6) / 2;
+            }
+
+            radius: ringRadius
+            color: Qt.alpha(Config.foregroundColor, 0.08)
+            border.width: 1.5
+            border.color: Qt.alpha(Config.foregroundColor, 0.8)
+            z: 10
+        }
+    }
+
+    // Tooltips, rendered above the panel and outside its clip. A sibling of
+    // the pill declared after it, so it is never clipped by it and never
+    // competes with it for input (the layer itself has no interactive
+    // children — see OverlayLayer.qml)
+    OverlayLayer {
+        id: overlayLayer
+
+        anchors.fill: parent
+        z: 5
+
+        // mapToItem() is not reactive, so the layer re-reads the source's
+        // position whenever the island says the layout may have moved
+        revision: island.layoutTick
+
+        // The described control slides away during a view change, so hide
+        // the bubble rather than chase it. Until the transition lifecycle
+        // exists (phase 4) this is inferred from the conveyor still being in
+        // flight toward its target.
+        suppressed: !IslandService.shown
+            || island.conveyor !== island.conveyorTarget
     }
 
     // Drop shadow behind the pill; mirrors its shape and size so the
@@ -311,7 +2034,7 @@ PanelWindow {
         radius: pill.radius
 
         color: Qt.rgba(0, 0, 0, 0.4)
-        blur: 16
+        blur: IslandService.view === "default" ? 30 : 16
         spread: 4
         offset: Qt.vector2d(0, 12)
         antialiasing: true
@@ -320,23 +2043,40 @@ PanelWindow {
         z: -1
 
         opacity: IslandService.shown ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard } }
     }
 
-    // Alert / OSD cards under the island; one arrangement for both: the
-    // stack takes the island's spot while it is hidden and is pushed below
-    // it while the island shows, moving with the same animation
+    // The two floating stacks below the island. Both follow one arrangement:
+    // they take the island's spot while it is hidden and are pushed below it
+    // while it shows, moving with the same animation. Each `y` is the same
+    // expression the window height measures from, minus the hidden-state lift,
+    // so neither can disagree with the room the window reserved for it.
+    //
+    // Arriving notifications. Not an island view, and not an AlertService
+    // alert either — their content and lifetime belong to the notification
+    // server, so they own their own stack — but they live in the alert
+    // *region* and behave like alerts: they appear without opening the island,
+    // over whatever it happens to be showing, and leave on their own (DI-041).
+    NotificationToast {
+        id: toastStack
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.max(Config.outerGap, island.toastStackTop - island.stacksLift)
+
+        Behavior on y {
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
+        }
+    }
+
+    // Alert / OSD cards, below the toasts
     AlertStack {
         id: alertStack
 
         anchors.horizontalCenter: parent.horizontalCenter
-
-        y: IslandService.shown
-            ? Config.outerGap + island.pillHeight + island.alertGap
-            : Config.outerGap
+        y: Math.max(Config.outerGap, island.alertStackTop - island.stacksLift)
 
         Behavior on y {
-            NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
         }
     }
 }

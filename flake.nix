@@ -11,6 +11,11 @@
       url = "github:nix-community/disko/latest";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -19,6 +24,7 @@
       disko,
       agenix,
       nixpkgs,
+      rex,
       ...
     }:
     let
@@ -36,6 +42,7 @@
           modules = [
             inputs.disko.nixosModules.disko
             inputs.agenix.nixosModules.default
+            rex.nixosModules.default
 
             {
               nixpkgs = {

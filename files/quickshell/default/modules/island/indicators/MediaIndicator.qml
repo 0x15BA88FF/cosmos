@@ -9,15 +9,66 @@ import "../../../services"
 Item {
     id: root
 
+    signal clicked()
+
     readonly property real artInset: 4
     readonly property real ringWidth: 2.5
     readonly property bool hasPlayer: MediaService.player !== null
 
-    property real shown: MediaService.progress
-    Behavior on shown { NumberAnimation { duration: 500 } }
+    property bool revealActive: false
+    readonly property real progressTarget: MediaService.progress
+    property real shown: 0
+
+    // The ring eases toward the current track position. Opening the island
+    // replays the sweep from empty instead of snapping to the current value.
+    NumberAnimation {
+        id: progressAnim
+        target: root
+        property: "shown"
+        duration: Config.durationReveal
+        easing.type: Config.easingStandard
+    }
+
+    function tweenTo(value) {
+        progressAnim.stop();
+        progressAnim.from = root.shown;
+        progressAnim.to = Math.max(0, Math.min(1, value));
+        progressAnim.start();
+    }
+
+    function reveal() {
+        progressAnim.stop();
+        root.shown = 0;
+        tweenTo(root.progressTarget);
+    }
+
+    onProgressTargetChanged: tweenTo(root.progressTarget)
+    onRevealActiveChanged: if (revealActive) reveal()
+
+    Component.onCompleted: {
+        if (revealActive) {
+            reveal();
+        } else {
+            progressAnim.stop();
+            root.shown = root.progressTarget;
+        }
+    }
 
     implicitWidth: 24
     implicitHeight: 24
+
+    scale: area.pressed ? 0.88 : 1
+    Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
+
+    MouseArea {
+        id: area
+
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+
+        onClicked: root.clicked()
+    }
 
     Shape {
         anchors.fill: parent
@@ -53,13 +104,13 @@ Item {
 
     Icon {
         id: emptyIcon
-        name: "eighth-note"
+        name: "disc"
         size: 20
         anchors.centerIn: parent
         scale: 0.55
         opacity: root.hasPlayer ? 0 : 0.55
 
-        Behavior on opacity { NumberAnimation { duration: 200 } }
+        Behavior on opacity { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
     }
 
     ClippingRectangle {
@@ -70,7 +121,7 @@ Item {
         color: Qt.alpha(Config.foregroundColor, 0.25)
         opacity: root.hasPlayer ? 1 : 0
 
-        Behavior on opacity { NumberAnimation { duration: 200 } }
+        Behavior on opacity { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
 
         Image {
             anchors.fill: parent
@@ -80,7 +131,7 @@ Item {
             sourceSize: Qt.size(64, 64)
             opacity: status === Image.Ready ? 1 : 0
 
-            Behavior on opacity { NumberAnimation { duration: 200 } }
+            Behavior on opacity { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
         }
 
         Rectangle {
@@ -88,7 +139,7 @@ Item {
             color: "black"
             opacity: MediaService.playing ? 0 : 0.6
 
-            Behavior on opacity { NumberAnimation { duration: 200 } }
+            Behavior on opacity { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
         }
 
         Row {
@@ -96,7 +147,7 @@ Item {
             spacing: 2.5
             opacity: MediaService.playing ? 0 : 1
 
-            Behavior on opacity { NumberAnimation { duration: 200 } }
+            Behavior on opacity { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
 
             Repeater {
                 model: 2
@@ -119,11 +170,17 @@ Item {
 
             const artist = MediaService.trackArtist;
             const title = MediaService.trackTitle;
+            let label;
             if (artist === "" && title === "")
-                return MediaService.playing ? "Media playing" : "Media paused";
-            if (artist === "")
-                return title;
-            return title === "" ? artist : artist + " – " + title;
+                label = MediaService.playing ? "Media playing" : "Media paused";
+            else if (artist === "")
+                label = title;
+            else if (title === "")
+                label = artist;
+            else
+                label = artist + " – " + title;
+
+            return label + "\nClick to expand";
         }
     }
 }

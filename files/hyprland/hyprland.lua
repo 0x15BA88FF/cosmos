@@ -150,6 +150,14 @@ hl.bind(
 	{ description = "Shell: Dynamic island pin/unpin" }
 )
 
+-- Notifications panel: the island pill morphs into the panel, and this is
+-- the quick way to open/close it without clicking the bell
+hl.bind(
+	mainMod .. " + N",
+	hl.dsp.exec_cmd("quickshell ipc call notifications toggle"),
+	{ description = "Shell: Notifications panel" }
+)
+
 -- MONITOR CONFIG
 hl.monitor({
 	output = "",
@@ -570,6 +578,15 @@ hl.window_rule({ match = { float = 0 }, no_shadow = true })
 
 -- ######## Workspace rules ########
 hl.workspace_rule({ workspace = "special:special", gaps_out = 30 })
+-- Try to keep the scratchpad around even when empty; specials may retain
+-- windows when toggled off regardless
+hl.workspace_rule({ workspace = "special:scratchpad" })
+
+-- Keep the bound workspaces (the Super+<i> focus loop above) alive even
+-- when they're empty, so they always exist for the workspace indicator
+for i = 1, 10 do
+	hl.workspace_rule({ workspace = i, persistent = true })
+end
 
 -- ######## Layer rules ########
 hl.layer_rule({ match = { namespace = ".*" }, xray = true })

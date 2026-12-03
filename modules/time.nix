@@ -1,7 +1,6 @@
-{ mkFeature, ... }@args:
-mkFeature args {
+{ mkFeature, ... }@args: mkFeature args {
   name = "time";
   system = _: {
-    services.automatic-timezoned.enable = true;
+    time.timeZone = "Africa/Accra";
   };
 }
