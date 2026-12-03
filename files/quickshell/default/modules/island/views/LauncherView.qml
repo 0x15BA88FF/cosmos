@@ -381,11 +381,22 @@ Item {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: !LauncherService.modeReady
-                    ? root.mode.name + " is not available yet"
-                    : LauncherService.query === ""
+
+                // The null check is load-bearing, not defensive noise:
+                // `modeReady` being false does *not* imply there is a mode
+                // object to name. During startup and a hot reload the service's
+                // own bindings settle in an order that briefly reports
+                // not-ready while `activeMode` is still null, and dereferencing
+                // it there threw on every evaluation.
+                text: {
+                    if (root.mode !== null && !LauncherService.modeReady)
+                        return root.mode.name + " is not available yet";
+
+                    return LauncherService.query === ""
                         ? "Nothing here"
-                        : "No matches for “" + LauncherService.query + "”"
+                        : "No matches for “" + LauncherService.query + "”";
+                }
+
                 font.pixelSize: 12
                 color: Qt.alpha(Config.foregroundColor, 0.4)
             }
