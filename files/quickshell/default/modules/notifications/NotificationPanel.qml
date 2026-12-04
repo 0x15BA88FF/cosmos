@@ -27,6 +27,25 @@ Item {
         root.expandedKeys = next;
     }
 
+    // Clicks on the panel's own background are "back" — the same contract
+    // LauncherView's background click uses. It's what the close button used
+    // to do: routed through dismissPanel(), so it still lands wherever that
+    // already decided (back to the island, or closed outright, per
+    // islandWasShown). Right click skips that and always closes outright.
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+
+        onTapped: NotificationService.dismissPanel()
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+
+        onTapped: IslandService.hide()
+    }
+
     Connections {
         target: NotificationService
 
@@ -145,31 +164,6 @@ Item {
                 }
             }
 
-            // Puts the centre down and nothing else. Deliberately not tinted
-            // like the clear button beside it: that one throws notifications
-            // away, this one only closes a surface, and two actions of such
-            // different weight must not read as the same one.
-            //
-            // Where it goes is the whole point of it — see
-            // NotificationService.dismissPanel(). The tooltip names which of
-            // the two it will be, since "close" and "back" are different
-            // promises and one button cannot look like both.
-            IconButton {
-                Layout.alignment: Qt.AlignVCenter
-                implicitWidth: 24
-                implicitHeight: 24
-                icon: "x"
-                iconSize: 12
-                buttonColor: Qt.alpha(Config.foregroundColor, 0.08)
-                hoverColor: Qt.alpha(Config.foregroundColor, 0.2)
-                onClicked: NotificationService.dismissPanel()
-
-                Tooltip {
-                    text: NotificationService.islandWasShown
-                        ? "Back to the island"
-                        : "Close notifications"
-                }
-            }
         }
 
         Rectangle {

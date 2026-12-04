@@ -127,8 +127,27 @@ Item {
     // space: without this they fall through to the island's dismissal handler
     // and close the launcher, which is how most of the notification centre
     // used to close the island (DI-036). Same guard StatusView uses.
+    //
+    // Left click is "back" — the mouse equivalent of Escape, same two steps:
+    // unwind the mode trail, and only once that is empty does it leave the
+    // launcher. Right click skips the trail and always closes, for anyone who
+    // just wants out without retracing every mode they walked through.
     TapHandler {
+        acceptedButtons: Qt.LeftButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
+
+        onTapped: {
+            IslandService.interact();
+            if (!LauncherService.goBack())
+                IslandService.closeLauncher();
+        }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+
+        onTapped: IslandService.hide()
     }
 
     // Scrolling moves the selection through the list. It also has to *consume*

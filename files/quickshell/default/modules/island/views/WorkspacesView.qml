@@ -21,6 +21,18 @@ Item {
         anchors.centerIn: parent
         spacing: 2
 
+        // Overview button: opens the launcher for now, overview
+        // functionality comes later. On the base view, since from the
+        // workspaces row what is wanted next is as likely to be a window or an
+        // action as an application
+        IconButton {
+            icon: "layout-grid"
+
+            onClicked: IslandService.openLauncher("", false)
+
+            Tooltip { text: "Overview" }
+        }
+
         // Workspace indicators grouped per monitor: monitor label row (when
         // multiple monitors), then that monitor's special and regular
         // workspaces, with a small divider between consecutive monitor groups
