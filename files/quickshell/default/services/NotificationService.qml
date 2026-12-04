@@ -507,12 +507,6 @@ Singleton {
         // it are gone. `quickshell -c default ipc call island back` is the
         // way in now, and it exercises the same stack the gestures do.
 
-        // TEMPORARY PROBE — remove
-        function probeFocus(addr: string): void {
-            Hyprland.dispatch(
-                'hl.dsp.focus{ window = "address:0x' + addr + '" }');
-        }
-
         function clearAll(): void {
             root.clearAll();
         }
