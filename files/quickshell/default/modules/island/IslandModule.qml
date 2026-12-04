@@ -1449,15 +1449,24 @@ PanelWindow {
         //    dismiss the island.
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
 
-            onClicked: {
+            onClicked: mouse => {
                 // Closed: the notch is the affordance, so a click here is the
                 // gesture that opens the island — committed and dimmed, and
                 // the same click is what makes the compositor hand over
                 // keyboard focus, so both input methods work immediately.
                 if (!IslandService.shown) {
                     IslandService.openFromPointer();
+                    return;
+                }
+
+                // Right click always closes outright, skipping past whatever
+                // back trail is live — the same contract LauncherView's and
+                // NotificationPanel's own background handlers use, extended
+                // to every other surface that lands here instead.
+                if (mouse.button === Qt.RightButton) {
+                    IslandService.hide();
                     return;
                 }
 
@@ -1484,10 +1493,14 @@ PanelWindow {
                     return;
                 }
 
-                if (island.keyboardActive)
+                // Everywhere else that lands here — status, the tray, the
+                // actions sub-menu — empty space is "back", the same single
+                // step Escape takes (see the Key_Escape case above): unwind
+                // one level of IslandService.back()'s own list, and only once
+                // that returns false, meaning there is nothing left to back
+                // out of, does the click close the island outright.
+                if (!IslandService.back())
                     IslandService.hide();
-                else
-                    IslandService.interact();
             }
 
             // On a base view this cycles (down forward, up back); inside a
