@@ -1477,28 +1477,24 @@ PanelWindow {
                     return;
                 }
 
-                // A notification surface owns the whole pill, so its own
-                // background is *content*, not empty island space. Clicking a
-                // gap between cards used to fall through to here and be read
-                // as an empty-space click, which dismissed the island — so
-                // most of the notification centre closed it (DI-036).
+                // Everything that lands here is empty island space: content
+                // inside a view — a notification card, a launcher row, a
+                // status meter — claims its own click via its own handler
+                // and never reaches this. That includes the padding ring the
+                // panel draws *around* the launcher/notification content
+                // (ViewSlot adds it outside the view's own Item — see
+                // targetWidth/targetHeight on ViewSlot), which looks like
+                // background and is: it used to fall through to a bare
+                // interact() here, so clicking that ring while the launcher
+                // or notification centre was open silently did nothing —
+                // DI-036 was this same shape of bug, the first time round.
                 //
-                // The launcher is the same shape of problem: its padding and
-                // the space beside a short row are its own background, and a
-                // click there must not throw away what has been typed. It also
-                // carries its own TapHandler so most of this never reaches
-                // here, but the contract is stated in both places.
-                if (island.notificationOpen || IslandService.launcherOpen) {
-                    IslandService.interact();
-                    return;
-                }
-
-                // Everywhere else that lands here — status, the tray, the
-                // actions sub-menu — empty space is "back", the same single
-                // step Escape takes (see the Key_Escape case above): unwind
-                // one level of IslandService.back()'s own list, and only once
-                // that returns false, meaning there is nothing left to back
-                // out of, does the click close the island outright.
+                // So empty space is "back", the same single step Escape takes
+                // (see the Key_Escape case above): unwind one level of
+                // IslandService.back()'s own list — which already checks
+                // launcherOpen and panelOpen first — and only once that
+                // returns false, meaning there is nothing left to back out
+                // of, does the click close the island outright.
                 if (!IslandService.back())
                     IslandService.hide();
             }
