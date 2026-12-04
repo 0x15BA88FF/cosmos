@@ -1,5 +1,6 @@
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import QtQuick
 import QtQuick.Effects
@@ -31,19 +32,19 @@ PanelWindow {
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
         actionsSlot.targetHeight, speechSlot.targetHeight,
-        launcherSlot.targetHeight)
+        launcherSlot.targetHeight, trayMenuSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
         actionsSlot.targetWidth, speechSlot.targetWidth,
-        launcherSlot.targetWidth)
+        launcherSlot.targetWidth, trayMenuSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
         actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding,
-        launcherSlot.targetHorizontalPadding)
+        launcherSlot.targetHorizontalPadding, trayMenuSlot.targetHorizontalPadding)
 
     // Falls back to the compact pill while no slot is active, which happens
     // for a frame during startup and whenever a notification surface owns
@@ -83,9 +84,14 @@ PanelWindow {
     // centre's 660 currently dominates this, so in practice the reservation
     // does not move at all; the term is here so that stays true if the centre
     // ever gets shorter.)
+    // The tray menu's term is Config.trayMenuMaxHeight for the same reason the
+    // launcher's is its maximum rather than its current height: walking into a
+    // submenu changes the row count, and a reservation that tracked the live
+    // height would resize the layer surface in the middle of the morph.
     readonly property real maxPillHeight:
         Math.max(compactPillHeight, statusPillHeight, mediaView.implicitHeight,
-                 Config.notificationPanelHeight, Config.launcherMaxHeight)
+                 Config.notificationPanelHeight, Config.launcherMaxHeight,
+                 Config.trayMenuMaxHeight)
     // NOTE: shadowRoom and statusTooltipRoom are deliberately *not* combined
     // into one reservation any more — see implicitHeight below.
 
@@ -130,19 +136,22 @@ PanelWindow {
     // Whether the pill is currently a *panel* rather than a capsule, i.e.
     // whether it wears a fixed corner radius instead of half its own height.
     //
-    // Two surfaces are panels now: the notification centre and the launcher.
-    // Both are tall enough that a capsule radius (half the height) would round
-    // them into an oval, which is the problem the cornerMorph machinery below
-    // exists to solve — so the launcher joins it rather than getting its own
-    // copy of it.
+    // Three surfaces are panels now: the notification centre, the launcher and
+    // a tray item's menu. All are tall enough that a capsule radius (half the
+    // height) would round them into an oval, which is the problem the
+    // cornerMorph machinery below exists to solve — so each joins it rather
+    // than getting its own copy of it.
     readonly property bool panelShape:
         island.notificationOpen || IslandService.launcherOpen
+        || IslandService.trayMenuOpen
 
-    // The corner the current panel wants. The two agree today (both 20), and
-    // they are still read separately: they are different surfaces' metrics and
-    // nothing should make one quietly follow the other.
+    // The corner the current panel wants. All three agree today (20), and they
+    // are still read separately: they are different surfaces' metrics and
+    // nothing should make one quietly follow another.
     readonly property real panelCorner: island.notificationOpen
-        ? Config.notificationRadius : Config.launcherRadius
+        ? Config.notificationRadius
+        : IslandService.trayMenuOpen
+            ? Config.trayMenuRadius : Config.launcherRadius
 
     // The notification centre lives in the pill (declared later in this
     // file); the id still resolves document-wide, but guard against it being
@@ -465,6 +474,9 @@ PanelWindow {
         case "audio":
             return actionsView;
         case "speech": return speechView;
+        // A tray item's menu: the ring walks its entry rows, which are plain
+        // MouseAreas like the tray icons the menu was opened from
+        case "traymenu": return trayMenuView;
         default: return null;
         }
     }
@@ -508,6 +520,11 @@ PanelWindow {
         // session runs, so they key their own context
         if (view === "video" || view === "audio")
             return view;
+        // Each level of a tray menu is its own list, so each keys its own
+        // context and stepping back out of a submenu returns to the entry it
+        // was entered from rather than to the top of the parent menu
+        if (view === "traymenu")
+            return "traymenu:" + IslandService.trayMenuPath.length;
         return view;
     }
 
@@ -738,11 +755,22 @@ PanelWindow {
         case Qt.Key_Right:
             moveSelection(1);
             break;
+        // Up/Down cycle views, except on the one ring surface that is a
+        // vertical list: in a tray menu they are the list. Nothing is lost by
+        // taking them — a surface that owns the pill makes cycling inert
+        // anyway (IslandService.cycle() returns on morphOpen), so these keys
+        // were dead while a menu was up.
         case Qt.Key_Up:
-            IslandService.cycleUp();
+            if (IslandService.trayMenuOpen)
+                moveSelection(-1);
+            else
+                IslandService.cycleUp();
             break;
         case Qt.Key_Down:
-            IslandService.cycle();
+            if (IslandService.trayMenuOpen)
+                moveSelection(1);
+            else
+                IslandService.cycle();
             break;
         case Qt.Key_Return:
         case Qt.Key_Enter:
@@ -1049,6 +1077,100 @@ PanelWindow {
         }
     }
 
+    // The system tray and the menus behind it. Its own target for the same
+    // reason the launcher has one: a tray menu is otherwise reachable only by
+    // clicking an icon in the tray row, which leaves the whole surface
+    // untestable from a script — and a menu is exactly the thing you want to
+    // read back rather than squint at, since what an application publishes is
+    // invisible from the outside (an empty menu and a menu that never
+    // answered look identical).
+    IpcHandler {
+        target: "tray"
+
+        // What the tray is holding, with the two flags that decide what a
+        // click on each one does
+        function list(): string {
+            const items = SystemTray.items.values;
+            const out = [];
+
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                out.push({
+                    index: i,
+                    id: item.id,
+                    title: item.title,
+                    hasMenu: item.hasMenu,
+                    onlyMenu: item.onlyMenu
+                });
+            }
+
+            return JSON.stringify(out);
+        }
+
+        // Open an item's menu, the same call its icon makes
+        function menu(index: int): void {
+            const items = SystemTray.items.values;
+            if (index < 0 || index >= items.length)
+                return;
+
+            IslandService.openTrayMenu(items[index]);
+        }
+
+        function close(): void { IslandService.closeTrayMenu(); }
+
+        // Back one level inside the menu. The island's own `back` does this
+        // too and then leaves the menu; this one stops at the root, so a
+        // script can tell the two steps apart.
+        function up(): bool { return IslandService.leaveTrayMenu(); }
+
+        // What the surface is currently showing, row by row. `row` indexes the
+        // visible window, which is what the rows on screen are.
+        function entries(): string {
+            const rows = trayMenuView.rows;
+            const out = [];
+
+            for (let i = 0; i < rows.length; i++) {
+                const entry = rows[i];
+                out.push({
+                    row: i,
+                    text: entry.text,
+                    enabled: entry.enabled,
+                    separator: entry.isSeparator,
+                    children: entry.hasChildren,
+                    button: QsMenuButtonType.toString(entry.buttonType),
+                    checked: entry.checkState === Qt.Checked
+                });
+            }
+
+            return JSON.stringify({
+                open: IslandService.trayMenuOpen,
+                title: trayMenuView.title,
+                depth: IslandService.trayMenuPath.length,
+                // What the application published, next to what is left after
+                // redundant separators are dropped — so "where did that entry
+                // go?" is answerable without reading the source
+                published: trayMenuView.published.length,
+                total: trayMenuView.entries.length,
+                window: trayMenuView.windowStart,
+                rows: out
+            });
+        }
+
+        // Activate a visible row: a submenu is walked into, an action is
+        // triggered. Deliberately the view's own handler rather than a second
+        // implementation of what a click means.
+        function activate(row: int): void {
+            const rows = trayMenuView.rows;
+            if (row < 0 || row >= rows.length)
+                return;
+
+            trayMenuView.activate(rows[row]);
+        }
+
+        // Scroll the visible window through a long menu
+        function scroll(delta: int): void { trayMenuView.scrollBy(delta); }
+    }
+
     // Runtime introspection over IPC. Read-only, and deliberately not an Item
     // so it can never take part in input delivery — see IslandDebug.qml
     IslandDebug {
@@ -1126,6 +1248,20 @@ PanelWindow {
                 panelShape: island.panelShape,
                 cornerMorph: Math.round(pill.cornerMorph * 100) / 100
             },
+            // The tray row and the menu surface over it. `entries` is what the
+            // item's DBusMenu has actually published, which is the one thing
+            // you cannot see from the outside when a menu comes up empty:
+            // a menu that never answered and a menu that is genuinely empty
+            // look identical on screen.
+            tray: {
+                open: IslandService.trayOpen,
+                menu: IslandService.trayMenuOpen,
+                item: IslandService.trayMenuOpen ? trayMenuView.title : "",
+                depth: IslandService.trayMenuPath.length,
+                entries: trayMenuView.entries.length,
+                rows: trayMenuView.rows.length,
+                window: trayMenuView.windowStart
+            },
             notchVisible: island.notchVisible,
             tooltip: {
                 // null source means no tooltip is being requested
@@ -1161,14 +1297,14 @@ PanelWindow {
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
                 actions: actionsSlot.distance, speech: speechSlot.distance,
-                launcher: launcherSlot.distance
+                launcher: launcherSlot.distance, traymenu: trayMenuSlot.distance
             },
             slotShown: {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
                 actions: actionsSlot.shown, speech: speechSlot.shown,
-                launcher: launcherSlot.shown
+                launcher: launcherSlot.shown, traymenu: trayMenuSlot.shown
             },
             activeSlot: {
                 width: island.activeSlotWidth,
@@ -1321,6 +1457,29 @@ PanelWindow {
         function onActionsSubChanged() {
             // Let the submenu's visibility bindings settle first, otherwise
             // the walk still sees the old row
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive)
+                    island.refreshSelection(true);
+            });
+        }
+
+        // Opening or closing a tray item's menu swaps the whole target list
+        // (the tray row for the menu's entry rows, or back), and walking into
+        // a submenu replaces the entries with another set. Both are a reset:
+        // the ring has to start at the new list's first row rather than hold
+        // an index into the list that just went away.
+        function onTrayMenuItemChanged() {
+            selectionSettle.restart();
+
+            Qt.callLater(function() {
+                if (island.keyboardActive)
+                    island.refreshSelection(true);
+            });
+        }
+
+        function onTrayMenuPathChanged() {
             selectionSettle.restart();
 
             Qt.callLater(function() {
@@ -1615,7 +1774,11 @@ PanelWindow {
         // the user is typing into. (IslandService.peek() drops peeks taken
         // while it is open, so this is belt and braces for one already in
         // flight.)
+        // The tray menu joins the launcher above the peek, matching the view
+        // chain in IslandService: it is a surface the user is clicking through
+        // and a peek must not take it away mid-gesture.
         readonly property bool overlayActive: IslandService.launcherOpen
+            || IslandService.trayMenuOpen
             || (IslandService.peeked === ""
                 && (IslandService.statusOpen
                     || IslandService.heldOpen
@@ -2097,6 +2260,29 @@ PanelWindow {
 
                 LauncherView {
                     id: launcherView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // A tray item's own menu. An overlay like the launcher, out of the
+            // scroll cycle: it is entered by clicking an icon in the tray row
+            // and left through the island's back gesture.
+            //
+            // It declares all three metrics, so the pill takes its size and
+            // padding from the menu itself and the panel needs no special case
+            // for it (DI-017). Its content height changes as entries arrive
+            // and as submenus are walked into — inside height the window
+            // already reserved, see maxPillHeight.
+            ViewSlot {
+                id: trayMenuSlot
+                viewName: "traymenu"
+                implicitWidth: trayMenuView.implicitWidth
+                contentHeight: trayMenuView.implicitHeight
+                horizontalPadding: trayMenuView.horizontalPadding
+                verticalPadding: trayMenuView.verticalPadding
+
+                TrayMenuView {
+                    id: trayMenuView
                     anchors.centerIn: parent
                 }
             }

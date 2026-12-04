@@ -34,7 +34,7 @@ It lives in one Wayland layer-shell window on the `overlay` layer, plus a second
 |---|---|---|
 | Component | `modules/island/IslandModule.qml` → `pill` | `modules/alerts/AlertStack.qml` |
 | What it is | One pill the user drives: hover to open, cycle views, click controls | Transient OSD/notification cards that appear by themselves and expire |
-| Content | exactly one of: the view conveyor, status, speech, media card, notification centre | a priority-ordered stack of independent cards |
+| Content | exactly one of: the view conveyor, status, speech, the omni launcher, a tray item's menu, media card, notification centre | a priority-ordered stack of independent cards |
 | Lifetime | persistent while the island is open | each card has its own timeout and removes itself |
 | Input | hover, click, scroll, keyboard ring | hover (pauses expiry), click/right-click (dismiss), horizontal swipe (fling away) |
 | State owner | `services/IslandService.qml` | `services/AlertService.qml` |
@@ -103,7 +103,8 @@ files/quickshell/default/
     │   ├── OverlayLayer.qml   the one tooltip bubble, above the panel and outside its clip
     │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
     │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out),
-    │   │                      LauncherView + LauncherRow (the omni launcher)
+    │   │                      LauncherView + LauncherRow (the omni launcher),
+    │   │                      TrayMenuView (a tray item's own DBus menu)
     │   └── indicators/        the five compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
@@ -360,13 +361,21 @@ the pill.
 | `recordingView` | `"video"`/`"audio"` while a recording runs; defaults the whole island there |
 | `actionsSub` | which actions submenu is open; `""` is the main row |
 | `trayOpen` | the applications view is showing the tray instead of pins |
+| `trayMenuItem` | the tray item whose own menu the pill is showing; `null` when none is |
+| `trayMenuPath` | submenu trail inside that menu, as `QsMenuHandle`s; `[]` is its root menu |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
-**The derived view** — one string resolving a 5-level priority chain (`IslandService.qml:70`):
+**The derived view** — one string resolving a priority chain (`IslandService.view`):
 
 ```
-peeked  >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
+launcherOpen ("launcher")  >  trayMenuOpen ("traymenu")  >  peeked
+  >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
 ```
+
+The launcher and a tray menu are the two surfaces that outrank a peek, and for the same reason: the
+user is typing into one and clicking down the other, so an arriving notification must not swap the
+surface out mid-gesture. `peek()` drops a peek taken while either is up rather than letting it
+surface later.
 
 `views` is `["default", "workspaces", "applications", "actions"]`.
 
@@ -684,10 +693,15 @@ rides the conveyor, so it must be clipped along with it.
 `collectKeyboardItems()` walks the active surface depth-first; anything exposing a `clicked` or
 `held` function is a target, and its children are then skipped so a button's inner `MouseArea` is not
 collected twice. Opt out of the walk with `property bool keyboardSkip: true` (the media card's seek
-track does). Left/Right move, Up/Down cycle views, Enter/Space activate on *release* (so a held key
-can become a long press at 650ms), Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape
-backs out one level or closes. Focus is remembered per context in `focusMemory`, keyed by view (or
-`"actions:<sub>"`), and dropped when the island closes.
+track does, and so does the tray menu's wheel catcher). Left/Right move, Up/Down cycle views,
+Enter/Space activate on *release* (so a held key can become a long press at 650ms),
+Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape backs out one level or closes. Focus is
+remembered per context in `focusMemory`, keyed by view (or `"actions:<sub>"`, or
+`"traymenu:<depth>"`), and dropped when the island closes.
+
+**Up/Down move the ring instead of cycling in a tray menu** — the one ring surface that is a
+vertical list. Nothing is lost by taking the keys there: cycling is already inert while any surface
+owns the pill (`IslandService.cycle()` returns on `morphOpen`).
 
 `selectionRing` re-maps its target via `layoutTick`, because `mapToItem()` is not reactive.
 
@@ -810,8 +824,44 @@ early-return while it is open, and both the wheel handler and the empty-space cl
 it the way they treat the notification centre — its background is content, not empty island space.
 
 It is a **panel-shaped** surface, so it shares the notification centre's corner machinery:
-`island.panelShape` is `notificationOpen || launcherOpen`, and `panelCorner` picks whose radius
-applies. A capsule radius on a 394px-tall pill is an oval.
+`island.panelShape` is `notificationOpen || launcherOpen || trayMenuOpen`, and `panelCorner` picks
+whose radius applies. A capsule radius on a 394px-tall pill is an oval.
+
+### Tray menus are a surface, not a popup
+
+Clicking an icon in the applications view's tray row morphs the pill into `TrayMenuView`, that
+item's own menu. It is an overlay view like the launcher — out of the scroll cycle, entered
+deliberately, left through the island's back gesture — and it is panel-shaped for the same reason.
+
+Why in the pill rather than in a popup window beside it: a StatusNotifierItem's menu is a DBusMenu,
+i.e. a *model*, and Quickshell hands it over as one (`QsMenuOpener.children`), so rendering it costs
+a list. A second window would have to win keyboard and pointer focus away from the island and give
+them back, which is the problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
+
+- **State is `IslandService.trayMenuItem` + `trayMenuPath`**, not the view: the back stack lives in
+  the service, and each submenu is one level in it. Backing out of the root menu lands on the tray
+  row the icon was clicked in (`trayOpen` is left set underneath), not on the pins.
+- **Left click opens the menu, when the item publishes one** (`hasMenu`); otherwise it activates.
+  That is the right way round for an SNI even though a desktop panel does the opposite — most tray
+  applications put everything they can do in the menu and leave `Activate()` as a bare window
+  raise, and the spec lets them implement it as nothing at all (`ItemIsMenu`, i.e. `onlyMenu`).
+  Activation stays reachable on middle click / Ctrl+Enter; right click stays on
+  `SecondaryActivate()`.
+- **Two `QsMenuOpener`s, not one.** An opener holds its menu open — which is what makes the
+  application populate it — so the root one stays on the item's own menu for the life of the
+  surface while the second follows the submenu being shown. Repointing a single opener would close
+  the menu whose handle the submenu came from.
+- **A checkable entry leaves the menu up; everything else closes the island** via
+  `finishTrayMenu()`, the same split (and the same reasoning) as `finishLauncher()`: a setting is
+  something you may toggle twice and want to see confirmed, a command is the end of the
+  interaction.
+- **Entries the application greyed out are hidden from input, not disabled**, because the keyboard
+  ring walks on `visible` alone and `enabled: false` is not input isolation anyway (§6 pitfall 1).
+- Long menus **scroll a window of `Config.trayMenuMaxRows`** rather than growing the pill into a
+  panel, on the same reasoning as the launcher's row cap — and only the rows on screen exist, which
+  is what keeps the ring walking exactly what the user can see.
+- An empty list is **normally a menu that has not arrived yet** (`AboutToShow` is a DBus round
+  trip), so the "No actions" message waits `durationStandard` before replacing "Opening…".
 
 ### Backdrop
 

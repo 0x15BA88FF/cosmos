@@ -36,6 +36,29 @@ Row {
         entry.execute();
     }
 
+    // Primary activation for a tray item: its own menu when it publishes one,
+    // and plain activation when it does not.
+    //
+    // This is the right way round for a StatusNotifierItem, even though it is
+    // the other way round from a desktop panel. Nearly every tray application
+    // puts what it can actually do in the menu and leaves Activate() as a bare
+    // window raise — some implement it as nothing at all, and the spec lets
+    // them (`ItemIsMenu`, which Quickshell surfaces as `onlyMenu`). A row of
+    // icons whose clicks mostly did nothing is what this replaces.
+    //
+    // Activation is still reachable on its own: middle click, or Ctrl+Enter
+    // from the keyboard ring, always activates. Right click stays on
+    // SecondaryActivate(), which is the item's own second gesture and not ours
+    // to redefine.
+    function activateTray(item) {
+        if (item.hasMenu) {
+            IslandService.openTrayMenu(item);
+            return;
+        }
+
+        item.activate();
+    }
+
     // Launcher button: circle with a bg holding the grid icon.
     //
     // Opens the omni launcher on its base view, where every mode is listed,
@@ -180,9 +203,11 @@ Row {
                         cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 
-                        // Keyboard parity: Shift+Enter opens the context
-                        // menu, Ctrl+Enter activates, and holding Enter does
-                        // the same as a long press
+                        // Keyboard parity: Enter does what a left click does
+                        // (the item's menu, see root.activateTray),
+                        // Ctrl+Enter activates, Shift+Enter is the item's
+                        // secondary activation, and holding Enter does the
+                        // same as a long press
                         signal rightClicked()
                         signal middleClicked()
                         signal longClicked()
@@ -209,7 +234,7 @@ Row {
                                 traySlotArea.middleClicked();
                             else if (fromKeyboard || !longFired) {
                                 IslandService.interact();
-                                traySlot.modelData.activate();
+                                root.activateTray(traySlot.modelData);
                             }
                             longFired = false;
                         }
