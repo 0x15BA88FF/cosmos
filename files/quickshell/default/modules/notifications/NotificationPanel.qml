@@ -28,15 +28,20 @@ Item {
     }
 
     // Clicks on the panel's own background are "back" — the same contract
-    // LauncherView's background click uses. It's what the close button used
-    // to do: routed through dismissPanel(), so it still lands wherever that
-    // already decided (back to the island, or closed outright, per
-    // islandWasShown). Right click skips that and always closes outright.
+    // LauncherView's background click uses, and the same call: it used to go
+    // through dismissPanel(), which decided for itself whether to close the
+    // centre or take the island with it. That decision belongs to the one
+    // back stack now, so this routes through IslandService.back() and the
+    // centre is the floor only when it is what put the island on screen (see
+    // IslandService.spawnSurface). Right click closes outright.
     TapHandler {
         acceptedButtons: Qt.LeftButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
 
-        onTapped: NotificationService.dismissPanel()
+        onTapped: {
+            if (!IslandService.back())
+                IslandService.hide();
+        }
     }
 
     TapHandler {

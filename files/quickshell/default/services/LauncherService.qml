@@ -115,10 +115,10 @@ Singleton {
 
     property int selectedIndex: 0
 
-    // Where "back" goes. Every mode change pushes the mode it left, so Escape
-    // and Backspace retrace exactly the route taken in — including Tab, which
-    // is a mode change like any other. Emptied when the launcher opens, so a
-    // trail never outlives the session that made it.
+    // Where "back" goes. Every mode change pushes the mode it left, so back
+    // retraces exactly the route taken in — including Tab, which is a mode
+    // change like any other. Emptied when the launcher opens, so a trail
+    // never outlives the session that made it.
     //
     // Bounded: entering a mode already on top is not pushed again, and the
     // trail is capped, so bouncing between two modes cannot grow it forever.
@@ -512,8 +512,10 @@ Singleton {
     // what "back" means above the launcher — handing the pill back to the
     // island, or closing it.
     //
-    // Both Escape and Backspace-on-empty come through here, deliberately: two
-    // keys that both mean "back" must not disagree about where back is.
+    // Only IslandService.back() calls this. The launcher's levels are the
+    // innermost rung of the island's one back stack rather than a private
+    // stack with its own keys, so Backspace and the backdrop reach them
+    // through the same path everything else uses.
     function goBack() {
         if (root.modeStack.length === 0)
             return false;
