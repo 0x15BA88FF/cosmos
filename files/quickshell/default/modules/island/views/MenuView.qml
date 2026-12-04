@@ -15,31 +15,43 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// A system tray item's own menu, as a surface inside the island.
+// The menu behind an icon in the applications view, as a surface inside the
+// island. Two sources, one surface:
 //
-// An overlay view, not a cycle view: it is entered by clicking an icon in the
-// applications view's tray row and left through the island's back gesture, the
-// same shape the launcher has. There is no popup window — a StatusNotifierItem
-// menu is a DBusMenu, i.e. a *model*, and Quickshell hands it over as one
-// (`QsMenuOpener.children`), so rendering it here costs nothing but a list and
-// keeps the menu inside the surface that already owns the keyboard and the
-// pointer. A second window would have to win focus away from the island and
-// hand it back.
+//  - **a tray item** contributes its StatusNotifierItem menu, i.e. a DBusMenu
+//    the application publishes — with submenus, checkable entries and
+//    separators, and entries that come and go while it is open.
+//  - **a pinned application** contributes its desktop actions: Open, plus
+//    whatever the .desktop file declares (New Window, New Private Window…).
 //
-// Which item is open and how deep into its submenus we are both live in
-// IslandService (trayMenuItem, trayMenuPath), because that is where the back
-// stack is; this renders them and turns clicks into calls on the entries.
+// They are one surface because to the user they are one thing — the menu
+// behind an icon — and because that keeps the island with one menu *level*
+// rather than two surfaces each needing their own place in the back stack.
+// Which one is showing is IslandService.menuKind; the row accessors below are
+// the only place the difference lives.
+//
+// An overlay view, not a cycle view: entered by right-clicking an icon, left
+// through the island's back gesture, and panel-shaped while it is up.
+//
+// Rendering a DBusMenu here rather than in a popup window is deliberate:
+// Quickshell hands the menu over as a *model* (QsMenuOpener.children), so this
+// costs a list, while a second window would have to win keyboard and pointer
+// focus away from the island and give them back — the problem
+// WlrKeyboardFocus already makes hard enough once (DI-011).
 Item {
     id: root
 
     // ---- metrics the slot publishes to the pill -------------------------
-    readonly property real horizontalPadding: Config.trayMenuPadding
-    readonly property real verticalPadding: Config.trayMenuPadding
+    readonly property real horizontalPadding: Config.menuPadding
+    readonly property real verticalPadding: Config.menuPadding
 
-    readonly property var item: IslandService.trayMenuItem
-    readonly property var path: IslandService.trayMenuPath
+    readonly property string kind: IslandService.menuKind
+    readonly property var target: IslandService.menuTarget
+    readonly property var path: IslandService.menuPath
 
-    // ---- the menu model -------------------------------------------------
+    readonly property bool tray: root.kind === "tray"
+
+    // ---- the tray menu model --------------------------------------------
     //
     // Two openers, not one. An opener holds its menu *open* for as long as it
     // points at it, which is what makes a tray application populate it
@@ -56,7 +68,7 @@ Item {
     QsMenuOpener {
         id: rootOpener
 
-        menu: root.item !== null ? root.item.menu : null
+        menu: root.tray && root.target !== null ? root.target.menu : null
     }
 
     QsMenuOpener {
@@ -67,8 +79,119 @@ Item {
 
     readonly property var opener: root.path.length > 0 ? subOpener : rootOpener
 
-    readonly property var published: root.opener.children !== null
-        ? root.opener.children.values : []
+    // ---- the application menu model -------------------------------------
+
+    // The windows this application currently has open, so the menu can offer
+    // them. It is the reverse of the mapping WindowsService already does for
+    // the launcher's window rows: Hyprland reports an app class, and that
+    // class is matched back to a desktop entry. The match fails softly, so an
+    // application whose class does not resemble its entry id simply contributes
+    // no window rows rather than the wrong ones.
+    readonly property var appWindows: {
+        const entry = root.tray ? null : root.target;
+        if (entry === null)
+            return [];
+
+        const windows = WindowsService.windows;
+        const out = [];
+
+        for (let i = 0; i < windows.length; i++) {
+            const window = windows[i];
+            if (WindowsService.entryForClass(window.appClass) === entry)
+                out.push(window);
+        }
+
+        return out;
+    }
+
+    // Built here rather than in a service because there is no session state in
+    // it: a desktop entry's actions are a property of the entry, its windows
+    // are WindowsService's, and acting on either is a call. Nothing survives
+    // the menu closing.
+    //
+    // Three groups, divided: launch it, the actions its .desktop file declares
+    // (New Window, New Private Window…), and the windows it already has open.
+    // Two of the five pinned applications here declare no actions at all, so
+    // without the windows group their menu would be a single row.
+    readonly property var appRows: {
+        const entry = root.tray ? null : root.target;
+        if (entry === null)
+            return [];
+
+        // Open first, always. It is what a left click on the icon does, so the
+        // menu never has *fewer* options than the icon it came from.
+        const out = [{
+            text: "Open",
+            glyph: "zap",
+            icon: "",
+            separator: false,
+            run: () => entry.execute()
+        }];
+
+        const actions = entry.actions ?? [];
+
+        if (actions.length > 0)
+            out.push(root.appSeparator());
+
+        for (let i = 0; i < actions.length; i++) {
+            const action = actions[i];
+            out.push({
+                text: String(action.name !== "" ? action.name : action.id),
+                glyph: "",
+                icon: root.themeIcon(action.icon),
+                separator: false,
+                run: () => action.execute()
+            });
+        }
+
+        const windows = root.appWindows;
+
+        if (windows.length > 0)
+            out.push(root.appSeparator());
+
+        for (let i = 0; i < windows.length; i++) {
+            const window = windows[i];
+            out.push({
+                // The window's own title, which is what tells two windows of
+                // the same application apart
+                text: String(window.title ?? ""),
+                glyph: "app-window-mac",
+                icon: "",
+                separator: false,
+                run: () => WindowsService.focus(window.address)
+            });
+        }
+
+        return out;
+    }
+
+    function appSeparator() {
+        return { text: "", glyph: "", icon: "", separator: true, run: () => {} };
+    }
+
+    // A theme icon name, an absolute path, or "" — resolved the way AppIcon
+    // resolves an entry's icon, because `iconPath(name)` without the check
+    // returns a URL whichever way the lookup went and the image provider then
+    // paints its own broken-image chequerboard. See AppIcon for the full note.
+    function themeIcon(name) {
+        const text = String(name ?? "");
+        if (text === "")
+            return "";
+
+        if (text.startsWith("/"))
+            return "file://" + text;
+
+        return Quickshell.iconPath(text, true);
+    }
+
+    // ---- the rows, whichever source they came from ----------------------
+
+    readonly property var published: {
+        if (!root.tray)
+            return root.appRows;
+
+        return root.opener.children !== null ? root.opener.children.values : [];
+    }
 
     // Applications publish separators generously — measured: blueman's menu
     // has two in a row and one at the end, which is two of the nine visible
@@ -80,25 +203,86 @@ Item {
         const out = [];
 
         for (let i = 0; i < raw.length; i++) {
-            const entry = raw[i];
+            const row = raw[i];
 
-            if (entry.isSeparator
-                && (out.length === 0 || out[out.length - 1].isSeparator))
+            if (root.isSeparator(row)
+                && (out.length === 0 || root.isSeparator(out[out.length - 1])))
                 continue;
 
-            out.push(entry);
+            out.push(row);
         }
 
-        if (out.length > 0 && out[out.length - 1].isSeparator)
+        if (out.length > 0 && root.isSeparator(out[out.length - 1]))
             out.pop();
 
         return out;
     }
 
+    // ---- row accessors ---------------------------------------------------
+    //
+    // The whole of the difference between the two sources. A tray row is a
+    // live QsMenuEntry whose properties change under it; an application row is
+    // a plain object built once. Reading through functions keeps both
+    // reactive — a property read inside a called function is still a binding
+    // dependency — and keeps the delegate from branching in six places.
+
+    function isSeparator(row) {
+        if (!row)
+            return false;
+
+        return root.tray ? row.isSeparator === true : row.separator === true;
+    }
+
+    function rowEnabled(row) {
+        if (!row)
+            return false;
+
+        return root.tray ? row.enabled : true;
+    }
+
+    function rowText(row) {
+        return row ? String(row.text ?? "") : "";
+    }
+
+    function rowSubmenu(row) {
+        return root.tray && row ? row.hasChildren === true : false;
+    }
+
+    // The entry's own artwork, for the menus and actions that ship it (a
+    // device list, an account list, a browser's private-window action)
+    function rowIcon(row) {
+        if (!row)
+            return "";
+
+        return String((root.tray ? row.icon : row.icon) ?? "");
+    }
+
+    // A glyph from the island's own icon set, for rows that have no artwork
+    // and still want to say what they are
+    function rowGlyph(row) {
+        return !root.tray && row ? String(row.glyph ?? "") : "";
+    }
+
+    // Checkable entries wear their state where the icon would go: a tick for a
+    // checkbox, a filled ring for a radio button, and the empty shapes when
+    // they are off — so a menu of options reads as a set rather than as a list
+    // of identical rows
+    function rowState(row) {
+        if (!root.tray || !row)
+            return "";
+
+        if (row.buttonType === QsMenuButtonType.CheckBox)
+            return row.checkState === Qt.Checked ? "check" : "square";
+        if (row.buttonType === QsMenuButtonType.RadioButton)
+            return row.checkState === Qt.Checked ? "circle-dot" : "circle";
+
+        return "";
+    }
+
     // ---- the visible window ---------------------------------------------
     //
     // Long menus scroll rather than growing the island past
-    // Config.trayMenuMaxRows, on the same reasoning as the launcher's row cap:
+    // Config.menuMaxRows, on the same reasoning as the launcher's row cap:
     // the island is a pill, and a menu you have to read as a panel has stopped
     // being one. The window is a slice rather than a Flickable so that only
     // the rows on screen exist as items — which is also what keeps the
@@ -106,10 +290,10 @@ Item {
     property int windowStart: 0
 
     readonly property int maxStart:
-        Math.max(0, root.entries.length - Config.trayMenuMaxRows)
+        Math.max(0, root.entries.length - Config.menuMaxRows)
 
     readonly property var rows:
-        root.entries.slice(root.windowStart, root.windowStart + Config.trayMenuMaxRows)
+        root.entries.slice(root.windowStart, root.windowStart + Config.menuMaxRows)
 
     // Entering or leaving a submenu is a new list; start at its top
     onPathChanged: {
@@ -117,8 +301,8 @@ Item {
         root.armSettle();
     }
 
-    // A different item's menu is a new list too
-    onItemChanged: {
+    // A different icon's menu is a new list too
+    onTargetChanged: {
         root.windowStart = 0;
         root.armSettle();
     }
@@ -141,21 +325,21 @@ Item {
 
     // ---- size -----------------------------------------------------------
 
-    function entryHeight(entry) {
-        return entry !== null && entry.isSeparator
-            ? Config.trayMenuSeparatorHeight : Config.trayMenuRowHeight;
+    function entryHeight(row) {
+        return root.isSeparator(row)
+            ? Config.menuSeparatorHeight : Config.menuRowHeight;
     }
 
     readonly property real listHeight: {
         const rows = root.rows;
         if (rows.length === 0)
-            return Config.trayMenuRowHeight;
+            return Config.menuRowHeight;
 
         let total = 0;
         for (let i = 0; i < rows.length; i++)
             total += root.entryHeight(rows[i]);
 
-        return total + (rows.length - 1) * Config.trayMenuRowSpacing;
+        return total + (rows.length - 1) * Config.menuRowSpacing;
     }
 
     // Whether any visible row owns a submenu, i.e. whether the trailing
@@ -164,18 +348,18 @@ Item {
     readonly property bool anySubmenu: {
         const rows = root.rows;
         for (let i = 0; i < rows.length; i++) {
-            if (rows[i].hasChildren)
+            if (root.rowSubmenu(rows[i]))
                 return true;
         }
         return false;
     }
 
-    readonly property real rowChrome: Config.trayMenuRowInset * 2
-        + Config.trayMenuIconSize + Config.trayMenuRowGap
-        + (root.anySubmenu ? Config.trayMenuIconSize + Config.trayMenuRowGap : 0)
+    readonly property real rowChrome: Config.menuRowInset * 2
+        + Config.menuIconSize + Config.menuRowGap
+        + (root.anySubmenu ? Config.menuIconSize + Config.menuRowGap : 0)
 
     // Measured with FontMetrics in a plain binding over the *visible* rows, as
-    // the launcher measures its own: at most trayMenuMaxRows string
+    // the launcher measures its own: at most menuMaxRows string
     // measurements per rebuild, and reactive, which reading the delegates back
     // through `repeater.itemAt()` would not be (agent guide §6 pitfall 8).
     readonly property real rowsWidth: {
@@ -183,26 +367,26 @@ Item {
         const rows = root.rows;
 
         for (let i = 0; i < rows.length; i++) {
-            const entry = rows[i];
-            if (entry.isSeparator)
+            const row = rows[i];
+            if (root.isSeparator(row))
                 continue;
 
-            widest = Math.max(widest, labelMetrics.advanceWidth(String(entry.text ?? "")));
+            widest = Math.max(widest, labelMetrics.advanceWidth(root.rowText(row)));
         }
 
         return widest > 0 ? widest + root.rowChrome : 0;
     }
 
-    readonly property real headerWidth: Config.trayMenuIndicatorSize
-        + Config.trayMenuRowGap + titleMetrics.advanceWidth(root.title)
-        + Config.trayMenuRowInset
+    readonly property real headerWidth: Config.menuIndicatorSize
+        + Config.menuRowGap + titleMetrics.advanceWidth(root.title)
+        + Config.menuRowInset
 
     implicitWidth: Math.max(
-        Config.trayMenuMinWidth - root.horizontalPadding * 2,
-        Math.min(Config.trayMenuMaxWidth - root.horizontalPadding * 2,
+        Config.menuMinWidth - root.horizontalPadding * 2,
+        Math.min(Config.menuMaxWidth - root.horizontalPadding * 2,
                  Math.max(root.rowsWidth, root.headerWidth)))
 
-    implicitHeight: Config.trayMenuHeaderHeight + Config.trayMenuHeaderGap
+    implicitHeight: Config.menuHeaderHeight + Config.menuHeaderGap
         + root.listHeight
 
     width: root.implicitWidth
@@ -211,14 +395,58 @@ Item {
     FontMetrics { id: labelMetrics; font.pixelSize: 13 }
     FontMetrics { id: titleMetrics; font.pixelSize: 12 }
 
-    // Whose menu this is, and where in it we are. The island carries no back
-    // buttons, so the header is what says that a submenu is a level: it reads
-    // as a path, and the gesture out of it is the island's own.
+    // ---- whose menu this is ---------------------------------------------
+
+    // A tray item's name.
+    //
+    // StatusNotifierItem's `title` is optional and plenty of applications
+    // leave it empty — measured: Vesktop publishes the id
+    // "vesktop_status_icon_1" and no title at all, so the header named the
+    // *icon* rather than the application. So: the title it published, else the
+    // tooltip's title, else the desktop entry its id points at, else the id
+    // made presentable.
+    function trayName(item) {
+        if (item.title !== "")
+            return item.title;
+        if (item.tooltipTitle !== "")
+            return item.tooltipTitle;
+
+        const id = String(item.id ?? "");
+
+        // The full id first: it is what the application actually chose, and a
+        // heuristic lookup on a shortened one can match the wrong entry.
+        const direct = DesktopEntries.heuristicLookup(id);
+        if (direct !== null)
+            return direct.name;
+
+        // Then the id with the decoration applications hang off their own name
+        // removed — "vesktop_status_icon_1" is vesktop, "foo-tray" is foo.
+        const base = id
+            .replace(/[-_ ]?status[-_ ]?icon.*$/i, "")
+            .replace(/[-_ ]?(tray|indicator|applet)$/i, "")
+            .replace(/[-_ ]?\d+$/, "");
+
+        if (base !== "" && base !== id) {
+            const stripped = DesktopEntries.heuristicLookup(base);
+            if (stripped !== null)
+                return stripped.name;
+        }
+
+        const pretty = (base !== "" ? base : id).replace(/[-_]+/g, " ").trim();
+        return pretty !== ""
+            ? pretty.charAt(0).toUpperCase() + pretty.slice(1) : id;
+    }
+
+    // The header line: who the menu belongs to, and where in it we are. The
+    // island carries no back buttons, so this is what says that a submenu is a
+    // level — it reads as a path, and the gesture out of it is the island's
+    // own.
     readonly property string title: {
-        if (root.item === null)
+        if (root.target === null)
             return "";
 
-        const name = root.item.title !== "" ? root.item.title : root.item.id;
+        const name = root.tray
+            ? root.trayName(root.target) : String(root.target.name ?? "");
 
         if (root.path.length === 0)
             return name;
@@ -229,24 +457,30 @@ Item {
 
     // ---- activation -----------------------------------------------------
 
-    function activate(entry) {
-        if (!entry || !entry.enabled)
+    function activate(row) {
+        if (!row || root.isSeparator(row) || !root.rowEnabled(row))
             return;
 
         IslandService.interact();
 
+        if (!root.tray) {
+            row.run();
+            IslandService.finishMenu();
+            return;
+        }
+
         // A submenu is a level, not an action
-        if (entry.hasChildren) {
-            IslandService.enterTrayMenu(entry);
+        if (row.hasChildren) {
+            IslandService.enterMenu(row);
             return;
         }
 
         // Asked before the trigger, not after: an application may rebuild its
         // menu in response to being clicked, and the entry this is holding can
         // be gone by the time the call returns.
-        const checkable = entry.buttonType !== QsMenuButtonType.None;
+        const checkable = row.buttonType !== QsMenuButtonType.None;
 
-        entry.triggered();
+        row.triggered();
 
         // A checkable entry is a setting rather than a command: you may well
         // want to toggle a second one, and seeing the tick appear is the only
@@ -255,14 +489,16 @@ Item {
         // means the island has done its job and should get out of the way —
         // the same call, and the same reasoning, as finishLauncher().
         if (!checkable)
-            IslandService.finishTrayMenu();
+            IslandService.finishMenu();
     }
 
-    // An empty list is normally just a menu that has not arrived yet: the
+    // An empty list is normally just a tray menu that has not arrived yet: the
     // first frame after a click is always empty, because AboutToShow and the
     // layout that answers it are a DBus round trip. Saying "no actions" that
     // early would be a wrong answer shown in the common case, so the message
-    // waits for the round trip to have had its chance.
+    // waits for the round trip to have had its chance. (An application menu is
+    // never empty — it always has Open — so this only ever applies to a tray
+    // item.)
     property bool settled: false
 
     Timer {
@@ -331,39 +567,64 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Config.trayMenuHeaderHeight
+        height: Config.menuHeaderHeight
 
-        // The item's own icon in a circle, nested concentrically into the
-        // panel's top-left corner exactly as the launcher's mode indicator is
-        // (see the note on trayMenuRadius in Config). It is the one piece of
-        // the surface that says which application you are looking at, so it
-        // wears the application's artwork rather than a glyph.
+        // The icon the menu was opened from, in a circle nested
+        // concentrically into the panel's top-left corner exactly as the
+        // launcher's mode indicator is (see the note on menuRadius in
+        // Config). It is the one piece of the surface that says *which*
+        // application you are looking at, so it wears the application's own
+        // artwork rather than a glyph.
         Rectangle {
             id: indicator
 
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
 
-            width: Config.trayMenuIndicatorSize
-            height: Config.trayMenuIndicatorSize
+            width: Config.menuIndicatorSize
+            height: Config.menuIndicatorSize
             radius: width / 2
             color: Qt.alpha(Config.foregroundColor, 0.10)
 
+            // A tray item publishes an icon of its own, which is the one the
+            // tray row is showing and so the one the user clicked.
             IconImage {
                 anchors.centerIn: parent
-                width: Config.trayMenuIconSize
-                height: Config.trayMenuIconSize
+                width: Config.menuIconSize
+                height: Config.menuIconSize
 
-                source: root.item !== null ? root.item.icon : ""
+                visible: root.tray
+                source: root.tray && root.target !== null ? root.target.icon : ""
                 asynchronous: true
+            }
+
+            // A pinned application brings a desktop entry, so it gets the same
+            // artwork (and the same fallback) the pins row draws it with.
+            //
+            // A Loader because AppIcon resolves an icon path from the entry,
+            // and bindings evaluate whether or not the item is visible.
+            Loader {
+                id: appArtwork
+
+                anchors.centerIn: parent
+                width: Config.menuIndicatorSize - 6
+                height: Config.menuIndicatorSize - 6
+
+                readonly property var entry: root.tray ? null : root.target
+
+                active: appArtwork.entry !== null
+
+                sourceComponent: Component {
+                    AppIcon { entry: appArtwork.entry }
+                }
             }
         }
 
         Text {
             anchors.left: indicator.right
-            anchors.leftMargin: Config.trayMenuRowGap
+            anchors.leftMargin: Config.menuRowGap
             anchors.right: parent.right
-            anchors.rightMargin: Config.trayMenuRowInset
+            anchors.rightMargin: Config.menuRowInset
             anchors.verticalCenter: parent.verticalCenter
 
             text: root.title
@@ -379,11 +640,11 @@ Item {
         id: list
 
         anchors.top: header.bottom
-        anchors.topMargin: Config.trayMenuHeaderGap
+        anchors.topMargin: Config.menuHeaderGap
         anchors.left: parent.left
         anchors.right: parent.right
 
-        spacing: Config.trayMenuRowSpacing
+        spacing: Config.menuRowSpacing
 
         Repeater {
             model: root.rows
@@ -393,21 +654,12 @@ Item {
 
                 required property var modelData
 
-                readonly property bool separator: slot.modelData.isSeparator
-                readonly property bool usable: !slot.separator && slot.modelData.enabled
-
-                // Checkable entries wear their state where the icon would go:
-                // a tick for a checkbox, a filled ring for a radio button, and
-                // the empty shapes when they are off — so a menu of options
-                // reads as a set rather than as a list of identical rows
-                readonly property string stateIcon: {
-                    const entry = slot.modelData;
-                    if (entry.buttonType === QsMenuButtonType.CheckBox)
-                        return entry.checkState === Qt.Checked ? "check" : "square";
-                    if (entry.buttonType === QsMenuButtonType.RadioButton)
-                        return entry.checkState === Qt.Checked ? "circle-dot" : "circle";
-                    return "";
-                }
+                readonly property bool separator: root.isSeparator(slot.modelData)
+                readonly property bool usable:
+                    !slot.separator && root.rowEnabled(slot.modelData)
+                readonly property string stateIcon: root.rowState(slot.modelData)
+                readonly property string glyph: root.rowGlyph(slot.modelData)
+                readonly property string artwork: root.rowIcon(slot.modelData)
 
                 width: list.width
                 height: root.entryHeight(slot.modelData)
@@ -418,8 +670,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: Config.trayMenuRowInset
-                    anchors.rightMargin: Config.trayMenuRowInset
+                    anchors.leftMargin: Config.menuRowInset
+                    anchors.rightMargin: Config.menuRowInset
 
                     visible: slot.separator
                     height: 1
@@ -430,7 +682,7 @@ Item {
                     anchors.fill: parent
 
                     visible: !slot.separator
-                    radius: Config.trayMenuRowRadius
+                    radius: Config.menuRowRadius
                     // Hover is a brightness step, like the launcher's rows: a
                     // monochrome list stays a list, whatever the application
                     // behind it looks like
@@ -446,26 +698,26 @@ Item {
 
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: Config.trayMenuRowInset
-                        anchors.rightMargin: Config.trayMenuRowInset
+                        anchors.leftMargin: Config.menuRowInset
+                        anchors.rightMargin: Config.menuRowInset
                         anchors.verticalCenter: parent.verticalCenter
 
-                        spacing: Config.trayMenuRowGap
+                        spacing: Config.menuRowGap
 
                         Item {
                             id: iconSlot
 
-                            width: Config.trayMenuIconSize
-                            height: Config.trayMenuIconSize
+                            width: Config.menuIconSize
+                            height: Config.menuIconSize
                             anchors.verticalCenter: parent.verticalCenter
 
                             // A Loader rather than a `visible:`-gated Icon,
                             // for the reason LauncherRow's artwork is one:
                             // bindings evaluate whether or not the item is
                             // visible, and Icon resolves its SVG path from
-                            // `name` — so a hidden Icon on every
-                            // non-checkable row would read `icons/.svg` and
-                            // log a failure per row.
+                            // `name` — so a hidden Icon on every row without
+                            // a glyph would read `icons/.svg` and log a
+                            // failure per row.
                             //
                             // Inside it, `color` must be opaque and the
                             // dimming must go through `opacity`: Icon
@@ -478,7 +730,8 @@ Item {
 
                                 anchors.centerIn: parent
 
-                                readonly property string icon: slot.stateIcon
+                                readonly property string icon:
+                                    slot.stateIcon !== "" ? slot.stateIcon : slot.glyph
                                 readonly property real dim: slot.usable ? 0.9 : 0.35
 
                                 active: state.icon !== ""
@@ -493,17 +746,14 @@ Item {
                                 }
                             }
 
-                            // The entry's own artwork, for the menus that ship
-                            // it (a device list, an account list). Theme icon
-                            // names and inline pixmaps both arrive as a source
-                            // string Quickshell resolves, so IconImage takes
-                            // it as-is.
+                            // Theme icon names and inline pixmaps both arrive
+                            // as a source string Quickshell resolves, so
+                            // IconImage takes it as-is.
                             IconImage {
                                 anchors.fill: parent
 
-                                visible: slot.stateIcon === ""
-                                    && String(slot.modelData.icon ?? "") !== ""
-                                source: slot.modelData.icon
+                                visible: !state.active && slot.artwork !== ""
+                                source: slot.artwork
                                 asynchronous: true
                                 opacity: slot.usable ? 1 : 0.35
                             }
@@ -514,7 +764,7 @@ Item {
 
                             width: content.width - iconSlot.width - content.spacing
                                 - (chevron.visible ? chevron.width + content.spacing : 0)
-                            text: slot.modelData.text ?? ""
+                            text: root.rowText(slot.modelData)
                             font.pixelSize: 13
                             color: Config.foregroundColor
                             opacity: slot.usable ? 1 : 0.35
@@ -530,10 +780,10 @@ Item {
                         id: chevron
 
                         anchors.right: parent.right
-                        anchors.rightMargin: Config.trayMenuRowInset
+                        anchors.rightMargin: Config.menuRowInset
                         anchors.verticalCenter: parent.verticalCenter
 
-                        visible: slot.modelData.hasChildren
+                        visible: root.rowSubmenu(slot.modelData)
                         name: "tray-chevron"
                         rotation: 180
                         size: 14
@@ -556,6 +806,12 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton
 
+                        // The corner this row's background actually wears, so
+                        // the keyboard ring traces the row instead of guessing
+                        // a capsule from its proportions (see
+                        // IslandModule.selectionRing)
+                        property real keyboardRadius: Config.menuRowRadius
+
                         // Takes no argument: the keyboard ring activates a
                         // MouseArea target by calling clicked(null), and this
                         // row does the same thing whichever input reached it
@@ -571,16 +827,16 @@ Item {
     // rather than collapsing to a bare header.
     Item {
         anchors.top: header.bottom
-        anchors.topMargin: Config.trayMenuHeaderGap
+        anchors.topMargin: Config.menuHeaderGap
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Config.trayMenuRowHeight
+        height: Config.menuRowHeight
 
         visible: root.rows.length === 0
 
         Row {
             anchors.centerIn: parent
-            spacing: Config.trayMenuRowGap
+            spacing: Config.menuRowGap
 
             // Opaque colour, dimmed with opacity — see the icon note above
             Icon {

@@ -189,64 +189,68 @@ Singleton {
       + launcherMaxRows * launcherRowHeight
       + (launcherMaxRows - 1) * launcherRowSpacing
 
-  // ---- system tray menu ----------------------------------------------
+  // ---- icon menus ------------------------------------------------------
   //
-  // A tray item's own menu, rendered as a surface *inside* the island rather
-  // than as a popup window beside it. Clicking an item in the tray row morphs
-  // the pill into this exactly as the launcher does, so a tray menu is
-  // something the island shows and the island's back gesture leaves — not a
-  // second window with its own lifetime and its own idea of where the
-  // keyboard is.
+  // The menu behind an icon in the applications view — a tray item's own
+  // DBusMenu, or a pinned application's desktop actions — rendered as a
+  // surface *inside* the island rather than as a popup window beside it.
+  // Right-clicking an icon morphs the pill into it exactly as the launcher
+  // does, so a menu is something the island shows and the island's back
+  // gesture leaves, not a second window with its own lifetime and its own
+  // idea of where the keyboard is.
+  //
+  // One set of metrics for both sources, because they are one surface: see
+  // MenuView.
   //
   // Rows are shorter than the launcher's: a menu entry is one line of text,
   // with no sublabel to leave room for.
-  readonly property int trayMenuRowHeight: 30
-  readonly property int trayMenuMaxRows: 9
-  readonly property int trayMenuRowSpacing: 2
+  readonly property int menuRowHeight: 30
+  readonly property int menuMaxRows: 9
+  readonly property int menuRowSpacing: 2
 
-  // The header is the item's own icon in a circle, nested into the panel's
-  // top-left corner on the same concentric reasoning as the launcher's mode
-  // indicator: trayMenuPadding plus half the circle comes to exactly
-  // trayMenuRadius, so circle and corner share a centre. Change the three
+  // The header is the icon the menu was opened from, in a circle nested into
+  // the panel's top-left corner on the same concentric reasoning as the mode
+  // indicator: menuPadding plus half the circle comes to exactly
+  // menuRadius, so circle and corner share a centre. Change the three
   // together or the gap around the circle stops being even.
-  readonly property int trayMenuIndicatorSize: 24
-  readonly property int trayMenuPadding: 8
-  readonly property int trayMenuRadius: 20
+  readonly property int menuIndicatorSize: 24
+  readonly property int menuPadding: 8
+  readonly property int menuRadius: 20
 
   // The header row is exactly as tall as its circle, for the same reason the
   // launcher's input row is
-  readonly property int trayMenuHeaderHeight: trayMenuIndicatorSize
-  readonly property int trayMenuHeaderGap: 6
+  readonly property int menuHeaderHeight: menuIndicatorSize
+  readonly property int menuHeaderGap: 6
 
   // A row's internals. Shared rather than local to the delegate because the
   // view measures entry text against them to size the island, and a
   // measurement taken against different numbers than the layout uses is a
   // measurement that is wrong — same reasoning as the launcher's row metrics.
-  readonly property int trayMenuRowInset: 8
-  readonly property int trayMenuRowGap: 8
-  readonly property int trayMenuIconSize: 16
-  readonly property int trayMenuRowRadius: 10
+  readonly property int menuRowInset: 8
+  readonly property int menuRowGap: 8
+  readonly property int menuIconSize: 16
+  readonly property int menuRowRadius: 10
 
   // A separator is a hairline with air either side of it, so it reads as a
   // division rather than as a disabled row
-  readonly property int trayMenuSeparatorHeight: 9
+  readonly property int menuSeparatorHeight: 9
 
   // Width bounds, narrower than the launcher's: a menu is a list of short
   // commands, and one long entry should not stretch the island into a panel.
   // Still under IslandModule.maxWidth (640), so the layer surface's own width
   // never has to change.
-  readonly property int trayMenuMinWidth: 220
-  readonly property int trayMenuMaxWidth: 420
+  readonly property int menuMinWidth: 220
+  readonly property int menuMaxWidth: 420
 
   // The tallest the menu can ever get, i.e. a full nine rows. Reserved in the
   // island's window height for the same reason the launcher's maximum is:
   // walking into a submenu changes the row count, and a reservation that
   // tracked the live height would resize the Wayland surface mid-morph
   // (DI-003).
-  readonly property int trayMenuMaxHeight:
-      trayMenuPadding * 2 + trayMenuHeaderHeight + trayMenuHeaderGap
-      + trayMenuMaxRows * trayMenuRowHeight
-      + (trayMenuMaxRows - 1) * trayMenuRowSpacing
+  readonly property int menuMaxHeight:
+      menuPadding * 2 + menuHeaderHeight + menuHeaderGap
+      + menuMaxRows * menuRowHeight
+      + (menuMaxRows - 1) * menuRowSpacing
 
   // How many arriving cards the pill stacks at once
   readonly property int notificationMaxToasts: 3

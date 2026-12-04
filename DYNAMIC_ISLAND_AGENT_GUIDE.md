@@ -104,7 +104,8 @@ files/quickshell/default/
     │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
     │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out),
     │   │                      LauncherView + LauncherRow (the omni launcher),
-    │   │                      TrayMenuView (a tray item's own DBus menu)
+    │   │                      MenuView (an icon's menu: a tray item's DBus
+    │   │                      menu, or a pinned app's desktop actions)
     │   └── indicators/        the five compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
@@ -361,20 +362,21 @@ the pill.
 | `recordingView` | `"video"`/`"audio"` while a recording runs; defaults the whole island there |
 | `actionsSub` | which actions submenu is open; `""` is the main row |
 | `trayOpen` | the applications view is showing the tray instead of pins |
-| `trayMenuItem` | the tray item whose own menu the pill is showing; `null` when none is |
-| `trayMenuPath` | submenu trail inside that menu, as `QsMenuHandle`s; `[]` is its root menu |
+| `menuKind` | which menu the pill is showing: `"tray"`, `"app"`, or `""` for none |
+| `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
+| `menuPath` | submenu trail inside a tray menu, as `QsMenuHandle`s; `[]` is its root |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
 **The derived view** — one string resolving a priority chain (`IslandService.view`):
 
 ```
-launcherOpen ("launcher")  >  trayMenuOpen ("traymenu")  >  peeked
+launcherOpen ("launcher")  >  menuOpen ("menu")  >  peeked
   >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
 ```
 
-The launcher and a tray menu are the two surfaces that outrank a peek, and for the same reason: the
-user is typing into one and clicking down the other, so an arriving notification must not swap the
-surface out mid-gesture. `peek()` drops a peek taken while either is up rather than letting it
+The launcher and an icon's menu are the two surfaces that outrank a peek, and for the same reason:
+the user is typing into one and clicking down the other, so an arriving notification must not swap
+the surface out mid-gesture. `peek()` drops a peek taken while either is up rather than letting it
 surface later.
 
 `views` is `["default", "workspaces", "applications", "actions"]`.
@@ -697,11 +699,24 @@ track does, and so does the tray menu's wheel catcher). Left/Right move, Up/Down
 Enter/Space activate on *release* (so a held key can become a long press at 650ms),
 Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape backs out one level or closes. Focus is
 remembered per context in `focusMemory`, keyed by view (or `"actions:<sub>"`, or
-`"traymenu:<depth>"`), and dropped when the island closes.
+`"menu:<kind>:<depth>"`), and dropped when the island closes.
 
-**Up/Down move the ring instead of cycling in a tray menu** — the one ring surface that is a
+**Up/Down move the ring instead of cycling in an icon's menu** — the one ring surface that is a
 vertical list. Nothing is lost by taking the keys there: cycling is already inert while any surface
 owns the pill (`IslandService.cycle()` returns on `morphOpen`).
+
+**The ring's corner comes from the target when the target declares one.** A target exposing
+`property real keyboardRadius` gets a ring of `keyboardRadius + 3` — the ring is the target's bounds
+grown by 3px, so that is the corner concentric with it. Otherwise the radius is guessed as half the
+target's smaller dimension, which is right for buttons (round or capsule by construction) and wrong
+for anything wide with a modest corner: a 30px-tall menu row got 18 and the outline came back a
+capsule around a 10px corner.
+
+**A surface whose rows are rebuilt while it is open must refresh the ring.** `keyboardItems` holds
+item references, and a rebuilt `Repeater` destroys them — the ring then has a target that is not
+null and has no geometry. `MenuView`'s rows rebuild on every tray layout change and on every
+compositor window event, so `IslandModule` watches `menuView.onRowsChanged` and re-walks. The ring
+also requires `target.width > 0`, so a stale target hides it rather than drawing a zero-size box.
 
 `selectionRing` re-maps its target via `layoutTick`, because `mapToItem()` is not reactive.
 
@@ -824,44 +839,65 @@ early-return while it is open, and both the wheel handler and the empty-space cl
 it the way they treat the notification centre — its background is content, not empty island space.
 
 It is a **panel-shaped** surface, so it shares the notification centre's corner machinery:
-`island.panelShape` is `notificationOpen || launcherOpen || trayMenuOpen`, and `panelCorner` picks
+`island.panelShape` is `notificationOpen || launcherOpen || menuOpen`, and `panelCorner` picks
 whose radius applies. A capsule radius on a 394px-tall pill is an oval.
 
-### Tray menus are a surface, not a popup
+### Icon menus are a surface, not a popup
 
-Clicking an icon in the applications view's tray row morphs the pill into `TrayMenuView`, that
-item's own menu. It is an overlay view like the launcher — out of the scroll cycle, entered
-deliberately, left through the island's back gesture — and it is panel-shaped for the same reason.
+Right-clicking an icon in the applications view morphs the pill into `MenuView`, the menu behind
+that icon. It is an overlay view like the launcher — out of the scroll cycle, entered deliberately,
+left through the island's back gesture — and it is panel-shaped for the same reason.
+
+**One surface, two sources**, because to the user they are one thing: the menu behind an icon.
+`IslandService.menuKind` says which, and `MenuView`'s row accessors (`isSeparator`, `rowText`,
+`rowEnabled`, `rowSubmenu`, `rowIcon`, `rowGlyph`, `rowState`) are the only place the difference
+lives:
+
+| kind | rows | activating one |
+|---|---|---|
+| `"tray"` | the item's DBusMenu, via `QsMenuOpener.children` — submenus, checkable entries, separators, entries that come and go while it is open | `triggered()` on the entry |
+| `"app"` | Open, the desktop entry's actions, then the windows the app has open (`WindowsService`) | `execute()`, the action's `execute()`, or `WindowsService.focus()` |
 
 Why in the pill rather than in a popup window beside it: a StatusNotifierItem's menu is a DBusMenu,
-i.e. a *model*, and Quickshell hands it over as one (`QsMenuOpener.children`), so rendering it costs
-a list. A second window would have to win keyboard and pointer focus away from the island and give
-them back, which is the problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
+i.e. a *model*, and Quickshell hands it over as one, so rendering it costs a list. A second window
+would have to win keyboard and pointer focus away from the island and give them back, which is the
+problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
 
-- **State is `IslandService.trayMenuItem` + `trayMenuPath`**, not the view: the back stack lives in
-  the service, and each submenu is one level in it. Backing out of the root menu lands on the tray
-  row the icon was clicked in (`trayOpen` is left set underneath), not on the pins.
-- **Left click opens the menu, when the item publishes one** (`hasMenu`); otherwise it activates.
-  That is the right way round for an SNI even though a desktop panel does the opposite — most tray
-  applications put everything they can do in the menu and leave `Activate()` as a bare window
-  raise, and the spec lets them implement it as nothing at all (`ItemIsMenu`, i.e. `onlyMenu`).
-  Activation stays reachable on middle click / Ctrl+Enter; right click stays on
-  `SecondaryActivate()`.
+- **Left click does the thing, right click opens the menu** — one rule for both kinds of icon, so
+  the right button always means "what else can this do?". A long press is the same gesture, and
+  Shift+Enter is its keyboard parity. The exception is a tray item that declares it has no
+  activation (`ItemIsMenu`, which Quickshell surfaces as `onlyMenu`), where the menu *is* the
+  primary action.
+- **State is `IslandService.menuKind` + `menuTarget` + `menuPath`**, not the view: the back stack
+  lives in the service, and each submenu is one level in it. Backing out of the root menu lands on
+  the icon row it was opened from — for a tray menu that means the tray, which is why `trayOpen` is
+  left set underneath it.
 - **Two `QsMenuOpener`s, not one.** An opener holds its menu open — which is what makes the
   application populate it — so the root one stays on the item's own menu for the life of the
   surface while the second follows the submenu being shown. Repointing a single opener would close
   the menu whose handle the submenu came from.
-- **A checkable entry leaves the menu up; everything else closes the island** via
-  `finishTrayMenu()`, the same split (and the same reasoning) as `finishLauncher()`: a setting is
-  something you may toggle twice and want to see confirmed, a command is the end of the
-  interaction.
+- **A checkable entry leaves the menu up; everything else closes the island** via `finishMenu()`,
+  the same split (and the same reasoning) as `finishLauncher()`: a setting is something you may
+  toggle twice and want to see confirmed, a command is the end of the interaction.
 - **Entries the application greyed out are hidden from input, not disabled**, because the keyboard
   ring walks on `visible` alone and `enabled: false` is not input isolation anyway (§6 pitfall 1).
-- Long menus **scroll a window of `Config.trayMenuMaxRows`** rather than growing the pill into a
+- **A tray item's name is not its `title`.** That property is optional and applications leave it
+  empty (measured: Vesktop publishes the id `vesktop_status_icon_1` and no title), so `trayName()`
+  falls back to the tooltip title, then a `DesktopEntries.heuristicLookup()` on the id — full id
+  first, then with `status-icon`/`tray`/`indicator`/`applet` decoration stripped — and only then to
+  the id itself, made presentable.
+- Long menus **scroll a window of `Config.menuMaxRows`** rather than growing the pill into a
   panel, on the same reasoning as the launcher's row cap — and only the rows on screen exist, which
   is what keeps the ring walking exactly what the user can see.
-- An empty list is **normally a menu that has not arrived yet** (`AboutToShow` is a DBus round
-  trip), so the "No actions" message waits `durationStandard` before replacing "Opening…".
+- **Redundant separators are dropped** (adjacent, leading, trailing). Measured: blueman publishes
+  two in a row and one at the end, i.e. two of the nine visible rows spent on dividers.
+- An empty list is **normally a tray menu that has not arrived yet** (`AboutToShow` is a DBus round
+  trip), so the "No actions" message waits `durationStandard` before replacing "Opening…". An
+  application menu always has Open, so it is never empty.
+- The `menu` IPC target drives and reads all of it (`trayItems`, `pins`, `tray <i>`, `app <i>`,
+  `entries`, `activate <row>`, `scroll <delta>`, `up`, `close`) — the surface is otherwise
+  reachable only by right-clicking an icon, and what an application published is invisible from
+  outside.
 
 ### Backdrop
 

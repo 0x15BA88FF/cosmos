@@ -19,44 +19,50 @@ Row {
 
     spacing: root.groupGap
 
-    // Secondary activation for a pinned app: prefer a desktop entry's
-    // new-window action, otherwise launch it normally. Used by right click
-    // and long press so keyboard activation matches the pointer variants
-    function openSecondary(entry) {
-        const actions = entry.actions ?? [];
-        for (let i = 0; i < actions.length; i++) {
-            const action = actions[i];
-            const id = String(action.id ?? "");
-            const name = String(action.name ?? "");
-            if (/new[-_ ]?window/i.test(id) || /new window/i.test(name)) {
-                action.execute();
-                return;
-            }
-        }
+    // ---- what the two gestures mean, for both kinds of icon -------------
+    //
+    // Left click does the thing; right click (and a long press, which is the
+    // same gesture for a thumb) opens the menu behind it. One rule for the
+    // pins and the tray, so pointing at an icon in this view and pressing the
+    // right button always means "what else can this do?".
+    //
+    // It replaced a right click on a pin guessing at the entry's new-window
+    // action and a right click on a tray item calling SecondaryActivate() —
+    // two different gestures for the same button, neither of which told the
+    // user what else was available.
+
+    // Primary activation for a pinned app: launch it
+    function activatePin(entry) {
         entry.execute();
     }
 
-    // Primary activation for a tray item: its own menu when it publishes one,
-    // and plain activation when it does not.
+    // Primary activation for a tray item.
     //
-    // This is the right way round for a StatusNotifierItem, even though it is
-    // the other way round from a desktop panel. Nearly every tray application
-    // puts what it can actually do in the menu and leaves Activate() as a bare
-    // window raise — some implement it as nothing at all, and the spec lets
-    // them (`ItemIsMenu`, which Quickshell surfaces as `onlyMenu`). A row of
-    // icons whose clicks mostly did nothing is what this replaces.
-    //
-    // Activation is still reachable on its own: middle click, or Ctrl+Enter
-    // from the keyboard ring, always activates. Right click stays on
-    // SecondaryActivate(), which is the item's own second gesture and not ours
-    // to redefine.
+    // Activate() is the item's own primary action, and that is what a left
+    // click is — except for an item that declares it has none (`ItemIsMenu`,
+    // which Quickshell surfaces as `onlyMenu`), where the menu *is* the
+    // primary action and a click that did nothing would be the alternative.
     function activateTray(item) {
-        if (item.hasMenu) {
+        if (item.onlyMenu && item.hasMenu) {
             IslandService.openTrayMenu(item);
             return;
         }
 
         item.activate();
+    }
+
+    // Secondary activation for a tray item: its own menu, which is where tray
+    // applications put everything they can do — they commonly leave Activate()
+    // as a bare window raise. An item with no menu falls back to the item's
+    // SecondaryActivate(), which is its own second gesture and not ours to
+    // redefine.
+    function openTrayMenu(item) {
+        if (item.hasMenu) {
+            IslandService.openTrayMenu(item);
+            return;
+        }
+
+        item.secondaryActivate();
     }
 
     // Launcher button: circle with a bg holding the grid icon.
@@ -142,24 +148,28 @@ Row {
                                 pinArea.middleClicked();
                             else if (fromKeyboard || !longFired) {
                                 IslandService.interact();
-                                slot.modelData.execute();
+                                root.activatePin(slot.modelData);
                             }
                             longFired = false;
                         }
 
+                        // The app's menu: Open, plus whatever its desktop
+                        // entry declares (New Window, New Private Window…).
+                        // Shift+Enter from the keyboard ring is the same
+                        // gesture.
                         onRightClicked: {
                             IslandService.interact();
-                            root.openSecondary(slot.modelData);
+                            IslandService.openAppMenu(slot.modelData);
                         }
 
                         onMiddleClicked: {
                             IslandService.interact();
-                            slot.modelData.execute();
+                            root.activatePin(slot.modelData);
                         }
 
                         onLongClicked: {
                             IslandService.interact();
-                            root.openSecondary(slot.modelData);
+                            IslandService.openAppMenu(slot.modelData);
                         }
                     }
 
@@ -203,11 +213,10 @@ Row {
                         cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 
-                        // Keyboard parity: Enter does what a left click does
-                        // (the item's menu, see root.activateTray),
-                        // Ctrl+Enter activates, Shift+Enter is the item's
-                        // secondary activation, and holding Enter does the
-                        // same as a long press
+                        // Keyboard parity: Enter activates the item,
+                        // Shift+Enter opens its menu, Ctrl+Enter activates
+                        // too, and holding Enter does the same as a long
+                        // press
                         signal rightClicked()
                         signal middleClicked()
                         signal longClicked()
@@ -241,7 +250,7 @@ Row {
 
                         onRightClicked: {
                             IslandService.interact();
-                            traySlot.modelData.secondaryActivate();
+                            root.openTrayMenu(traySlot.modelData);
                         }
 
                         onMiddleClicked: {
@@ -251,7 +260,7 @@ Row {
 
                         onLongClicked: {
                             IslandService.interact();
-                            traySlot.modelData.secondaryActivate();
+                            root.openTrayMenu(traySlot.modelData);
                         }
                     }
 

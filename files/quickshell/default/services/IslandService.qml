@@ -56,24 +56,31 @@ Singleton {
     // Whether the applications view is showing the system tray instead of pins
     property bool trayOpen: false
 
-    // The tray item whose own menu the island is showing, or null when no menu
-    // is open. A StatusNotifierItem from Quickshell's SystemTray, held rather
-    // than copied: its menu handle, title and icon are all live properties and
-    // the surface renders them as they change.
+    // Which menu the island is showing, "" when none:
     //
-    // This is what makes a tray icon more than a single click. Most tray
-    // applications put everything they can do in that menu and leave
-    // Activate() as a bare window raise — some implement nothing at all — so a
-    // tray row that could only activate was a row of buttons that mostly did
-    // nothing.
-    property var trayMenuItem: null
+    //  - "tray" — a tray item's own StatusNotifierItem menu, i.e. a DBusMenu
+    //    published by the application.
+    //  - "app"  — a pinned application's desktop actions.
+    //
+    // One surface renders both, because to the user they are one thing: the
+    // menu behind an icon in the applications view. They differ only in where
+    // the rows come from, so the island has one menu *level* rather than two
+    // surfaces that would each need their own place in the back stack.
+    property string menuKind: ""
 
-    // Submenu trail inside that menu, as QsMenuHandles: empty is the item's
+    // What the menu belongs to: a StatusNotifierItem for "tray", a
+    // DesktopEntry for "app". Held rather than copied — a tray item's menu
+    // handle, title and icon are all live properties, and the surface renders
+    // them as they change.
+    property var menuTarget: null
+
+    // Submenu trail inside a tray menu, as QsMenuHandles: empty is the item's
     // own root menu, one entry is a submenu of it, and so on. The surface
-    // renders the last one; back() pops it.
-    property var trayMenuPath: []
+    // renders the last one; back() pops it. Desktop actions have no submenus,
+    // so this stays empty for "app".
+    property var menuPath: []
 
-    readonly property bool trayMenuOpen: root.trayMenuItem !== null
+    readonly property bool menuOpen: root.menuKind !== ""
 
     // The media card is the pill morphed open by clicking the compact media
     // indicator. It is a state of the pill rather than a cycle view, so it is
@@ -118,7 +125,7 @@ Singleton {
     // out of any of them — see cycle().
     readonly property bool morphOpen:
         root.launcherOpen || root.statusOpen || root.mediaExpanded
-        || root.trayMenuOpen || NotificationService.panelOpen
+        || root.menuOpen || NotificationService.panelOpen
 
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
@@ -162,13 +169,13 @@ Singleton {
         // mid-word — which is exactly what a peek does to every other view.
         if (root.launcherOpen)
             return "launcher";
-        // A tray menu outranks a peek for the same reason the launcher does,
-        // one step weaker: the user is clicking down a list of commands, and
-        // an arriving notification or a workspace switch must not swap the
+        // A menu outranks a peek for the same reason the launcher does, one
+        // step weaker: the user is clicking down a list of commands, and an
+        // arriving notification or a workspace switch must not swap the
         // surface out from under the next click. It does *not* outrank the
         // launcher, because the launcher cannot be opened from inside a menu.
-        if (root.trayMenuOpen)
-            return "traymenu";
+        if (root.menuOpen)
+            return "menu";
         if (peeked !== "")
             return peeked;
         if (root.statusOpen)
@@ -314,8 +321,9 @@ Singleton {
         scrollDebounce.stop();
         scrollDirection = 0;
         trayOpen = false;
-        trayMenuItem = null;
-        trayMenuPath = [];
+        menuKind = "";
+        menuTarget = null;
+        menuPath = [];
         actionsSub = "";
         statusOpen = false;
         NotificationService.closeSurfaces();
@@ -373,78 +381,101 @@ Singleton {
         root.interact();
     }
 
-    // ---- system tray menus ----------------------------------------------
+    // ---- icon menus (tray items and pinned applications) ----------------
 
-    // Show a tray item's menu, morphing the pill into it over the tray row it
-    // was clicked in.
+    // Show a tray item's own menu, morphing the pill into it over the tray row
+    // it was clicked in.
     //
-    // No claimSpawn(): a tray menu can only be reached by clicking an icon in
-    // the tray row, which means the island was already open and showing that
-    // row, so the menu can never be the surface the island was spawned into.
-    // The row stays the floor underneath it (trayOpen is left set), which is
-    // what makes back() land on the tray again rather than on the pins.
+    // No claimSpawn(): a menu can only be reached by clicking an icon in the
+    // applications view, which means the island was already open and showing
+    // that row, so a menu can never be the surface the island was spawned
+    // into. The row stays the floor underneath it (trayOpen is left set),
+    // which is what makes back() land on the tray again rather than on the
+    // pins.
     function openTrayMenu(item) {
         if (!item || !item.hasMenu)
             return;
 
         root.trayOpen = true;
-        root.trayMenuPath = [];
-        root.trayMenuItem = item;
+        root.menuPath = [];
+        root.menuTarget = item;
+        root.menuKind = "tray";
         root.interact();
     }
 
-    // Leave the menu entirely, back to the tray row it was opened from
-    function closeTrayMenu() {
-        if (!root.trayMenuOpen)
+    // Show a pinned application's menu: launch it, its desktop actions, and
+    // the windows it already has open. The pins row is the floor, so nothing
+    // has to be set to keep it there — leaving the menu drops straight back to
+    // the view it was opened from.
+    function openAppMenu(entry) {
+        if (!entry)
             return;
 
-        root.trayMenuPath = [];
-        root.trayMenuItem = null;
+        // The window list is read on entry, not from inside the view's row
+        // binding: making a fetch a side effect of evaluating a property is
+        // the thing LauncherService.prepareMode() exists to avoid. The
+        // compositor's own window events keep it fresh afterwards.
+        WindowsService.refresh();
+
+        root.menuPath = [];
+        root.menuTarget = entry;
+        root.menuKind = "app";
+        root.interact();
+    }
+
+    // Leave the menu entirely, back to the row it was opened from
+    function closeMenu() {
+        if (!root.menuOpen)
+            return;
+
+        root.menuPath = [];
+        root.menuTarget = null;
+        root.menuKind = "";
         root.interact();
     }
 
     // Walk into a submenu. `handle` is the QsMenuHandle of the entry that owns
     // it — the entry object itself, since a menu entry *is* a handle.
-    function enterTrayMenu(handle) {
-        if (!root.trayMenuOpen || !handle)
+    function enterMenu(handle) {
+        if (!root.menuOpen || !handle)
             return;
 
-        root.trayMenuPath = root.trayMenuPath.concat([handle]);
+        root.menuPath = root.menuPath.concat([handle]);
         root.interact();
     }
 
-    // Pop one submenu. Returns false at the item's own root menu, where the
-    // level above is the tray row — back() turns that into closeTrayMenu().
-    function leaveTrayMenu() {
-        if (root.trayMenuPath.length === 0)
+    // Pop one submenu. Returns false at the menu's own root, where the level
+    // above is the icon row — back() turns that into closeMenu().
+    function leaveMenu() {
+        if (root.menuPath.length === 0)
             return false;
 
-        root.trayMenuPath = root.trayMenuPath.slice(0, -1);
+        root.menuPath = root.menuPath.slice(0, -1);
         root.interact();
         return true;
     }
 
-    // A menu entry did the thing it was there to do. That is the end of the
+    // A menu row did the thing it was there to do. That is the end of the
     // interaction rather than a step in it, so the island goes away — the same
     // call finishLauncher() makes, for the same reason: leaving the island
-    // sitting open over whatever the entry just started is its own small
+    // sitting open over whatever the row just started is its own small
     // annoyance.
     //
     // Checkable entries deliberately do not come through here; see the
-    // activation handler in TrayMenuView.
-    function finishTrayMenu() {
+    // activation handler in MenuView.
+    function finishMenu() {
         hide();
     }
 
-    // The item went away — the application quit with its menu on screen — so
-    // the surface has nothing left to render. Called from the view, which is
+    // The tray item went away — the application quit with its menu on screen —
+    // so the surface has nothing left to render. Called from the view, which is
     // what watches SystemTray's registry.
     function dropTrayMenu(items) {
-        if (!root.trayMenuOpen)
+        if (root.menuKind !== "tray")
             return;
 
-        if (!items || items.indexOf(root.trayMenuItem) < 0)
-            root.closeTrayMenu();
+        if (!items || items.indexOf(root.menuTarget) < 0)
+            root.closeMenu();
     }
 
     // ---- the omni launcher ----------------------------------------------
@@ -478,7 +509,7 @@ Singleton {
         // else holding it has to let go.
         root.mediaExpanded = false;
         root.statusOpen = false;
-        root.closeTrayMenu();
+        root.closeMenu();
         NotificationService.closeSurfaces();
 
         LauncherService.reset(modeId);
@@ -733,14 +764,14 @@ Singleton {
             return true;
         }
 
-        // A tray menu's own levels come before the tray row it sits on: each
+        // A menu's own levels come before the icon row it sits on: each
         // submenu is a step, and the step out of the root menu lands on the
         // row the icon was clicked in rather than skipping it.
-        if (root.trayMenuOpen) {
-            if (root.leaveTrayMenu())
+        if (root.menuOpen) {
+            if (root.leaveMenu())
                 return true;
 
-            root.closeTrayMenu();
+            root.closeMenu();
             return true;
         }
 
@@ -797,11 +828,11 @@ Singleton {
         if (!views.includes(name))
             return;
 
-        // The launcher and a tray menu both outrank a peek in the view chain
+        // The launcher and a menu both outrank a peek in the view chain
         // anyway, so a peek taken while one is open would be invisible — and
         // then surface the moment it closed, leaving the island on a view the
         // user never asked for. Drop it instead.
-        if (root.launcherOpen || root.trayMenuOpen)
+        if (root.launcherOpen || root.menuOpen)
             return;
 
         // A peek that auto-shows the island applies the view swap while the
