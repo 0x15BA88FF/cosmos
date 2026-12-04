@@ -107,10 +107,15 @@ PanelWindow {
         // launcher you typed four modes into would otherwise take four clicks
         // to leave, and "I am done with this" deserves one gesture.
         //
-        // Why the backdrop and not a button: it is the one target that exists
-        // for every surface, costs no space in a pill that has little, and is
-        // always in the same place — so back does not move around or vanish
-        // depending on what the island morphed into.
+        // Why the backdrop, and why *only* the backdrop: it is the one target
+        // that exists for every surface, costs no space in a pill that has
+        // little, and is always in the same place — so back does not move
+        // around or vanish depending on what the island morphed into. It is
+        // also the one target you cannot hit by accident, which the pill's own
+        // empty space could not claim: the padding ring and the gap beside a
+        // short row sit a few pixels from the thing you were aiming at, and
+        // the launcher's background is part of the field you are typing into.
+        // Both briefly carried these gestures; neither does now.
         MouseArea {
             anchors.fill: parent
             enabled: dim.active

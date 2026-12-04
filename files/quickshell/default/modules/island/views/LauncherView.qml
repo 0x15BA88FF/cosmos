@@ -124,34 +124,17 @@ Item {
     }
 
     // Clicks on the launcher's own background are content, not empty island
-    // space: without this they fall through to the island's dismissal handler
-    // and close the launcher, which is how most of the notification centre
-    // used to close the island (DI-036). Same guard StatusView uses.
+    // space: without this they fall through to the island's handler below the
+    // pill, which is how most of the notification centre used to close the
+    // island (DI-036). Same guard StatusView uses.
     //
-    // Left click is "back" — the mouse equivalent of Backspace, and now
-    // literally the same call. It used to reach into LauncherService.goBack()
-    // and stop at the launcher's own root; going through IslandService.back()
-    // instead means the launcher background walks the one island-wide stack:
-    // the mode trail, then out of the launcher, then — if the launcher is what
-    // put the island on screen — off screen. Right click skips the trail and
-    // closes outright, for anyone who just wants out without retracing every
-    // mode they walked through.
+    // It swallows the click and does nothing with it, deliberately. The
+    // background briefly performed back on left click and close on right
+    // click; both moved to the dim backdrop, because this surface is the one
+    // you are typing into and a near-miss beside a row must not throw away
+    // the query.
     TapHandler {
-        acceptedButtons: Qt.LeftButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
-
-        onTapped: {
-            IslandService.interact();
-            if (!IslandService.back())
-                IslandService.hide();
-        }
-    }
-
-    TapHandler {
-        acceptedButtons: Qt.RightButton
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-
-        onTapped: IslandService.hide()
     }
 
     // Scrolling moves the selection through the list. It also has to *consume*

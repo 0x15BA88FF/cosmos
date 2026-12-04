@@ -27,29 +27,12 @@ Item {
         root.expandedKeys = next;
     }
 
-    // Clicks on the panel's own background are "back" — the same contract
-    // LauncherView's background click uses, and the same call: it used to go
-    // through dismissPanel(), which decided for itself whether to close the
-    // centre or take the island with it. That decision belongs to the one
-    // back stack now, so this routes through IslandService.back() and the
-    // centre is the floor only when it is what put the island on screen (see
-    // IslandService.spawnSurface). Right click closes outright.
-    TapHandler {
-        acceptedButtons: Qt.LeftButton
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-
-        onTapped: {
-            if (!IslandService.back())
-                IslandService.hide();
-        }
-    }
-
-    TapHandler {
-        acceptedButtons: Qt.RightButton
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-
-        onTapped: IslandService.hide()
-    }
+    // No background gesture here on purpose. The panel's own background
+    // briefly performed back on left click and close on right click; both
+    // moved to the dim backdrop (see IslandDim), where they are outside the
+    // pill and cannot be hit by a near-miss on a card. A click on this
+    // background now falls through to the island's handler below the pill,
+    // which only keeps the island alive.
 
     Connections {
         target: NotificationService

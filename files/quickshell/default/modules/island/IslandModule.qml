@@ -776,9 +776,9 @@ PanelWindow {
         case Qt.Key_Backspace:
             cancelSelectionPress();
             // Backspace is back: one level out of whatever the island is
-            // showing, and a close once there is nothing behind it. The same
-            // call every back gesture makes — a left click on empty island
-            // space (below) and on the dim backdrop (IslandDim).
+            // showing, and a close once there is nothing behind it. The
+            // pointer's equivalent is a left click on the dim backdrop, which
+            // makes this same call — see IslandDim.
             if (!IslandService.back())
                 IslandService.hide();
             break;
@@ -1466,9 +1466,9 @@ PanelWindow {
         //    dismiss the island.
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
 
-            onClicked: mouse => {
+            onClicked: {
                 // Closed: the notch is the affordance, so a click here is the
                 // gesture that opens the island — committed and dimmed, and
                 // the same click is what makes the compositor hand over
@@ -1478,43 +1478,23 @@ PanelWindow {
                     return;
                 }
 
-                // Right click always closes outright, skipping past whatever
-                // back trail is live — the same contract LauncherView's and
-                // NotificationPanel's own background handlers use, extended
-                // to every other surface that lands here instead.
-                if (mouse.button === Qt.RightButton) {
-                    IslandService.hide();
-                    return;
-                }
-
-                // The expanded media card used to be special-cased here,
-                // folding back to the pill before the back() call below could
-                // see it. It no longer needs to be: back() handles the card
-                // like every other surface, and going through it is what
-                // gives the card the spawn floor too — clicking away from a
-                // card that *is* the reason the island is up now closes the
-                // island instead of leaving a bare pill behind.
-
-                // Everything that lands here is empty island space: content
-                // inside a view — a notification card, a launcher row, a
-                // status meter — claims its own click via its own handler
-                // and never reaches this. That includes the padding ring the
-                // panel draws *around* the launcher/notification content
-                // (ViewSlot adds it outside the view's own Item — see
-                // targetWidth/targetHeight on ViewSlot), which looks like
-                // background and is: it used to fall through to a bare
-                // interact() here, so clicking that ring while the launcher
-                // or notification centre was open silently did nothing —
-                // DI-036 was this same shape of bug, the first time round.
+                // Open: the island's own empty space navigates nowhere. It
+                // keeps the island alive and nothing else.
                 //
-                // So empty space is "back", the same single step Backspace
-                // takes (see the Key_Backspace case above): unwind one level
-                // of IslandService.back()'s own list — which already checks
-                // launcherOpen and panelOpen first — and only once that
-                // returns false, meaning there is nothing left to back out
-                // of, does the click close the island outright.
-                if (!IslandService.back())
-                    IslandService.hide();
+                // Back and close are the dim backdrop's two gestures and only
+                // its own (see IslandDim) — outside the pill, where there is
+                // nothing to hit by accident. Inside the pill they were a
+                // hazard: the padding ring and the space beside a short row
+                // are a few pixels from the row you were aiming at, and the
+                // launcher's background is part of the thing you are typing
+                // into, so a near-miss threw away a query or a surface you
+                // were still reading. The target for "I am done with this" is
+                // the whole screen behind the island instead.
+                //
+                // An uncommitted island still commits here through
+                // interact(), which is what puts that backdrop on screen in
+                // the first place.
+                IslandService.interact();
             }
 
             // On a base view this cycles (down forward, up back); inside a

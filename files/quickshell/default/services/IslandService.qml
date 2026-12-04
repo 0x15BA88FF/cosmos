@@ -575,10 +575,10 @@ Singleton {
     // Back out one level, wherever the island is.
     //
     // This is the entire back stack and the only implementation of it.
-    // Backspace, a left click on empty island space, a left click on the dim
-    // backdrop and the `back` IPC all come through here, so no two of them
-    // can disagree about where back goes. Nothing else performs a back: no
-    // surface carries a back button, and cycling does not double as one.
+    // Backspace, a left click on the dim backdrop and the `back` IPC all come
+    // through here, so no two of them can disagree about where back goes.
+    // Nothing else performs a back: no surface carries a back button, the
+    // island's own empty space does not, and cycling does not double as one.
     //
     // Returns true when there was a level to leave. Returns false when there
     // is nothing behind the island any more, which happens two ways — a bare
