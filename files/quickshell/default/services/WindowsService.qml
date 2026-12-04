@@ -1,72 +1,55 @@
 pragma Singleton
 
 import Quickshell
+import Quickshell.Io
 import Quickshell.Hyprland
 import QtQuick
 
 // Open windows, for the launcher's windows mode.
 //
-// Hyprland owns this list, so nothing is cached here beyond asking it to
-// refresh. `Hyprland.toplevels` is populated lazily — it is empty until
-// something calls refreshToplevels() — so the launcher asks on entering the
-// mode, and again on the compositor events that change it.
+// The list comes from `hyprctl clients -j` rather than from
+// `Hyprland.toplevels`, and that is not the obvious choice, so: the model is
+// not reliable for *membership* here. Measured on a live session — Hyprland
+// reported 5 windows while `Hyprland.toplevels.values` held 29, every one of
+// them a window that had been closed earlier in the session. Refreshing does
+// not prune them (a fresh Quickshell process sees the correct 5, and repeated
+// refreshToplevels() calls add no duplicates, so it accumulates rather than
+// double-counts). A window switcher offering two dozen dead windows is worse
+// than no switcher, so the authoritative source wins.
+//
+// The cost is one process per entry into the mode, which is the same deal
+// CommandService and ClipboardService already take, and the same order of work
+// as the refresh it replaces.
+//
+// `Hyprland` is still imported: dispatching focus goes through it.
 Singleton {
     id: root
 
+    // { address, title, appClass, workspace, order } most-recently-focused
+    // first. `order` is Hyprland's focusHistoryID: 0 is the focused window, 1
+    // the one before it. That is the right order for a switcher — the window
+    // you want next is nearly always the one you were just in — and it is the
+    // compositor's live state rather than any history this shell keeps.
+    property var windows: []
+
+    property bool loaded: false
+
     function refresh() {
-        Hyprland.refreshToplevels();
-    }
+        if (clients.running)
+            return;
 
-    // Windows, most-recently-focused first.
-    //
-    // `focusHistoryID` is Hyprland's own ordering: 0 is the focused window, 1
-    // the one before it, and so on. That is the right order for a switcher —
-    // the window you want next is nearly always the one you were just in — and
-    // it is the compositor's live state rather than any history this shell
-    // keeps.
-    //
-    // The focused window itself is dropped: "switch to the window you are
-    // already in" is never the answer, and it would otherwise always sit at
-    // the top of the list.
-    readonly property var windows: {
-        const out = [];
-        const toplevels = Hyprland.toplevels.values;
-
-        for (let i = 0; i < toplevels.length; i++) {
-            const toplevel = toplevels[i];
-            const raw = toplevel.lastIpcObject ?? {};
-
-            const order = raw.focusHistoryID ?? 9999;
-            if (order === 0)
-                continue;
-
-            out.push({
-                address: String(toplevel.address ?? ""),
-                title: String(toplevel.title ?? ""),
-                // `class` is only on the raw IPC object; HyprlandToplevel
-                // itself exposes title, address, workspace and monitor but no
-                // app id
-                appClass: String(raw.class ?? ""),
-                workspace: toplevel.workspace ? String(toplevel.workspace.name ?? "") : "",
-                urgent: toplevel.urgent === true,
-                order: order
-            });
-        }
-
-        out.sort((a, b) => a.order - b.order);
-        return out;
+        clients.running = true;
     }
 
     // Title first, then the app class, so both "the thing I am reading" and
-    // "that browser" find the window
+    // "that browser" find the window. An exact workspace name matches too.
     function search(query, limit) {
         const needle = String(query ?? "").toLowerCase().trim();
         const max = limit ?? 24;
         const out = [];
-        const all = root.windows;
 
-        for (let i = 0; i < all.length && out.length < max; i++) {
-            const window = all[i];
+        for (let i = 0; i < root.windows.length && out.length < max; i++) {
+            const window = root.windows[i];
             if (needle === ""
                 || window.title.toLowerCase().indexOf(needle) >= 0
                 || window.appClass.toLowerCase().indexOf(needle) >= 0
@@ -77,14 +60,29 @@ Singleton {
         return out;
     }
 
-    // Focus a window by address. Hyprland wants it 0x-prefixed; the toplevel
-    // reports it bare.
+    // Focus a window by address.
+    //
+    // This Hyprland is configured in Lua, and `Hyprland.dispatch()` hands its
+    // argument to the Lua engine — Quickshell wraps it as
+    // `return hl.dispatch(<your string>)`. So the classic dispatcher string
+    // does *not* work: "focuswindow address:0x..." is parsed as Lua and dies
+    // at `')' expected near 'address'`. Measured; it is the Lua API or nothing
+    // here.
+    //
+    // `hl.dsp.focus` accepts one of direction, monitor, window, urgent_or_last
+    // or last (it says so when given anything else), and `window` wants a
+    // window object or a selector *string* — a `{ match = ... }` table is
+    // rejected.
+    //
+    // `hyprctl clients` already reports addresses 0x-prefixed, so the selector
+    // only needs the `address:` key in front — unlike HyprlandToplevel, which
+    // reports them bare.
     function focus(address) {
         const value = String(address ?? "");
         if (value === "")
             return;
 
-        Hyprland.dispatch("focuswindow address:0x" + value);
+        Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + value + "\" })");
     }
 
     // The desktop entry whose id or name matches a window's app class, so a
@@ -116,6 +114,62 @@ Singleton {
         }
 
         return null;
+    }
+
+    Process {
+        id: clients
+
+        command: ["hyprctl", "clients", "-j"]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let list = [];
+                try {
+                    list = JSON.parse(String(text || "[]"));
+                } catch (error) {
+                    // A malformed reply leaves the previous list alone rather
+                    // than emptying the switcher
+                    root.loaded = true;
+                    return;
+                }
+
+                const out = [];
+
+                for (let i = 0; i < list.length; i++) {
+                    const client = list[i];
+
+                    // Unmapped clients are not on screen to switch to
+                    if (client.mapped === false)
+                        continue;
+
+                    const order = client.focusHistoryID ?? 9999;
+
+                    // The focused window itself: "switch to where you already
+                    // are" is never the answer, and it would otherwise always
+                    // sit at the top of the list
+                    if (order === 0)
+                        continue;
+
+                    const address = String(client.address ?? "");
+                    if (address === "")
+                        continue;
+
+                    out.push({
+                        address: address,
+                        title: String(client.title ?? ""),
+                        appClass: String(client.class ?? ""),
+                        workspace: client.workspace
+                            ? String(client.workspace.name ?? "") : "",
+                        order: order
+                    });
+                }
+
+                out.sort((a, b) => a.order - b.order);
+
+                root.windows = out;
+                root.loaded = true;
+            }
+        }
     }
 
     // Hyprland announces window changes on its event socket; keep the list

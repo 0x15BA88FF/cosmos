@@ -1023,6 +1023,9 @@ PanelWindow {
                 emojiCount: EmojiService.entries.length,
                 emojiUnavailable: EmojiService.unavailable,
                 pathExecutables: CommandService.executables.length,
+                windowRows: WindowsService.windows.length,
+                clipHistory: ClipboardService.history.length,
+                clipUnavailable: ClipboardService.unavailable,
                 inputFocused: launcherView.inputFocused,
                 keyboardActive: island.keyboardActive
             });

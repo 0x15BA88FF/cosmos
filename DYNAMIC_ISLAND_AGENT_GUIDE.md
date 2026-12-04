@@ -755,6 +755,7 @@ so the modifier never feels dead.
 | Emoji | `:` | name and group matches | copy the glyph | `EmojiService` |
 | Shell | `$` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
 | Windows | `@` | open windows, most-recently-focused first | focus | `WindowsService` |
+| Clipboard | `;` | clipcat history, newest first | promote the clip | `ClipboardService` |
 
 Three things about these worth knowing before changing them:
 
@@ -769,11 +770,23 @@ Three things about these worth knowing before changing them:
   dropped — five of every gesture, all sharing one name, would fill an eight-row list.
   **The link only exists after a `nixos-rebuild switch`**; until then the mode says so rather than
   looking empty (`LauncherService.emptyReason`).
-- **`Hyprland.toplevels` is populated lazily** and is empty until something calls
-  `refreshToplevels()`. `LauncherService.prepareMode()` does that on entering windows mode, and
-  `WindowsService` re-refreshes on the compositor's window events while the mode is showing.
-  A toplevel exposes `title`/`address`/`workspace` but **not** the app class — that is only on
-  `lastIpcObject.class`, which is also where `focusHistoryID` comes from.
+- **Clipboard history comes from clipcatd**, which this system already runs as a user service
+  (`modules/clipcat.nix`) — so the launcher reads the history the rest of the session shares rather
+  than keeping its own. `clipcatctl list` gives one `<hex-id>: <preview>` line per clip, flattened
+  and truncated by clipcat itself (verified against a 630-clip history, so line parsing is safe).
+  Search is therefore over *previews*, which is approximate by construction: searching full content
+  would mean a `get` per clip. Activation uses `promote`, not get-then-copy, so the content never
+  round-trips through this process. The history is re-read on every entry into the mode — a
+  clipboard list one paste out of date is worse than useless.
+- **`Hyprland.toplevels` is not reliable for membership**, which is why `WindowsService` reads
+  `hyprctl clients -j` through a `Process` instead. Measured on a live session: Hyprland reported 5
+  windows while `Hyprland.toplevels.values` held **29**, all of them closed earlier in the session.
+  It accumulates rather than double-counts — a fresh Quickshell process sees the correct 5, and
+  repeated `refreshToplevels()` calls add no duplicates — but nothing prunes it. The model is still
+  fine for *watching* (the service re-refreshes on the compositor's window events); just do not
+  trust its contents as the current window list. Note also that a toplevel exposes
+  `title`/`address`/`workspace` but **not** the app class, which lives only on
+  `lastIpcObject.class`.
 
 `LauncherService.prepareMode()` is the hook for a mode that needs to fetch something on entry. It
 is called from `applyMode()` *and* from `reset()`, because a launcher opened straight into a mode
@@ -1128,6 +1141,12 @@ quickshell -c default ipc call islandDebug bounds someObjectName
   island first. `island-probe.js` does this for you; ad-hoc tests must do it too.
 - **`hyprctl dispatch movecursor X Y` is a silent syntax error** on this Lua-configured Hyprland.
   Use `hyprctl dispatch 'hl.dsp.cursor.move({x=X,y=Y})'` (absolute).
+- **`Hyprland.dispatch()` from QML takes Lua too**, for the same reason — Quickshell wraps the
+  argument as `return hl.dispatch(<your string>)`. A classic dispatcher string fails as a *Lua
+  syntax error*, which is easy to misread: `dispatch("focuswindow address:0x…")` dies with
+  `')' expected near 'address'`. Pass the Lua API instead, e.g.
+  `dispatch('hl.dsp.focus({ window = "address:0x…" })')`. The dispatchers name their own accepted
+  arguments when given the wrong ones, which is the fastest way to find the right spelling.
 - **`scene()` reports a unified `hover` field** — `containsMouse` for a `MouseArea`, else `hovered`,
   else `tooltipOpen`. `HoverHandler` is not an `Item` and never appears in a scene walk, so a
   component that observes hover with one must publish it as a property to be observable here.

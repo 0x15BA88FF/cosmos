@@ -85,6 +85,17 @@ Singleton {
             accent: Config.purpleColor,
             hint: "Switch to a window",
             ready: true
+        },
+        {
+            id: "clipboard",
+            name: "Clipboard",
+            // ";" because it is unshifted and sits next to ":" — the two modes
+            // that put text somewhere are neighbours under the same finger
+            prefix: ";",
+            icon: "clipboard",
+            accent: Config.orangeColor,
+            hint: "Paste from history",
+            ready: true
         }
     ]
 
@@ -156,6 +167,8 @@ Singleton {
             return root.matchShell(root.query);
         if (root.mode === "windows")
             return root.matchWindows(root.query);
+        if (root.mode === "clipboard")
+            return root.matchClipboard(root.query);
 
         // A registered mode with no implementation yet. Empty, and the view
         // says why — see LauncherView's empty state.
@@ -183,14 +196,31 @@ Singleton {
     // as broken: a mode waiting for input, a mode with nothing to offer, and a
     // mode whose data is not installed.
     readonly property string emptyReason: {
+        // Only ever speaks about an empty list. Without this gate the property
+        // cheerfully reported "Clipboard history is empty" next to 24 rows —
+        // harmless on screen, because the view only shows it when the list is
+        // actually empty, but a property that lies is a trap for the next
+        // reader and it is exposed over IPC for debugging.
+        if (root.count > 0)
+            return "";
+
         if (root.mode === "emoji" && EmojiService.unavailable)
             return "Emoji data missing — rebuild to install it";
-        if (root.mode === "calculator" && root.query === "")
-            return "Type an expression";
-        if (root.mode === "shell" && root.query === "")
-            return "Type a command";
-        if (root.mode === "windows" && root.query === "")
-            return "No other windows open";
+        if (root.mode === "clipboard" && ClipboardService.unavailable)
+            return "Clipboard history unavailable — is clipcatd running?";
+
+        // Waiting for input, rather than having found nothing
+        if (root.query === "") {
+            if (root.mode === "calculator")
+                return "Type an expression";
+            if (root.mode === "shell")
+                return "Type a command";
+            if (root.mode === "windows")
+                return "No other windows open";
+            if (root.mode === "clipboard")
+                return "Clipboard history is empty";
+        }
+
         return "";
     }
 
@@ -383,6 +413,21 @@ Singleton {
             }));
     }
 
+    function matchClipboard(query) {
+        return ClipboardService.search(query, Config.launcherMaxRows * 3)
+            .map(clip => ({
+                kind: "clip",
+                id: clip.id,
+                label: clip.preview,
+                // No sublabel: a clipboard preview is the content, and it
+                // wants the whole row's width before it elides
+                sublabel: "",
+                icon: "clipboard",
+                badge: "",
+                clipId: clip.id
+            }));
+    }
+
     // ---- editing --------------------------------------------------------
 
     // Everything typed into the field arrives here, which is what makes the
@@ -436,6 +481,8 @@ Singleton {
             CommandService.load();
         else if (id === "windows")
             WindowsService.refresh();
+        else if (id === "clipboard")
+            ClipboardService.refresh();
     }
 
     // Enter a mode, remembering where we came from so back can retrace it.
@@ -580,6 +627,14 @@ Singleton {
         case "window":
             IslandService.finishLauncher();
             WindowsService.focus(item.address);
+            return;
+
+        case "clip":
+            // Promoted rather than copied: clipcat already holds the content,
+            // so making it current keeps whatever it is — including the bits
+            // that would not survive a round trip through a string here
+            ClipboardService.promote(item.clipId);
+            IslandService.finishLauncher();
             return;
 
         // A readout rather than an action — a calculator error, for instance.

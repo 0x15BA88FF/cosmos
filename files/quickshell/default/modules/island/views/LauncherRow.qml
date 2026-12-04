@@ -197,8 +197,15 @@ Rectangle {
         // Pointing at a row selects it, so the pointer and the keyboard share
         // one selection instead of each having their own — Enter after a hover
         // activates what is under the cursor, which is what it looks like it
-        // will do
-        onEntered: LauncherService.select(root.rowIndex)
+        // will do.
+        //
+        // Movement only: `onEntered` is deliberately not handled. Rows are
+        // created under a cursor that is already sitting wherever the island
+        // drew, and Qt sends them a synthetic enter — so handling it meant
+        // opening the launcher with the mouse at rest over the island silently
+        // selected whichever row landed under the pointer. Measured: a fresh
+        // open reported selected=17 of 24 rows, which is an arbitrary thing
+        // for Enter to have been aimed at.
         onPositionChanged: LauncherService.select(root.rowIndex)
 
         // Right click takes the row's second action, mirroring Shift+Enter —

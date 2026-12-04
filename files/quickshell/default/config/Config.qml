@@ -219,6 +219,7 @@ Singleton {
   // identifies the mode; it is not a theme.
   readonly property color tealColor: "#2dd4bf"
   readonly property color pinkColor: "#f472b6"
+  readonly property color orangeColor: "#fb923c"
 
   // Battery alert thresholds as fractions of full charge
   readonly property real batteryLowLevel: 0.20
