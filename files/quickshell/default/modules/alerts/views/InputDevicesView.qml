@@ -6,12 +6,11 @@ import "../../../config"
 import "../../../services"
 import "../../common"
 
-// The input-device alerts: pills that pop when an input device connects
-// ("Input Connected · USB Microphone") or disconnects. Mirror of the
-// output-device alerts: one view owning both, since the trigger is
-// shared — an id-diff of AudioDevicesService.inputs between one node-set
-// change and the next. The startup population is the baseline, never a
-// set of events
+// The input-device alerts: one pill that pops when an input device connects
+// ("Input Connected · USB Microphone") or disconnects. One view owning
+// both, since the trigger is shared — an id-diff of AudioDevicesService.inputs
+// between one node-set change and the next. The startup population is the
+// baseline, never a set of events
 Item {
     id: root
 
@@ -26,6 +25,20 @@ Item {
     // The previous snapshot; null until the first one lands, so devices
     // present at startup never count as connections
     property var previous: null
+
+    // The alert's current look: whether any input device is connected,
+    // unless overridden
+    readonly property bool connected: {
+        if (root.stateOverride !== "")
+            return root.stateOverride === "connected";
+        const map = root.snapshot;
+        for (const id in map)
+            return true;
+        return false;
+    }
+
+    // Empty means "follow the live state"; a value forces the alert's look
+    property string stateOverride: ""
 
     // Names of the most recent connected / disconnected devices, read by
     // the cards; a revived card shows the latest event's device
@@ -43,8 +56,8 @@ Item {
                 continue;
             root.connectedName = root.snapshot[id];
             // a reconnection falsifies a showing disconnected alert
-            AlertService.beginClose("input-disconnected");
-            AlertService.push("input-connected");
+            AlertService.beginClose("input");
+            AlertService.push("input");
         }
 
         for (const id in root.previous) {
@@ -52,8 +65,8 @@ Item {
                 continue;
             root.disconnectedName = root.previous[id];
             // a disconnection falsifies a showing connected alert
-            AlertService.beginClose("input-connected");
-            AlertService.push("input-disconnected");
+            AlertService.beginClose("input");
+            AlertService.push("input");
         }
 
         root.previous = root.snapshot;
@@ -65,69 +78,37 @@ Item {
         return node ? (node.description || node.name || "") : "";
     }
 
-    // The connected card content: a one-liner that fills the shared alert width
+    // The input card content: one component, connected or disconnected
+    // look, picked by the connection state
     Component {
-        id: connectedCard
+        id: inputCard
 
         RowLayout {
             spacing: 8
 
             Icon {
-                name: "mic"
+                name: root.connected ? "mic" : "mic-off"
                 size: 16
-                color: Config.greenColor
+                color: root.connected ? Config.greenColor : Config.dangerColor
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
-                text: "Input Connected"
+                text: root.connected ? "Connected" : "Disconnected"
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
             // The detail line takes whatever width is left and right-aligns
             // it, so the halves sit on opposite edges of the shared card width
             Text {
-                text: root.connectedName
+                text: root.connected ? root.connectedName : root.disconnectedName
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: disconnectedCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "mic-off"
-                size: 16
-                color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Input Disconnected"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: root.disconnectedName
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -137,30 +118,23 @@ Item {
     }
 
     Component.onCompleted: {
-        AlertService.register("input-connected", connectedCard, AlertService.low);
-        AlertService.register("input-disconnected", disconnectedCard, AlertService.low);
+        AlertService.register("input", inputCard, AlertService.low);
     }
 
     // Namespaced under alert- so per-alert targets never collide with
     // other modules or other alerts' subjects
     IpcHandler {
-        target: "alert-input-connected"
+        target: "alert-input"
 
-        // quickshell ipc call alert-input-connected display "USB Microphone";
+        // quickshell ipc call alert-input display "USB Microphone" "connected";
         // without a name the current default input is shown
-        function display(name: string): void {
-            root.connectedName = name || root.fallbackName();
-            AlertService.push("input-connected");
-        }
-    }
-
-    IpcHandler {
-        target: "alert-input-disconnected"
-
-        // quickshell ipc call alert-input-disconnected display "USB Microphone"
-        function display(name: string): void {
-            root.disconnectedName = name || root.fallbackName();
-            AlertService.push("input-disconnected");
+        function display(name: string, state: string): void {
+            if (state === "disconnected")
+                root.disconnectedName = name || root.fallbackName();
+            else
+                root.connectedName = name || root.fallbackName();
+            root.stateOverride = state || "";
+            AlertService.push("input");
         }
     }
 }

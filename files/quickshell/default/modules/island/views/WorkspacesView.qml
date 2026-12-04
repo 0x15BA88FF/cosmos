@@ -1,4 +1,3 @@
-import Quickshell
 import QtQuick
 
 import "../../common"
@@ -21,19 +20,6 @@ Item {
         id: row
         anchors.centerIn: parent
         spacing: 2
-
-        // Overview button: opens the launcher for now, overview
-        // functionality comes later
-        IconButton {
-            icon: "layout-grid"
-
-            onClicked: {
-                IslandService.interact();
-                Quickshell.execDetached(["qs", "ipc", "-t", "launcher"]);
-            }
-
-            Tooltip { text: "Overview" }
-        }
 
         // Workspace indicators grouped per monitor: monitor label row (when
         // multiple monitors), then that monitor's special and regular
@@ -86,9 +72,9 @@ Item {
                         : WorkspacesService.isActive(slot.w) ? Config.foregroundColor
                         : Qt.alpha(Config.foregroundColor, 0.35)
 
-                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                    Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                    Behavior on color { ColorAnimation { duration: 150 } }
+                    Behavior on width { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
+                    Behavior on height { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
+                    Behavior on color { ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard } }
                 }
 
                 // Label inside the circle; only workspaces with windows get one

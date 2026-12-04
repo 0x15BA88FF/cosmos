@@ -33,15 +33,34 @@ Item {
     // fills at the same pace no matter how the previous one ended
     property real progress: 0
 
-    readonly property bool holding: area.pressed
+    // Driven by the mouse area below or by beginHold()/endHold() when the
+    // island's keyboard navigation holds Enter or Space
+    property bool holding: false
+
     onHoldingChanged: {
         if (holding) {
+            fill.stop();
+            fill.start();
             drain.stop();
-            fill.restart();
         } else {
             fill.stop();
             drain.restart();
         }
+    }
+
+    // Start and stop a hold from outside the button (keyboard activation).
+    // Releasing early drains the ring exactly like releasing the mouse
+    function beginHold() {
+        if (root.holding)
+            return;
+
+        root.fired = false;
+        root.holding = true;
+    }
+
+    function endHold() {
+        root.holding = false;
+        root.fired = false;
     }
 
     // Guards against repeat firing while the hold continues past completion;
@@ -58,8 +77,8 @@ Item {
     }
 
     // Press feedback shrinks the button slightly instead of tinting the bg
-    scale: area.pressed ? 0.88 : 1
-    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+    scale: root.holding ? 0.88 : 1
+    Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
 
     Rectangle {
         anchors.fill: parent
@@ -94,16 +113,21 @@ Item {
         size: root.iconSize
         anchors.centerIn: parent
         color: root.holding ? root.armColor : Config.foregroundColor
-        Behavior on color { ColorAnimation { duration: 150 } }
+        Behavior on color { ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard } }
     }
 
     MouseArea {
         id: area
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onPressed: root.pressStarted()
-        onReleased: root.fired = false
-        onCanceled: root.fired = false
+
+        onPressed: {
+            root.pressStarted();
+            root.beginHold();
+        }
+
+        onReleased: root.endHold()
+        onCanceled: root.endHold()
     }
 
     // Fills the ring over holdDuration

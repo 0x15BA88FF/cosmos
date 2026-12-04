@@ -1,3 +1,9 @@
 [user]
   name = "0x15BA88FF"
   email = "86390213+0x15BA88FF@users.noreply.github.com"
+[credential "https://github.com"]
+	helper = 
+	helper = !/nix/store/2sy0iwq5r6ha7kj3nax1wdcsh4kf4jai-gh-2.97.0/bin/.gh-wrapped auth git-credential
+[credential "https://gist.github.com"]
+	helper = 
+	helper = !/nix/store/2sy0iwq5r6ha7kj3nax1wdcsh4kf4jai-gh-2.97.0/bin/.gh-wrapped auth git-credential

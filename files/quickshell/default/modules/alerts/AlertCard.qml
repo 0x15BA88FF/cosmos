@@ -35,6 +35,8 @@ Item {
     property bool flying: false
 
     readonly property int pad: 10
+    // Alert cards own their shared width; heights remain content-driven.
+    readonly property int cardWidth: 250
 
     // A simple one-liner card is an island-pill-sized pill
     readonly property int pillHeight: 36
@@ -43,9 +45,9 @@ Item {
     // the actions row — so no card ends up a different size than its
     // neighbour. Only the height varies per content so far; wider content
     // (notifications with more lines, later) will add height, never width
-    readonly property int contentWidth: Config.alertWidth - card.pad * 2
+    readonly property int contentWidth: card.cardWidth - card.pad * 2
 
-    implicitWidth: Config.alertWidth
+    implicitWidth: card.cardWidth
     implicitHeight: Math.max(card.pillHeight, viewLoader.implicitHeight + card.pad * 2)
 
     width: card.implicitWidth
@@ -57,11 +59,11 @@ Item {
     // Open and close share the island's duration and easing so the whole
     // stack moves as one system
     Behavior on height {
-        NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
     }
 
     Behavior on opacity {
-        NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
     }
 
     // A released swipe snaps back or flies out with the island's duration
@@ -69,7 +71,7 @@ Item {
     Behavior on offset {
         enabled: !swipe.active
 
-        NumberAnimation { duration: Config.animationDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard }
     }
 
     Component.onCompleted: {
@@ -189,6 +191,13 @@ Item {
             width: card.contentWidth
             x: (card.width - card.contentWidth) / 2
             y: (card.height - card.implicitHeight + card.pad * 2) / 2
+
+            Binding {
+                target: viewLoader.item
+                property: "width"
+                value: viewLoader.width
+                when: viewLoader.item !== null
+            }
         }
     }
 }

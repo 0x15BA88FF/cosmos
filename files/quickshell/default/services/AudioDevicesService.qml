@@ -16,6 +16,16 @@ Singleton {
 
     readonly property var inputs: devices(node => !node.isSink)
 
+    // The current default output, for the expanded media card's device icon
+    readonly property var defaultOutput: Pipewire.defaultAudioSink
+
+    readonly property string defaultOutputDescription: {
+        const node = root.defaultOutput;
+        if (!node)
+            return "";
+        return node.description || node.nickname || node.name || "";
+    }
+
     // Pipewire.nodes is a model: content changes do not retrigger bindings
     // through .values, so the device bindings read this tick — bumped on
     // every model change — to stay fresh, the same trick AlertStack uses

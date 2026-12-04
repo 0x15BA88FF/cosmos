@@ -3,13 +3,12 @@ import QtQuick.Layouts
 
 import "../../config"
 
-// The level OSD's card content, shared by the volume and mic OSDs: an
-// icon, a progress bar sized to a ceiling (fills are shares of it, so
-// overdrive stays inside the pill), and a percentage. What level the bar
-// tracks and when it pops is not this card's business — the OSD views
-// feed it its inputs. The percentage takes whatever width the bar leaves
-// over and right-aligns, so the halves sit on opposite edges of the shared
-// alert width
+// The level OSD's card content, shared by the volume, mic, and backlight
+// OSDs: an icon, a progress bar sized to a ceiling (fills are shares of it,
+// so overdrive stays inside the pill), and a percentage. What level the bar
+// tracks and when it pops is not this card's business — the OSD views feed
+// it their inputs. The bar takes the remaining width and the percentage
+// right-aligns, so the halves sit on opposite edges of the shared alert width
 RowLayout {
     id: card
 
@@ -36,11 +35,12 @@ RowLayout {
     // Track with a fill that eases to the new level so fast key repeats
     // read as one smooth motion rather than steps
     Rectangle {
-        width: 120
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignVCenter
+
         height: 6
         radius: 3
         color: Qt.rgba(1, 1, 1, 0.12)
-        Layout.alignment: Qt.AlignVCenter
 
         Rectangle {
             anchors.left: parent.left
@@ -52,7 +52,7 @@ RowLayout {
             color: card.accent
 
             Behavior on width {
-                NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
             }
         }
     }
@@ -65,6 +65,6 @@ RowLayout {
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight
         verticalAlignment: Text.AlignVCenter
-        Layout.fillWidth: true
+        Layout.preferredWidth: 30
     }
 }

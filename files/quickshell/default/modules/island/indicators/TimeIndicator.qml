@@ -7,8 +7,24 @@ import "../../common"
 Item {
     id: root
 
-    implicitWidth: label.implicitWidth
+    signal clicked()
+
+    implicitWidth: label.implicitWidth + 12
     implicitHeight: 24
+
+    scale: area.pressed ? 0.88 : 1
+    Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
+
+    // Clickable, but no background pill: the time is a plain readout rather
+    // than a filled button
+    MouseArea {
+        id: area
+
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.clicked()
+    }
 
     Text {
         id: label

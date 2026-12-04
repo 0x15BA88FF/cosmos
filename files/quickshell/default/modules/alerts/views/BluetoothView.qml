@@ -6,11 +6,15 @@ import "../../../config"
 import "../../../services"
 import "../../common"
 
-// The Bluetooth alerts: pills for a peripheral connecting or disconnecting,
-// and for a connected device running low on battery (headphones, mice, ...).
-// One view owns the family because the trigger is one address-diff of the
-// connected device set, plus each device's BlueZ battery reading. The set at
-// startup is the baseline, never a set of connect events
+// The Bluetooth alerts: one pill for a peripheral connecting or
+// disconnecting, plus one for a connected device running low on battery
+// (headphones, mice, ...). The connect/disconnect alert is one alert for the
+// whole phenomenon — the card picks its look from the connection state — and
+// the device-low alert is separate, since it is a device-level condition
+// rather than a connection transition. One view owns the family because the
+// trigger is one address-diff of the connected device set, plus each
+// device's BlueZ battery reading. The set at startup is the baseline, never a
+// set of connect events
 Item {
     id: root
 
@@ -40,6 +44,19 @@ Item {
     property string lowName: ""
     property string lowPercent: ""
 
+    // The alert's current look: the live connection state unless overridden
+    readonly property bool connected: {
+        if (root.stateOverride !== "")
+            return root.stateOverride === "connected";
+        const map = root.snapshot;
+        for (const address in map)
+            return true;
+        return false;
+    }
+
+    // Empty means "follow the live state"; a value forces the alert's look
+    property string stateOverride: ""
+
     function reconcile() {
         const now = root.snapshot;
 
@@ -55,8 +72,8 @@ Item {
                 continue;
 
             root.connectedName = now[address].name;
-            AlertService.beginClose("bluetooth-disconnected");
-            AlertService.push("bluetooth-connected");
+            AlertService.beginClose("bluetooth");
+            AlertService.push("bluetooth");
         }
 
         for (const address in before) {
@@ -66,10 +83,10 @@ Item {
             root.disconnectedName = before[address].name;
             // A device going away makes its connection and low battery
             // cards stale; a later reconnect is a fresh event
-            AlertService.beginClose("bluetooth-connected");
+            AlertService.beginClose("bluetooth");
             AlertService.beginClose("bluetooth-device-low");
             delete root.lowArmed[address];
-            AlertService.push("bluetooth-disconnected");
+            AlertService.push("bluetooth");
         }
 
         let anyLow = false;
@@ -101,69 +118,37 @@ Item {
 
     onSnapshotChanged: root.reconcile()
 
-    // The connected card content
+    // The connected card content: one component, connected or disconnected
+    // look, picked by the connection state
     Component {
-        id: connectedCard
+        id: bluetoothCard
 
         RowLayout {
             spacing: 8
 
             Icon {
-                name: "bluetooth"
+                name: root.connected ? "bluetooth" : "bluetooth-off"
                 size: 16
-                color: Config.greenColor
+                color: root.connected ? Config.greenColor : Config.dangerColor
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
-                text: "Bluetooth Connected"
+                text: root.connected ? "Connected" : "Disconnected"
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
             // The detail line takes whatever width is left and right-aligns
             // it, so the halves sit on opposite edges of the shared card width
             Text {
-                text: root.connectedName || "device"
+                text: root.connected ? root.connectedName : root.disconnectedName
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                Layout.fillWidth: true
-            }
-        }
-    }
-
-    Component {
-        id: disconnectedCard
-
-        RowLayout {
-            spacing: 8
-
-            Icon {
-                name: "bluetooth-off"
-                size: 16
-                color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                text: "Bluetooth Disconnected"
-                color: Config.foregroundColor
-                font { bold: true; pixelSize: 13 }
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            // The detail line takes whatever width is left and right-aligns
-            // it, so the halves sit on opposite edges of the shared card width
-            Text {
-                text: root.disconnectedName || "device"
-                color: Config.foregroundColor
-                opacity: 0.45
-                font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -186,9 +171,10 @@ Item {
             }
 
             Text {
-                text: "Device Battery Low"
+                text: "Battery Low"
                 color: Config.foregroundColor
                 font { bold: true; pixelSize: 13 }
+                wrapMode: Text.NoWrap
                 Layout.alignment: Qt.AlignVCenter
             }
 
@@ -199,6 +185,7 @@ Item {
                 color: Config.foregroundColor
                 opacity: 0.45
                 font.pixelSize: 13
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -208,28 +195,21 @@ Item {
     }
 
     Component.onCompleted: {
-        AlertService.register("bluetooth-connected", connectedCard, AlertService.low);
-        AlertService.register("bluetooth-disconnected", disconnectedCard, AlertService.low);
+        AlertService.register("bluetooth", bluetoothCard, AlertService.low);
         AlertService.register("bluetooth-device-low", lowCard, AlertService.normal);
     }
 
     IpcHandler {
-        target: "alert-bluetooth-connected"
+        target: "alert-bluetooth"
 
-        // quickshell ipc call alert-bluetooth-connected display "WH-1000XM5"
-        function display(name: string): void {
-            root.connectedName = name || "device";
-            AlertService.push("bluetooth-connected");
-        }
-    }
-
-    IpcHandler {
-        target: "alert-bluetooth-disconnected"
-
-        // quickshell ipc call alert-bluetooth-disconnected display "WH-1000XM5"
-        function display(name: string): void {
-            root.disconnectedName = name || "device";
-            AlertService.push("bluetooth-disconnected");
+        // quickshell ipc call alert-bluetooth display "WH-1000XM5" "connected"
+        function display(name: string, state: string): void {
+            if (state === "disconnected")
+                root.disconnectedName = name || "device";
+            else
+                root.connectedName = name || "device";
+            root.stateOverride = state || "";
+            AlertService.push("bluetooth");
         }
     }
 

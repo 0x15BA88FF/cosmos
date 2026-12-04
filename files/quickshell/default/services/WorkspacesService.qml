@@ -47,8 +47,8 @@ Singleton {
     // active when their monitor is currently showing them
     function isActive(w) {
         if (!w) return false;
+        const monitor = root.monitorName(w);
         if (root.isSpecial(w)) {
-            const monitor = root.monitorName(w);
             if (monitor)
                 return root.activeSpecials[monitor] === w.name;
             // Some sources leave the workspace's monitor unset; fall back to
@@ -59,7 +59,21 @@ Singleton {
             }
             return false;
         }
+        // Hyprland keeps the workspace under a special workspace focused
+        // while the special is open as an overlay; only the special shows
+        // the active state while it covers this monitor
+        if (root.hasActiveSpecialOn(monitor))
+            return false;
         return !!w.focused;
+    }
+
+    function hasActiveSpecialOn(monitor) {
+        for (const m in root.activeSpecials) {
+            const special = root.activeSpecials[m];
+            if (special && (!monitor || m === monitor))
+                return true;
+        }
+        return false;
     }
 
     function isSpecial(w) {

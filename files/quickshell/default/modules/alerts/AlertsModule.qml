@@ -20,7 +20,6 @@ Item {
     }
 
     BatteryConnectedView {}
-    BatteryDisconnectedView {}
     BatteryLowView {}
     BatteryCriticalView {}
     BatteryFullView {}
@@ -35,6 +34,7 @@ Item {
     InputDevicesView {}
     CriticalWindowView {}
     KeyboardLayoutView {}
+    KanataView {}
     KeyboardLockView {}
     HyprlandReloadView {}
     StorageDevicesView {}

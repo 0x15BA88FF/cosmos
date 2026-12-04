@@ -37,6 +37,66 @@ Singleton {
         ? Math.max(0, Math.min(1, player.position / player.length))
         : 0
 
+    readonly property real position: player && player.positionSupported
+        ? player.position : 0
+
+    readonly property real length: player && player.lengthSupported
+        ? player.length : 0
+
+    readonly property string album: player ? (player.trackAlbum ?? "") : ""
+
+    readonly property bool canSeek: player !== null && player.canSeek && hasProgress
+
+    readonly property bool canGoNext: player !== null && player.canGoNext
+
+    readonly property bool canGoPrevious: player !== null && player.canGoPrevious
+
+    readonly property bool canToggle: player !== null && player.canTogglePlaying
+
+    // Player controls live here so every view drives the same selected player
+    function togglePlaying() {
+        if (root.player && root.player.canTogglePlaying)
+            root.player.togglePlaying();
+    }
+
+    function next() {
+        if (root.player && root.player.canGoNext)
+            root.player.next();
+    }
+
+    function previous() {
+        if (root.player && root.player.canGoPrevious)
+            root.player.previous();
+    }
+
+    // Seek to a fraction of the track; MPRIS position is writable, but its
+    // change is not a notifiable property, so poke the binding afterwards
+    function seekTo(fraction) {
+        if (!root.player || !root.player.canSeek || !root.hasProgress)
+            return;
+
+        const f = Math.max(0, Math.min(1, fraction));
+        root.player.position = f * root.player.length;
+        root.player.positionChanged();
+    }
+
+    function pad2(value) {
+        return value < 10 ? "0" + value : "" + value;
+    }
+
+    // Clock-style time for the card: m:ss, or h:mm:ss for long tracks
+    function formatTime(seconds) {
+        const total = Math.max(0, Math.round(seconds || 0));
+        const hours = Math.floor(total / 3600);
+
+        if (hours > 0) {
+            const minutes = Math.floor((total % 3600) / 60);
+            return hours + ":" + root.pad2(minutes) + ":" + root.pad2(total % 60);
+        }
+
+        return Math.floor(total / 60) + ":" + root.pad2(total % 60);
+    }
+
     // MPRIS position is not a notifiable property, so poke it on a timer
     // while playing to make the progress binding re-evaluate
     Timer {

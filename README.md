@@ -10,12 +10,11 @@ Read `RULES.md` before changing anything.
 - `users/` — flat account definitions. Each registers itself in `my.accounts`.
 - `hosts/<hostname>/` — `default.nix` plus `hardware.nix`; hostname equals the directory name.
 - `files/<feature>/` — raw config linked into `$HOME` (data; may nest).
-- `templates/` — copyable feature templates (not imported).
 - `scripts/audit.sh` — rule checks.
 
 ## Add a feature
 
-1. Copy a template from `templates/` to `modules/<name>.nix`.
+1. Create `modules/<name>.nix` with a `mkFeature` module (see the module pattern in `AGENTS.md`).
 2. Set `name = "<name>";` and put packages/files in `user`, system options in `system`.
 3. Put raw config under `files/<name>/` and link it from `files`.
 4. Enable it from a profile (`my.<name>.enable = true;` or `my.<name>.users = lib.mkDefault config.my.accounts;`) or from a host.
@@ -62,3 +61,18 @@ sudo nixos-rebuild switch --flake .#<host>
 ```
 
 Never run `switch`, `boot`, or `test` from an agent.
+
+## Live config edits
+
+Linked files are read-only store symlinks by default, so changing them needs a
+rebuild. On a development host, point `my.liveFilesRoot` at the checkout to
+link configs from the working tree instead:
+
+```nix
+my.liveFilesRoot = "/path/to/cosmos";
+```
+
+Quickshell and Hyprland then pick up edits under `files/` through their normal
+auto-reload, with no rebuild. This is development-only: the live system depends
+on the checkout staying in place. Remove the option and switch to go back to
+store links.

@@ -14,10 +14,24 @@ mkFeature args {
       qt6.qtwayland
       qt6.qtmultimedia
       qt6.qtimageformats
+      adwaita-icon-theme
     ];
     files = {
       ".config/quickshell/default" = ../files/quickshell/default;
       "Pictures/Wallpapers" = ../files/quickshell/wallpapers;
+
+      # Emoji names for the launcher's emoji mode, from the Unicode
+      # distribution rather than a list kept here: emoji-test.txt carries every
+      # fully-qualified sequence with its CLDR name and its group/subgroup,
+      # which is exactly the search index wanted, and it tracks the standard
+      # instead of whatever was current when someone typed it out.
+      #
+      # Linked rather than added to packages because it is pure data with no
+      # binaries. core.nix leaves sources outside the repo as store paths, so
+      # this stays read-only even in liveFilesRoot mode — which is correct, as
+      # nothing should be editing it.
+      ".local/share/cosmos/emoji-test.txt" =
+        "${pkgs.unicode-emoji}/share/unicode/emoji/emoji-test.txt";
     };
   };
 }

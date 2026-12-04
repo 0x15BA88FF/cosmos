@@ -11,30 +11,34 @@ Item {
     readonly property int groupGap: 10
 
     // Which submenu is open; "" is the main row. Lives in IslandService so
-    // it resets when the island hides, like the tray toggle
-    readonly property string sub: IslandService.actionsSub
+    // it resets when the island hides, like the tray toggle. While a
+    // recording runs, the island is on the recording view itself
+    readonly property string sub: {
+        if (IslandService.recordingView !== "")
+            return IslandService.recordingView;
+        return IslandService.actionsSub;
+    }
 
-    // Power profile mode; one of savings, balanced or performance
-    property string powerProfile: "balanced"
+    // This view renders session state; it does not own any. Power-profile
+    // state lives in TogglesService and the capture session in
+    // RecorderService, which also owns the rule that a running recording
+    // defaults the island to that recording's view.
+    //
+    // It used to own all of it, with comments acknowledging the state belonged
+    // in services (DI-016). Two reasons it had to move: a view was driving
+    // global island state from a property handler, and a view can be unloaded
+    // — a running recording would have lost its state with it.
+    readonly property string powerProfile: TogglesService.powerProfile
+    readonly property string powerModeName: TogglesService.powerProfileName
 
-    // Capture placeholders until CaptureService exists
-    property bool recording: false
-
-    // Which area the video record button targets: region, fullscreen or
-    // the active window
-    property string videoMode: "region"
-
-    // Whether the video recording captures the mic and the webcam
-    property bool videoMic: false
-    property bool videoCam: false
-
-    // Countdown delays in seconds; 0 is off
-    property int screenshotDelay: 0
-    property int videoDelay: 0
-
-    // Audio recording placeholders until AudioService exists
-    property bool audioRecording: false
-    property bool audioPaused: false
+    readonly property bool recording: RecorderService.screenRecording
+    readonly property string videoMode: RecorderService.videoMode
+    readonly property bool videoMic: RecorderService.videoMic
+    readonly property bool videoCam: RecorderService.videoCam
+    readonly property int screenshotDelay: RecorderService.screenshotDelay
+    readonly property int videoDelay: RecorderService.videoDelay
+    readonly property bool audioRecording: RecorderService.audioRecording
+    readonly property bool audioPaused: RecorderService.audioPaused
 
     implicitWidth: content.width
     implicitHeight: size
@@ -54,13 +58,13 @@ Item {
         implicitHeight: 24
 
         scale: timerArea.pressed ? 0.85 : 1
-        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
 
         Rectangle {
             anchors.fill: parent
             radius: width / 2
             color: timerBtn.delay > 0 ? Config.foregroundColor : Qt.alpha(Config.foregroundColor, 0.15)
-            Behavior on color { ColorAnimation { duration: 150 } }
+            Behavior on color { ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard } }
         }
 
         Text {
@@ -95,12 +99,7 @@ Item {
              : mainRow.width
         height: root.size
 
-        Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-        function back(to) {
-            IslandService.interact();
-            IslandService.actionsSub = to;
-        }
+        Behavior on width { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
 
         // Main row: categories on the left, quick toggles on the right
         Row {
@@ -142,13 +141,23 @@ Item {
                 Tooltip { text: "Audio recording" }
             }
 
-            // Speech to text: button placeholder, its submenu comes later
+            // Speech to text: opens the held speech view while a session
+            // runs; the transcript is shown there
             IconButton {
-                icon: "speech"
+                icon: IslandService.heldOpen ? "square" : "speech"
 
-                onClicked: IslandService.interact()
+                onClicked: {
+                    IslandService.interact();
+                    if (IslandService.heldOpen)
+                        IslandService.stopSpeech();
+                    else
+                        IslandService.startSpeech();
+                }
 
-                Tooltip { text: "Speech to text" }
+                Tooltip {
+                    text: IslandService.heldOpen ? "Stop speech to text"
+                        : "Speech to text"
+                }
             }
 
             // Wallpaper: placeholder until the picker exists
@@ -170,7 +179,8 @@ Item {
                     IslandService.actionsSub = "performance";
                 }
 
-                Tooltip { text: "Performance mode" }
+                // The tooltip names the mode that is currently active
+                Tooltip { text: "Performance mode: " + root.powerModeName }
             }
 
             // Divider between categories and toggles
@@ -185,6 +195,37 @@ Item {
                     radius: 1
                     color: Qt.alpha(Config.foregroundColor, 0.35)
                 }
+            }
+
+            // Screen input reaches the screen as well as windows (touch on
+            // touch-first laptops); placeholder state until a device
+            // service wires it up
+            ToggleButton {
+                icon: "monitor"
+
+                active: InputDevicesService.screenInput
+
+                onClicked: {
+                    IslandService.interact();
+                    InputDevicesService.screenInput = !InputDevicesService.screenInput;
+                }
+
+                Tooltip { text: "Screen input" }
+            }
+
+            // Touchpad stays on (or off, on laptops with one); placeholder
+            // state until a device service wires it up
+            ToggleButton {
+                icon: "touchpad"
+
+                active: InputDevicesService.touchpad
+
+                onClicked: {
+                    IslandService.interact();
+                    InputDevicesService.touchpad = !InputDevicesService.touchpad;
+                }
+
+                Tooltip { text: "Touchpad" }
             }
 
             // DND is the only toggle wired for now; it already has state
@@ -283,14 +324,6 @@ Item {
             visible: root.sub === "performance"
             spacing: 4
 
-            IconButton {
-                icon: "tray-chevron"
-
-                onClicked: content.back("")
-
-                Tooltip { text: "Back" }
-            }
-
             ToggleButton {
                 icon: "leaf"
 
@@ -298,7 +331,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.powerProfile = "savings";
+                    TogglesService.powerProfile = "savings";
                 }
 
                 Tooltip { text: "Power saver" }
@@ -311,7 +344,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.powerProfile = "balanced";
+                    TogglesService.powerProfile = "balanced";
                 }
 
                 Tooltip { text: "Balanced" }
@@ -324,7 +357,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.powerProfile = "performance";
+                    TogglesService.powerProfile = "performance";
                 }
 
                 Tooltip { text: "Performance" }
@@ -337,14 +370,6 @@ Item {
             id: powerRow
             visible: root.sub === "power"
             spacing: 4
-
-            IconButton {
-                icon: "tray-chevron"
-
-                onClicked: content.back("")
-
-                Tooltip { text: "Back" }
-            }
 
             IconButton {
                 icon: "lock"
@@ -416,14 +441,6 @@ Item {
             spacing: 4
 
             IconButton {
-                icon: "tray-chevron"
-
-                onClicked: content.back("")
-
-                Tooltip { text: "Back" }
-            }
-
-            IconButton {
                 icon: "camera"
 
                 onClicked: {
@@ -463,14 +480,6 @@ Item {
             spacing: 4
 
             IconButton {
-                icon: "tray-chevron"
-
-                onClicked: content.back("capture")
-
-                Tooltip { text: "Back" }
-            }
-
-            IconButton {
                 icon: "crop"
 
                 onClicked: IslandService.interact()
@@ -498,7 +507,7 @@ Item {
                 delay: root.screenshotDelay
                 onAdvanced: {
                     IslandService.interact();
-                    root.screenshotDelay = root.screenshotDelay === 0 ? 3
+                    RecorderService.screenshotDelay = root.screenshotDelay === 0 ? 3
                         : root.screenshotDelay === 3 ? 5
                         : root.screenshotDelay === 5 ? 10 : 0;
                 }
@@ -513,12 +522,22 @@ Item {
             visible: root.sub === "video"
             spacing: 4
 
+            // Record button: the stop state is a red square, like a real
+            // stop button
             IconButton {
-                icon: "tray-chevron"
+                icon: root.recording ? "square" : "video"
 
-                onClicked: content.back("capture")
+                buttonColor: root.recording ? Config.dangerColor
+                    : Qt.alpha(Config.foregroundColor, 0.15)
 
-                Tooltip { text: "Back" }
+                onClicked: {
+                    IslandService.interact();
+                    RecorderService.screenRecording = !RecorderService.screenRecording;
+                }
+
+                Tooltip {
+                    text: root.recording ? "Stop recording" : "Start recording"
+                }
             }
 
             ToggleButton {
@@ -528,7 +547,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.videoMode = "region";
+                    RecorderService.videoMode = "region";
                 }
 
                 Tooltip { text: "Record region" }
@@ -541,7 +560,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.videoMode = "fullscreen";
+                    RecorderService.videoMode = "fullscreen";
                 }
 
                 Tooltip { text: "Record fullscreen" }
@@ -554,7 +573,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.videoMode = "window";
+                    RecorderService.videoMode = "window";
                 }
 
                 Tooltip { text: "Record window" }
@@ -564,7 +583,7 @@ Item {
                 delay: root.videoDelay
                 onAdvanced: {
                     IslandService.interact();
-                    root.videoDelay = root.videoDelay === 0 ? 3
+                    RecorderService.videoDelay = root.videoDelay === 0 ? 3
                         : root.videoDelay === 3 ? 5
                         : root.videoDelay === 5 ? 10 : 0;
                 }
@@ -578,7 +597,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.videoMic = !root.videoMic;
+                    RecorderService.videoMic = !RecorderService.videoMic;
                 }
 
                 Tooltip { text: "Record microphone" }
@@ -593,25 +612,10 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.videoCam = !root.videoCam;
+                    RecorderService.videoCam = !RecorderService.videoCam;
                 }
 
                 Tooltip { text: "Record webcam" }
-            }
-
-            // Record placeholder: the icon swaps to stop while recording;
-            // state moves to CaptureService once it exists
-            IconButton {
-                icon: root.recording ? "square" : "video"
-
-                onClicked: {
-                    IslandService.interact();
-                    root.recording = !root.recording;
-                }
-
-                Tooltip {
-                    text: root.recording ? "Stop recording" : "Start recording"
-                }
             }
         }
 
@@ -624,21 +628,13 @@ Item {
             spacing: 4
 
             IconButton {
-                icon: "tray-chevron"
-
-                onClicked: content.back("")
-
-                Tooltip { text: "Back" }
-            }
-
-            IconButton {
                 visible: !root.audioRecording
                 icon: "mic"
 
                 onClicked: {
                     IslandService.interact();
-                    root.audioRecording = true;
-                    root.audioPaused = false;
+                    RecorderService.audioRecording = true;
+                    RecorderService.audioPaused = false;
                 }
 
                 Tooltip { text: "Start recording" }
@@ -647,11 +643,12 @@ Item {
             IconButton {
                 visible: root.audioRecording
                 icon: "square"
+                buttonColor: Config.dangerColor
 
                 onClicked: {
                     IslandService.interact();
-                    root.audioRecording = false;
-                    root.audioPaused = false;
+                    RecorderService.audioRecording = false;
+                    RecorderService.audioPaused = false;
                 }
 
                 Tooltip { text: "Stop recording" }
@@ -665,7 +662,7 @@ Item {
 
                 onClicked: {
                     IslandService.interact();
-                    root.audioPaused = !root.audioPaused;
+                    RecorderService.audioPaused = !RecorderService.audioPaused;
                 }
 
                 Tooltip {

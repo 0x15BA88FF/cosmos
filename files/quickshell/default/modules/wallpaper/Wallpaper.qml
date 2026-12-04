@@ -52,7 +52,7 @@ PanelWindow {
       Behavior on opacity {
         NumberAnimation {
           duration: Config.wallpaperCrossfadeDuration
-          easing.type: Easing.OutCubic
+          easing.type: Config.easingStandard
         }
       }
       onStatusChanged: if (status === Image.Ready && source === crossfade.pendingSource && !crossfade.aOnTop) {
@@ -73,7 +73,7 @@ PanelWindow {
       Behavior on opacity {
         NumberAnimation {
           duration: Config.wallpaperCrossfadeDuration
-          easing.type: Easing.OutCubic
+          easing.type: Config.easingStandard
         }
       }
       onStatusChanged: if (status === Image.Ready && source === crossfade.pendingSource && crossfade.aOnTop) {

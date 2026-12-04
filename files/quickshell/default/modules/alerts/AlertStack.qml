@@ -27,13 +27,24 @@ Item {
     // relying on stale delegate indices
     property int layoutTick: 0
 
-    // Width of the alert cards: every card shares one width now (see
-    // Config.alertWidth), so this is just that shared width
+    // Repeater.itemAt() returns null for a row whose delegate is not created
+    // yet or is being torn down, and these expressions re-run on every set
+    // change. An unguarded dereference throws mid-binding, which abandons the
+    // evaluation and leaves a stale stack height behind (DI-015).
+    function cardAt(i) {
+        return repeater.itemAt(i) ?? null;
+    }
+
+    // Width of the alert cards. AlertCard owns the shared card width, so
+    // this simply follows the widest live card.
     readonly property int contentWidth: {
         const tick = stack.layoutTick; // keeps this fresh across set changes
         let width = 0;
-        for (let i = 0; i < repeater.count; i++)
-            width = Math.max(width, repeater.itemAt(i).width);
+        for (let i = 0; i < repeater.count; i++) {
+            const card = stack.cardAt(i);
+            if (card)
+                width = Math.max(width, card.width);
+        }
         return width;
     }
 
@@ -42,9 +53,12 @@ Item {
         const tick = stack.layoutTick; // keeps this fresh across set changes
         let height = 0;
         for (let i = 0; i < repeater.count; i++) {
-            if (i > 0)
+            const card = stack.cardAt(i);
+            if (!card)
+                continue;
+            if (height > 0)
                 height += stack.spacing;
-            height += repeater.itemAt(i).height;
+            height += card.height;
         }
         return height;
     }
@@ -60,9 +74,12 @@ Item {
         const tick = stack.layoutTick; // keeps this fresh across set changes
         let height = 0;
         for (let i = 0; i < repeater.count; i++) {
-            if (i > 0)
+            const card = stack.cardAt(i);
+            if (!card)
+                continue;
+            if (height > 0)
                 height += stack.spacing;
-            height += repeater.itemAt(i).implicitHeight;
+            height += card.implicitHeight;
         }
         return height;
     }
@@ -72,9 +89,12 @@ Item {
         const tick = stack.layoutTick; // keeps this fresh across set changes
         let y = 0;
         for (let i = 0; i < repeater.count; i++) {
-            if (repeater.itemAt(i).key === key)
+            const card = stack.cardAt(i);
+            if (!card)
+                continue;
+            if (card.key === key)
                 break;
-            y += repeater.itemAt(i).height + stack.spacing;
+            y += card.height + stack.spacing;
         }
         return y;
     }

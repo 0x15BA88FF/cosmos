@@ -9,8 +9,7 @@ Read `RULES.md` first; it is the source of truth for placement, structure, and r
 - `profiles/` are flat bundles: only imports, `my.<feature>.enable`, and `my.<feature>.users = lib.mkDefault config.my.accounts`.
 - `users/<name>.nix` defines the account and appends `my.accounts = [ "<name>" ]`.
 - `hosts/<host>/default.nix` holds imports, `system.stateVersion`, and per-host enables/overrides; keep it <= 30 non-blank, non-comment lines (audit-enforced). `hardware.nix` holds generated hardware, bootloader, kernel/GPU/disk specifics. Hostname comes from the directory name.
-- `files/<feature>/` holds raw config mirrored to `$HOME` targets; link it via `user = ...: { files."<rel-path>" = ../files/<feature>/...; }`. Targets are relative to `$HOME`, no leading `/` or `..`. Files are read-only store symlinks managed by `core.nix` tmpfiles.
-- `templates/` has copyable `feature-user/system/both.nix` starters; not imported.
+- `files/<feature>/` holds raw config mirrored to `$HOME` targets; link it via `user = ...: { files."<rel-path>" = ../files/<feature>/...; }`. Targets are relative to `$HOME`, no leading `/` or `..`. Files are read-only store symlinks managed by `core.nix` tmpfiles; `my.liveFilesRoot` links them from a mutable checkout for development.
 
 ## Module pattern
 

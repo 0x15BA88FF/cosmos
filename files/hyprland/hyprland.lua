@@ -59,10 +59,45 @@ hl.bind(mainMod .. " + SHIFT + CTRL + L", hl.dsp.window.resize({ x = 10, y = 0 }
 -- Fullscreen toggle
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 
+-- The omni launcher. It lives inside the dynamic island: the island morphs
+-- into it and back, so there is no launcher window any more and nothing here
+-- needs to know that changed — the IPC target kept its name.
+--
+-- Super+Space goes straight into Apps mode; tapping Super on its own opens the
+-- base view, which lists the modes (Apps, Actions, Calculator, Emoji, Shell,
+-- Windows). Both toggle: pressing them again while the launcher is up closes
+-- it.
 hl.bind(
 	mainMod .. " + Space",
+	hl.dsp.exec_cmd("quickshell ipc call launcher toggleApps"),
+	{ description = "Shell: Launcher (apps)" }
+)
+
+-- Tap and release Super on its own.
+--
+-- `release = true` is what makes this a tap rather than a press: the launcher
+-- opens when Super comes back *up*, so holding Super down to reach a combo
+-- does not flash it open underneath on the way.
+--
+-- The modifier is named on both sides deliberately — `SUPER + SUPER_L` rather
+-- than a bare `SUPER_L` — because Super is still held at the moment of its own
+-- release, so the bind has to match a modmask that includes it.
+--
+-- Known wart, and it needs a live compositor to improve: Hyprland has no
+-- notion of "this modifier was not used for anything". So this also fires on
+-- the way out of Super+Q or Super+1, and the launcher toggles open after a
+-- combo. Two ways to fix it, neither applied here because neither can be
+-- verified without reloading the config:
+--
+--   * a `non_consuming` bind on `SUPER + catchall` that clears a flag this
+--     bind then checks, so any Super combo disarms the tap;
+--   * a kanata tap-hold on Super emitting a dedicated key (F13) on tap, bound
+--     here instead of SUPER_L — which moves the decision to the layer that can
+--     actually tell a tap from a hold.
+hl.bind(
+	mainMod .. " + SUPER_L",
 	hl.dsp.exec_cmd("quickshell ipc call launcher toggle"),
-	{ description = "Shell: App launcher" }
+	{ release = true, description = "Shell: Omni launcher" }
 )
 
 -- hl.bind(
@@ -148,6 +183,14 @@ hl.bind(
 	mainMod .. " + I",
 	hl.dsp.exec_cmd("quickshell ipc call island toggle"),
 	{ description = "Shell: Dynamic island pin/unpin" }
+)
+
+-- Notifications panel: the island pill morphs into the panel, and this is
+-- the quick way to open/close it without clicking the bell
+hl.bind(
+	mainMod .. " + N",
+	hl.dsp.exec_cmd("quickshell ipc call notifications toggle"),
+	{ description = "Shell: Notifications panel" }
 )
 
 -- MONITOR CONFIG
@@ -570,6 +613,15 @@ hl.window_rule({ match = { float = 0 }, no_shadow = true })
 
 -- ######## Workspace rules ########
 hl.workspace_rule({ workspace = "special:special", gaps_out = 30 })
+-- Try to keep the scratchpad around even when empty; specials may retain
+-- windows when toggled off regardless
+hl.workspace_rule({ workspace = "special:scratchpad" })
+
+-- Keep the bound workspaces (the Super+<i> focus loop above) alive even
+-- when they're empty, so they always exist for the workspace indicator
+for i = 1, 10 do
+	hl.workspace_rule({ workspace = i, persistent = true })
+end
 
 -- ######## Layer rules ########
 hl.layer_rule({ match = { namespace = ".*" }, xray = true })
@@ -619,8 +671,6 @@ hl.layer_rule({ match = { namespace = "osk[0-9]*" }, ignore_alpha = 0.6 })
 hl.layer_rule({ match = { namespace = "gtk4-layer-shell" }, no_anim = true })
 
 hl.layer_rule({ match = { namespace = "cosmos-wallpaper-picker" }, no_anim = true })
-
-hl.layer_rule({ match = { namespace = "cosmos-launcher" }, no_anim = true })
 
 hl.layer_rule({ match = { namespace = "cosmos-power-menu" }, no_anim = true })
 

@@ -27,9 +27,9 @@ PanelWindow {
     id: progressAnim
     target: frame
     property: "progress"
-    duration: 600
+    duration: Config.durationReveal
     to: 1 // default endpoint for the intro; onShownChanged overrides both ends
-    easing.type: Easing.OutCubic
+    easing.type: Config.easingStandard
   }
 
   onShownChanged: {
