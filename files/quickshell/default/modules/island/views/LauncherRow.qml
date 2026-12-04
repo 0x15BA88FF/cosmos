@@ -64,24 +64,53 @@ Rectangle {
             height: Config.launcherIconSize
             anchors.verticalCenter: parent.verticalCenter
 
-            // An app brings its own artwork; a mode brings a glyph from the
-            // island's icon set.
+            // An app brings its own artwork; a window borrows its
+            // application's, when the Hyprland class can be matched to a
+            // desktop entry; an emoji *is* its own artwork; everything else
+            // gets a glyph from the island's icon set.
             //
             // A Loader rather than a `visible:`-gated AppIcon, because its
             // icon binding dereferences the desktop entry and bindings
             // evaluate whether or not the item is visible — a hidden AppIcon
             // on a mode row would throw on every rebuild
             Loader {
+                id: artwork
+
                 anchors.fill: parent
-                active: root.item.kind === "app"
+
+                readonly property var appEntry: {
+                    if (root.item.kind === "app")
+                        return root.item.entry ?? null;
+                    if (root.item.kind === "window")
+                        return WindowsService.entryForClass(root.item.appClass ?? "");
+                    return null;
+                }
+
+                active: artwork.appEntry !== null
 
                 sourceComponent: Component {
-                    AppIcon { entry: root.item.entry }
+                    AppIcon { entry: artwork.appEntry }
                 }
             }
 
-            // Every mode row shows its icon, at the same weight, whether or not
-            // it is the selected one.
+            // The emoji itself. Noto Color Emoji named explicitly: the default
+            // sans family on this system reports coverage for emoji
+            // codepoints and draws them as flat monochrome outlines, so
+            // leaving the family unset quietly loses the colour.
+            Text {
+                anchors.centerIn: parent
+                visible: root.item.kind === "emoji"
+                text: root.item.emoji ?? ""
+                font.family: "Noto Color Emoji"
+                font.pixelSize: 18
+            }
+
+            // The glyph fallback, and the mode list's own icons. Covers every
+            // row that names an icon and has no artwork of its own: modes,
+            // shell commands, calculator readouts, and windows whose class
+            // matched no desktop entry.
+            //
+            // Shown at the same weight whether or not the row is selected.
             //
             // `color` must be opaque and dimming must go through `opacity`:
             // Icon substitutes `color.toString()` into the SVG's `stroke`, and
@@ -91,7 +120,8 @@ Rectangle {
             // for this reason; measured, see the probe in the commit message.
             Icon {
                 anchors.centerIn: parent
-                visible: root.item.kind === "mode"
+                visible: !artwork.active && root.item.kind !== "emoji"
+                    && String(root.item.icon ?? "") !== ""
                 name: root.item.icon ?? ""
                 size: 18
                 color: Config.foregroundColor
@@ -162,6 +192,7 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
 
         // Pointing at a row selects it, so the pointer and the keyboard share
         // one selection instead of each having their own — Enter after a hover
@@ -170,9 +201,15 @@ Rectangle {
         onEntered: LauncherService.select(root.rowIndex)
         onPositionChanged: LauncherService.select(root.rowIndex)
 
-        onClicked: {
+        // Right click takes the row's second action, mirroring Shift+Enter —
+        // in shell mode, running the command in a terminal
+        onClicked: mouse => {
             IslandService.interact();
-            LauncherService.activate(root.rowIndex);
+
+            if (mouse !== null && mouse.button === Qt.RightButton)
+                LauncherService.activateSecondary(root.rowIndex);
+            else
+                LauncherService.activate(root.rowIndex);
         }
     }
 }

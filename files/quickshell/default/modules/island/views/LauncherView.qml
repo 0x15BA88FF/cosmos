@@ -358,10 +358,15 @@ Item {
             anchors.centerIn: parent
             spacing: 8
 
-            // Opaque colour, dimmed with opacity — see LauncherRow's icon note
+            // Opaque colour, dimmed with opacity — see LauncherRow's icon note.
+            // A cross only for an actual miss: "type an expression" is not a
+            // failure, so it wears the mode's own glyph instead.
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                name: LauncherService.modeReady ? "x" : "coffee"
+                name: !LauncherService.modeReady
+                    ? "coffee"
+                    : LauncherService.emptyReason !== "" && root.mode !== null
+                        ? root.mode.icon : "x"
                 size: 14
                 color: Config.foregroundColor
                 opacity: 0.4
@@ -370,7 +375,8 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
 
-                // The null check is load-bearing, not defensive noise:
+                // Four different nothings, in the order they outrank each
+                // other. The null check is load-bearing, not defensive noise:
                 // `modeReady` being false does *not* imply there is a mode
                 // object to name. During startup and a hot reload the service's
                 // own bindings settle in an order that briefly reports
@@ -379,6 +385,11 @@ Item {
                 text: {
                     if (root.mode !== null && !LauncherService.modeReady)
                         return root.mode.name + " is not available yet";
+
+                    // A mode with its own explanation: waiting for input,
+                    // nothing to offer, or data that is not installed
+                    if (LauncherService.emptyReason !== "")
+                        return LauncherService.emptyReason;
 
                     return LauncherService.query === ""
                         ? "Nothing here"
@@ -438,7 +449,14 @@ Item {
         case Qt.Key_Return:
         case Qt.Key_Enter:
             IslandService.interact();
-            LauncherService.activate();
+            // Shift picks the row's second action, which in shell mode runs
+            // the command in a terminal instead of detached. Everywhere else
+            // it falls through to the primary action rather than doing
+            // nothing, so the modifier never feels broken.
+            if (event.modifiers & Qt.ShiftModifier)
+                LauncherService.activateSecondary();
+            else
+                LauncherService.activate();
             break;
 
         case Qt.Key_Up:

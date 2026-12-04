@@ -80,9 +80,14 @@ files/quickshell/default/
 │                              AlertsModule  (order matters: IslandDim before
 │                              IslandModule so the dim is created first)
 ├── config/Config.qml          Singleton: all shared sizes, colours, durations, pins
-├── services/                  26 singletons. State lives here, not in views.
+├── services/                  31 singletons. State lives here, not in views.
 │   ├── IslandService.qml      ** island visibility, view selection, pin, peek, idle **
 │   ├── LauncherService.qml    the omni launcher's mode registry, query, selection, results
+│   ├── EmojiService.qml       emoji, parsed from Unicode's emoji-test.txt (see below)
+│   ├── CalculatorService.qml  arithmetic — a real parser, deliberately not eval()
+│   ├── CommandService.qml     $PATH executables (cached per session) + running commands
+│   ├── WindowsService.qml     open windows from Hyprland, focus-order first
+│   ├── ClipboardService.qml   wl-copy; shared by the emoji and calculator modes
 │   ├── AlertService.qml       alert registry + priority model + lifecycle
 │   ├── TooltipService.qml     the one active tooltip request (one cursor -> one tooltip)
 │   ├── RecorderService.qml    the island's capture session; owns the recording-view rule
@@ -735,6 +740,45 @@ island left sitting open over the app that just started is its own small annoyan
 **Every mode's terminal action must use `finishLauncher()`** — running a shell command, inserting
 an emoji, focusing a window. Entering a mode is navigation and keeps the launcher open; acting on
 a row ends the interaction.
+
+`activateSecondary()` is Shift+Enter and right click. Only shell mode has a genuine second action
+(run in a terminal rather than detached); everywhere else it falls through to the primary action,
+so the modifier never feels dead.
+
+#### The modes
+
+| Mode | Prefix | Rows | Enter | Backed by |
+|---|---|---|---|---|
+| Apps | `/` | desktop entries, prefix matches first | launch | `DesktopEntries` |
+| Actions | `>` | — **not implemented** | — | — |
+| Calculator | `=` | one row: the result, or what is wrong | copy the result | `CalculatorService` |
+| Emoji | `:` | name and group matches | copy the glyph | `EmojiService` |
+| Shell | `$` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
+| Windows | `@` | open windows, most-recently-focused first | focus | `WindowsService` |
+
+Three things about these worth knowing before changing them:
+
+- **The calculator is a tokeniser and a recursive-descent parser, not `eval()`.** The query is
+  arbitrary text from a text field, and `eval` in QML runs it with the calling file's scope — every
+  service singleton, every property, `Qt.exit`. The parser understands numbers and operators and
+  nothing else, so there is no path from the input to the engine. There are tests for exactly this
+  ("the input is data, not code"); keep them if you touch it.
+- **Emoji data is not in this repo.** `modules/quickshell.nix` links `emoji-test.txt` out of the
+  `unicode-emoji` package to `Config.emojiDataPath`, and `EmojiService` parses it on first use.
+  So the names are the official CLDR ones and the set tracks the standard. Skin-tone variants are
+  dropped — five of every gesture, all sharing one name, would fill an eight-row list.
+  **The link only exists after a `nixos-rebuild switch`**; until then the mode says so rather than
+  looking empty (`LauncherService.emptyReason`).
+- **`Hyprland.toplevels` is populated lazily** and is empty until something calls
+  `refreshToplevels()`. `LauncherService.prepareMode()` does that on entering windows mode, and
+  `WindowsService` re-refreshes on the compositor's window events while the mode is showing.
+  A toplevel exposes `title`/`address`/`workspace` but **not** the app class — that is only on
+  `lastIpcObject.class`, which is also where `focusHistoryID` comes from.
+
+`LauncherService.prepareMode()` is the hook for a mode that needs to fetch something on entry. It
+is called from `applyMode()` *and* from `reset()`, because a launcher opened straight into a mode
+never passes through the former. Do not load from inside the `results` binding — that makes a fetch
+a side effect of evaluating a property.
 
 Two consequences worth knowing before touching island focus:
 

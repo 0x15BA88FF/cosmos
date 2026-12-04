@@ -236,6 +236,16 @@ Singleton {
   readonly property int frameBorder: 4
   readonly property color frameColor: "#000"
 
+  // Terminal the launcher's shell mode opens a command in (Shift+Enter).
+  // Matches the `terminal` in files/hyprland/hyprland.lua
+  readonly property string terminal: "ghostty"
+
+  // Unicode's emoji-test.txt, linked here from the `unicode-emoji` package by
+  // modules/quickshell.nix. Absent until the system is rebuilt, which the
+  // launcher's emoji mode says out loud rather than looking broken.
+  readonly property string emojiDataPath:
+      Quickshell.env("HOME") + "/.local/share/cosmos/emoji-test.txt"
+
   // Pinned applications for the applications view, as desktop entry ids
   readonly property var pins: [
     "com.mitchellh.ghostty",

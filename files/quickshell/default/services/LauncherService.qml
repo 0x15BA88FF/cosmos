@@ -57,7 +57,7 @@ Singleton {
             icon: "calculator",
             accent: Config.greenColor,
             hint: "Evaluate an expression",
-            ready: false
+            ready: true
         },
         {
             id: "emoji",
@@ -66,7 +66,7 @@ Singleton {
             icon: "smile",
             accent: Config.pinkColor,
             hint: "Search emoji",
-            ready: false
+            ready: true
         },
         {
             id: "shell",
@@ -75,7 +75,7 @@ Singleton {
             icon: "terminal",
             accent: Config.tealColor,
             hint: "Run a command",
-            ready: false
+            ready: true
         },
         {
             id: "windows",
@@ -84,7 +84,7 @@ Singleton {
             icon: "app-window-mac",
             accent: Config.purpleColor,
             hint: "Switch to a window",
-            ready: false
+            ready: true
         }
     ]
 
@@ -148,6 +148,14 @@ Singleton {
             return root.matchModes(root.query);
         if (root.mode === "apps")
             return root.matchApps(root.query);
+        if (root.mode === "calculator")
+            return root.matchCalculator(root.query);
+        if (root.mode === "emoji")
+            return root.matchEmoji(root.query);
+        if (root.mode === "shell")
+            return root.matchShell(root.query);
+        if (root.mode === "windows")
+            return root.matchWindows(root.query);
 
         // A registered mode with no implementation yet. Empty, and the view
         // says why — see LauncherView's empty state.
@@ -167,6 +175,24 @@ Singleton {
     // built yet", which are the same empty list.
     readonly property bool modeReady: root.mode === root.baseMode
         || (root.activeMode !== null && root.activeMode.ready === true)
+
+    // What to say instead of "no matches" when a mode's list is empty for a
+    // reason of its own. "" means the ordinary wording is right.
+    //
+    // Three different nothings, and conflating them is how an empty list reads
+    // as broken: a mode waiting for input, a mode with nothing to offer, and a
+    // mode whose data is not installed.
+    readonly property string emptyReason: {
+        if (root.mode === "emoji" && EmojiService.unavailable)
+            return "Emoji data missing — rebuild to install it";
+        if (root.mode === "calculator" && root.query === "")
+            return "Type an expression";
+        if (root.mode === "shell" && root.query === "")
+            return "Type a command";
+        if (root.mode === "windows" && root.query === "")
+            return "No other windows open";
+        return "";
+    }
 
     function modeById(id) {
         for (let i = 0; i < root.modes.length; i++) {
@@ -247,6 +273,116 @@ Singleton {
         }));
     }
 
+    // One row: the result, or what is wrong with the expression. The row is
+    // the answer rather than a list of candidates, so the calculator reads as
+    // a readout with the result sitting where the first result always sits.
+    function matchCalculator(query) {
+        if (String(query).trim() === "")
+            return [];
+
+        const outcome = CalculatorService.evaluate(query);
+
+        if (!outcome.ok) {
+            // A half-typed expression is the normal case, not a failure worth
+            // an error row — "2+" is on the way to "2+2"
+            if (outcome.error === "")
+                return [];
+
+            return [{
+                kind: "note",
+                id: "calc-error",
+                label: outcome.error,
+                sublabel: query,
+                icon: "calculator",
+                badge: ""
+            }];
+        }
+
+        return [{
+            kind: "calc",
+            id: "calc",
+            label: outcome.text,
+            sublabel: query + "  ·  Enter copies",
+            icon: "calculator",
+            badge: "",
+            value: outcome.text
+        }];
+    }
+
+    function matchEmoji(query) {
+        return EmojiService.search(query, Config.launcherMaxRows * 3)
+            .map(entry => ({
+                kind: "emoji",
+                id: entry.emoji,
+                label: entry.name,
+                sublabel: entry.keywords,
+                icon: "",
+                badge: "",
+                emoji: entry.emoji
+            }));
+    }
+
+    // The literal command first, then PATH completions. The typed line always
+    // comes first and always runs exactly as written: in a shell box the thing
+    // you typed is the thing you meant, and a completion list that could
+    // reorder under you between reading and pressing Enter would be a way to
+    // run the wrong command.
+    function matchShell(query) {
+        const line = String(query).trim();
+        if (line === "")
+            return [];
+
+        const out = [{
+            kind: "command",
+            id: "run",
+            label: line,
+            sublabel: "Run  ·  Shift+Enter in " + Config.terminal,
+            icon: "terminal",
+            badge: "",
+            command: line
+        }];
+
+        // Completions for a bare word only. Once there is a space the line is
+        // a command with arguments, and completing the whole thing against
+        // executable names would be nonsense.
+        if (line.indexOf(" ") < 0) {
+            const names = CommandService.search(line, Config.launcherMaxRows);
+
+            for (let i = 0; i < names.length; i++) {
+                if (names[i] === line)
+                    continue;
+
+                out.push({
+                    kind: "command",
+                    id: "exec:" + names[i],
+                    label: names[i],
+                    sublabel: "on $PATH",
+                    icon: "terminal",
+                    badge: "",
+                    command: names[i]
+                });
+            }
+        }
+
+        return out;
+    }
+
+    function matchWindows(query) {
+        return WindowsService.search(query, Config.launcherMaxRows * 3)
+            .map(window => ({
+                kind: "window",
+                id: window.address,
+                label: window.title !== "" ? window.title : window.appClass,
+                sublabel: window.workspace !== ""
+                    ? window.appClass + "  ·  workspace " + window.workspace
+                    : window.appClass,
+                icon: "app-window-mac",
+                badge: "",
+                address: window.address,
+                appClass: window.appClass
+            }));
+    }
+
     // ---- editing --------------------------------------------------------
 
     // Everything typed into the field arrives here, which is what makes the
@@ -280,6 +416,26 @@ Singleton {
         root.windowStart = 0;
         root.selectedIndex = root.recallSelection(id);
         root.ensureVisible();
+        root.prepareMode(id);
+    }
+
+    // Modes backed by something outside this service fetch it on entry.
+    //
+    // Called from here *and* from reset(), because a launcher opened straight
+    // into a mode (Super+Space, `launcher mode emoji`) never passes through
+    // applyMode. Deliberately not done from inside the `results` binding,
+    // where a load would be a side effect of evaluating a property.
+    //
+    // All three are idempotent and cheap after the first call: the emoji data
+    // and the PATH scan are cached for the session, and refreshing Hyprland's
+    // toplevels is what keeps the window list honest between opens.
+    function prepareMode(id) {
+        if (id === "emoji")
+            EmojiService.load();
+        else if (id === "shell")
+            CommandService.load();
+        else if (id === "windows")
+            WindowsService.refresh();
     }
 
     // Enter a mode, remembering where we came from so back can retrace it.
@@ -384,28 +540,72 @@ Singleton {
             Math.max(0, Math.min(root.windowStart, root.count - rows));
     }
 
-    // Enter, or a click on a row: enter the mode, or launch the app.
+    // Enter, or a click on a row.
+    //
+    // Entering a mode is navigation and keeps the launcher open. Everything
+    // else is a terminal action: it finishes the launcher, which dismisses the
+    // island outright rather than backing out a level (see
+    // IslandService.finishLauncher). Closing first means the island is already
+    // collapsing while the thing starts, rather than sitting open over it.
     function activate(index) {
         const item = root.results[index ?? root.selectedIndex];
         if (!item)
             return;
 
-        if (item.kind === "mode") {
+        switch (item.kind) {
+        case "mode":
             root.enterMode(item.id, "");
+            return;
+
+        case "app":
+            IslandService.finishLauncher();
+            item.entry.execute();
+            return;
+
+        case "calc":
+            ClipboardService.copy(item.value);
+            IslandService.finishLauncher();
+            return;
+
+        case "emoji":
+            EmojiService.copy(item.emoji);
+            IslandService.finishLauncher();
+            return;
+
+        case "command":
+            IslandService.finishLauncher();
+            CommandService.run(item.command);
+            return;
+
+        case "window":
+            IslandService.finishLauncher();
+            WindowsService.focus(item.address);
+            return;
+
+        // A readout rather than an action — a calculator error, for instance.
+        // Activating it does nothing, deliberately: closing the launcher
+        // because Enter was pressed on an error message would lose the
+        // expression being corrected.
+        case "note":
+            return;
+        }
+    }
+
+    // Shift+Enter, or a right click. Only shell mode has a second thing to do
+    // with a row — run it in a terminal instead of detached — so everywhere
+    // else this is the primary action, which keeps the key from feeling dead.
+    function activateSecondary(index) {
+        const item = root.results[index ?? root.selectedIndex];
+        if (!item)
+            return;
+
+        if (item.kind === "command") {
+            IslandService.finishLauncher();
+            CommandService.runInTerminal(item.command);
             return;
         }
 
-        if (item.kind === "app") {
-            // Dismiss the island outright, not back a level: launching is the
-            // end of the interaction. Every mode's terminal action should use
-            // finishLauncher() for the same reason — entering a mode is
-            // navigation, acting on a row is not.
-            //
-            // Closed first, so the island is already collapsing while the app
-            // starts rather than sitting open over it.
-            IslandService.finishLauncher();
-            item.entry.execute();
-        }
+        root.activate(index);
     }
 
     // Called by IslandService when the launcher opens, so every open starts
@@ -422,6 +622,7 @@ Singleton {
         root.query = "";
         root.selectedIndex = 0;
         root.windowStart = 0;
+        root.prepareMode(root.mode);
     }
 
     // The result list changes under the selection whenever the query does;

@@ -1016,6 +1016,13 @@ PanelWindow {
                 count: LauncherService.count,
                 window: LauncherService.windowStart,
                 modeReady: LauncherService.modeReady,
+                // Why an empty list is empty, which is otherwise the hardest
+                // thing to tell apart from a script
+                emptyReason: LauncherService.emptyReason,
+                emojiLoaded: EmojiService.loaded,
+                emojiCount: EmojiService.entries.length,
+                emojiUnavailable: EmojiService.unavailable,
+                pathExecutables: CommandService.executables.length,
                 inputFocused: launcherView.inputFocused,
                 keyboardActive: island.keyboardActive
             });
