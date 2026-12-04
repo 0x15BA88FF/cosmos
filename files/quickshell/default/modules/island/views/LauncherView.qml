@@ -128,18 +128,22 @@ Item {
     // and close the launcher, which is how most of the notification centre
     // used to close the island (DI-036). Same guard StatusView uses.
     //
-    // Left click is "back" — the mouse equivalent of Escape, same two steps:
-    // unwind the mode trail, and only once that is empty does it leave the
-    // launcher. Right click skips the trail and always closes, for anyone who
-    // just wants out without retracing every mode they walked through.
+    // Left click is "back" — the mouse equivalent of Backspace, and now
+    // literally the same call. It used to reach into LauncherService.goBack()
+    // and stop at the launcher's own root; going through IslandService.back()
+    // instead means the launcher background walks the one island-wide stack:
+    // the mode trail, then out of the launcher, then — if the launcher is what
+    // put the island on screen — off screen. Right click skips the trail and
+    // closes outright, for anyone who just wants out without retracing every
+    // mode they walked through.
     TapHandler {
         acceptedButtons: Qt.LeftButton
         gesturePolicy: TapHandler.ReleaseWithinBounds
 
         onTapped: {
             IslandService.interact();
-            if (!LauncherService.goBack())
-                IslandService.closeLauncher();
+            if (!IslandService.back())
+                IslandService.hide();
         }
     }
 
@@ -456,13 +460,13 @@ Item {
     function handleKey(event) {
         switch (event.key) {
         case Qt.Key_Escape:
-            // Escape is "back", not "close". It only closes once there is
-            // nothing left to go back to — and even then, closing means
-            // handing the pill back to the island when the island was already
-            // up before the launcher opened (see IslandService.closeLauncher).
-            IslandService.interact();
-            if (!LauncherService.goBack())
-                IslandService.closeLauncher();
+            // Escape closes the island outright, from any mode and with
+            // anything typed. It is the same key everywhere in the island —
+            // the launcher does not get its own quieter version of it, which
+            // is what Escape-as-back was: four modes deep meant four presses
+            // to leave, and the key that means "get me out of here" should
+            // not need repeating.
+            IslandService.hide();
             break;
 
         case Qt.Key_Return:
@@ -499,18 +503,23 @@ Item {
             break;
 
         case Qt.Key_Backspace:
-            // Only on an empty field, and only when there is somewhere to go
-            // back to. Anywhere else it is an ordinary backspace, so it must
-            // fall through to the TextInput unaccepted.
-            //
-            // Unlike Escape this stops at the launcher's own root: Backspace
-            // steps back through the modes but never closes the launcher,
-            // because deleting your way out of the thing you are typing in is
-            // not what the key means.
-            if (input.text !== "" || !LauncherService.goBack())
+            // Only on an empty field. With anything typed it is an ordinary
+            // backspace and must fall through to the TextInput unaccepted —
+            // deleting a character is what the key means while there are
+            // characters to delete.
+            if (input.text !== "")
                 return;
 
+            // On an empty field it is the island's back key, and it goes
+            // through IslandService.back() rather than straight to
+            // LauncherService.goBack() so the launcher walks the same stack as
+            // everything else: out through the mode trail, then out of the
+            // launcher, then — if the launcher is what put the island on
+            // screen — off screen. It used to stop dead at the launcher's own
+            // root, which left this the one surface Backspace could not leave.
             IslandService.interact();
+            if (!IslandService.back())
+                IslandService.hide();
             break;
 
         default:

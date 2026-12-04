@@ -20,18 +20,6 @@ Singleton {
     // pill morphs into it and the island stays forced open while shown.
     property bool panelOpen: false
 
-    // Whether the island was already on screen when the centre was opened,
-    // captured at that moment because opening the centre *puts* it on screen
-    // and the answer is gone a line later.
-    //
-    // What it is for: the centre's close button goes back where you came
-    // from. Opened from the island, closing the centre returns you to the
-    // view you left (the island was already there, and it stays). Opened
-    // from a keybind or a script with nothing up, the centre is the only
-    // reason the island is on screen at all — so closing it takes the island
-    // with it rather than leaving a pill behind that you never asked for.
-    property bool islandWasShown: false
-
     // Notification objects currently rendered as toasts, newest first. They
     // stay tracked so a dismissed toast also leaves the panel; a toast that
     // times out is expired so its sender learns it was never seen.
@@ -296,8 +284,10 @@ Singleton {
     }
 
     function openPanel() {
-        // Read before syncVisibility, which is what shows the island
-        root.islandWasShown = IslandService.shown;
+        // Claimed before syncVisibility, which is what shows the island: the
+        // centre is the floor of the back stack when it is the reason the
+        // island is up, and that question cannot be answered once it is.
+        IslandService.claimSpawn("notifications");
         root.panelOpen = true;
         // Fades the stack out first; see toastClear
         toastClear.restart();
@@ -325,24 +315,13 @@ Singleton {
             root.openPanel();
     }
 
-    // Close the centre and go back where you came from: to the island if that
-    // is where the centre was opened from, or off screen entirely if the
-    // centre is what put the island there (see islandWasShown).
-    //
-    // Separate from closePanel(), which is only ever "the centre is no longer
-    // open" and is what Escape and the scroll gesture back out through —
-    // those mean "up one level" and have an island to go up *to* by
-    // definition, since they were performed on one.
-    function dismissPanel() {
-        if (!root.panelOpen)
-            return;
-
-        if (root.islandWasShown)
-            root.closePanel();
-        else
-            // Closes the panel on its way through, via closeSurfaces()
-            IslandService.hide();
-    }
+    // There is deliberately no dismissPanel() any more. "Close the centre,
+    // and take the island with it if the centre is the only reason it is up"
+    // is a back step, and back steps live in exactly one place now —
+    // IslandService.back(), which owns that decision for every surface
+    // through spawnSurface. closePanel() is the plain "the centre is no
+    // longer open" that back() calls once it knows the centre is not the
+    // floor.
 
     // Clear everything except critical notifications; those stay until the
     // user deals with them individually.
@@ -523,14 +502,10 @@ Singleton {
             root.closePanel();
         }
 
-        // What the centre's close button does, which is not the same thing as
-        // `close` above: this one also takes the island with it when the
-        // centre is the only reason it is up. Exposed because the button is
-        // otherwise the only way to reach it, which would leave it
-        // untestable from a script.
-        function dismiss(): void {
-            root.dismissPanel();
-        }
+        // No `dismiss` any more: it existed to drive the centre's close
+        // button from a script, and both the button and the back step behind
+        // it are gone. `quickshell -c default ipc call island back` is the
+        // way in now, and it exercises the same stack the gestures do.
 
         // TEMPORARY PROBE — remove
         function probeFocus(addr: string): void {

@@ -773,12 +773,23 @@ PanelWindow {
             if (!event.isAutoRepeat)
                 secondaryAction(selectedItem);
             break;
-        case Qt.Key_Escape:
+        case Qt.Key_Backspace:
             cancelSelectionPress();
-            // Escape backs out of a submenu or subview one level; on a base
-            // view it closes the island
+            // Backspace is back: one level out of whatever the island is
+            // showing, and a close once there is nothing behind it. The same
+            // call every back gesture makes — a left click on empty island
+            // space (below) and on the dim backdrop (IslandDim).
             if (!IslandService.back())
                 IslandService.hide();
+            break;
+        case Qt.Key_Escape:
+            cancelSelectionPress();
+            // Escape closes, immediately and from any depth. It is no longer
+            // a back key: two keys that both walked the stack, one of which
+            // closed at the bottom and one of which stopped dead there, is
+            // what made leaving the island feel different depending on which
+            // surface you were in and which key you reached for.
+            IslandService.hide();
             break;
         default:
             return;
@@ -955,7 +966,13 @@ PanelWindow {
         function peek(name: string, ms: int): void { IslandService.peek(name, ms); }
         function interact(): void { IslandService.interact(); }
         function cycleScroll(direction: int): void { IslandService.cycleScroll(direction); }
-        function back(): void { IslandService.back(); }
+        // The gesture, not the primitive: back one level, and close once
+        // there is nothing behind the island — so a script, Backspace and a
+        // background click all do the same thing
+        function back(): void {
+            if (!IslandService.back())
+                IslandService.hide();
+        }
         function expandMedia(): void { IslandService.expandMedia(); }
         function collapseMedia(): void { IslandService.collapseMedia(); }
         // The status view is otherwise reachable only by clicking the compact
@@ -1470,12 +1487,13 @@ PanelWindow {
                     return;
                 }
 
-                // Empty space inside the expanded card folds it back to the
-                // pill, like dismissing a popover
-                if (IslandService.mediaExpanded) {
-                    IslandService.collapseMedia();
-                    return;
-                }
+                // The expanded media card used to be special-cased here,
+                // folding back to the pill before the back() call below could
+                // see it. It no longer needs to be: back() handles the card
+                // like every other surface, and going through it is what
+                // gives the card the spawn floor too — clicking away from a
+                // card that *is* the reason the island is up now closes the
+                // island instead of leaving a bare pill behind.
 
                 // Everything that lands here is empty island space: content
                 // inside a view — a notification card, a launcher row, a
@@ -1489,9 +1507,9 @@ PanelWindow {
                 // or notification centre was open silently did nothing —
                 // DI-036 was this same shape of bug, the first time round.
                 //
-                // So empty space is "back", the same single step Escape takes
-                // (see the Key_Escape case above): unwind one level of
-                // IslandService.back()'s own list — which already checks
+                // So empty space is "back", the same single step Backspace
+                // takes (see the Key_Backspace case above): unwind one level
+                // of IslandService.back()'s own list — which already checks
                 // launcherOpen and panelOpen first — and only once that
                 // returns false, meaning there is nothing left to back out
                 // of, does the click close the island outright.

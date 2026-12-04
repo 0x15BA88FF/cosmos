@@ -17,7 +17,8 @@ import "../../config"
 // it with Super+I.
 //
 // Sits one layer below the island (Overlay) and catches clicks on the empty
-// backdrop so they dismiss it.
+// backdrop, which is where the island's pointer navigation lives: left click
+// to go back, right click to close.
 PanelWindow {
     id: dim
 
@@ -91,11 +92,39 @@ PanelWindow {
         Behavior on opacity { NumberAnimation { duration: Config.animationDuration; easing.type: Config.easingStandard } }
         color: Qt.rgba(0, 0, 0, 0.35)
 
-        // Clicking the backdrop dismisses the island
+        // The backdrop is the island's back gesture for the pointer, and the
+        // mouse's counterpart to the two keys: left click is Backspace, right
+        // click is Escape.
+        //
+        // Left click goes back one level — out of a launcher mode, out of an
+        // actions submenu, out of the notification centre — and closes the
+        // island only once there is nothing behind it, exactly as
+        // IslandService.back() defines that for every surface. It is the same
+        // call Backspace makes, so the pointer and the keyboard cannot drift
+        // apart.
+        //
+        // Right click closes outright, however deep you are. Backing out of a
+        // launcher you typed four modes into would otherwise take four clicks
+        // to leave, and "I am done with this" deserves one gesture.
+        //
+        // Why the backdrop and not a button: it is the one target that exists
+        // for every surface, costs no space in a pill that has little, and is
+        // always in the same place — so back does not move around or vanish
+        // depending on what the island morphed into.
         MouseArea {
             anchors.fill: parent
             enabled: dim.active
-            onClicked: IslandService.hide()
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton) {
+                    IslandService.hide();
+                    return;
+                }
+
+                if (!IslandService.back())
+                    IslandService.hide();
+            }
         }
     }
 }

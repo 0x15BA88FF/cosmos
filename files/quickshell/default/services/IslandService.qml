@@ -18,8 +18,9 @@ Singleton {
     // hides normally once the surface goes away.
     property bool forceVisible: false
 
-    // The island is held open: no idle countdown, Escape closes it, and the
-    // backdrop dims once it actually holds the keyboard.
+    // The island is held open: no idle countdown, Escape or a right click on
+    // the backdrop closes it, and the backdrop dims once it actually holds
+    // the keyboard.
     //
     // Reached two ways, and which one matters:
     //
@@ -56,8 +57,10 @@ Singleton {
     property bool trayOpen: false
 
     // The media card is the pill morphed open by clicking the compact media
-    // indicator. It is a state of the pill rather than a cycle view:
-    // scrolling, Escape or a click on empty card space collapses it
+    // indicator. It is a state of the pill rather than a cycle view, so it is
+    // left through the island's back gesture (Backspace, or a left click on
+    // the backdrop) like any other surface — not by scrolling, which only
+    // cycles now, and not by clicking the card itself.
     property bool mediaExpanded: false
 
     // The detailed status view is intentionally not a scroll-cycle view.
@@ -73,14 +76,30 @@ Singleton {
     // LauncherService; this is only which surface the island is showing.
     property bool launcherOpen: false
 
-    // Whether opening the launcher is what put the island on screen.
+    // Which surface the island was *spawned into*: "launcher",
+    // "notifications", "media", "status", or "" when the island was opened as
+    // itself (the notch, Super+I, a peek, a critical window).
     //
-    // It decides what closing the launcher means, and the two cases are
-    // genuinely different: a launcher opened by a keybind over nothing *is*
-    // the island, so leaving it leaves the island; a launcher opened from an
-    // island that was already up is one view of it, so leaving it hands the
-    // pill back rather than taking the island away with it.
-    property bool launcherOpenedIsland: false
+    // This is the floor of the back stack, and it is the one thing that makes
+    // back mean the same thing everywhere. Every surface that morphs the pill
+    // sits one level above whatever was already showing, so backing out of it
+    // returns to that. But a surface that *is* the reason the island is on
+    // screen has nothing behind it, so backing out of it leaves the island.
+    //
+    // One flag answers that for every surface. It used to be asked per
+    // surface and answered slightly differently each time —
+    // `launcherOpenedIsland` here, `NotificationService.islandWasShown`
+    // there, and not at all for the status view or the media card, which
+    // always dropped you onto a cycle view you never asked for.
+    property string spawnSurface: ""
+
+    // Whether a surface has morphed the pill away from the cycle views.
+    //
+    // These are exactly the levels back() retraces, and cycling is not a way
+    // out of any of them — see cycle().
+    readonly property bool morphOpen:
+        root.launcherOpen || root.statusOpen || root.mediaExpanded
+        || NotificationService.panelOpen
 
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
@@ -160,6 +179,22 @@ Singleton {
     // Whether the island was auto-opened on a critical window and is still
     // waiting for it to clear before handing the view back to the user
     property bool criticalOpen: false
+
+    // Record the surface that is putting the island on screen.
+    //
+    // Every open* calls this *before* it shows anything, because the question
+    // is "was the island already up?" and showing it destroys the question. A
+    // surface opened onto an island that was already there claims nothing —
+    // the floor stays wherever it was — which is also what makes re-entering
+    // a surface that is already open harmless.
+    //
+    // Only hide() clears it, so it survives the applyPendingReset() that
+    // show() runs on the way through. Clearing it there instead would wipe
+    // the answer the caller had just recorded.
+    function claimSpawn(name) {
+        if (!root.shown)
+            root.spawnSurface = name;
+    }
 
     // Ambient open: hover, a peek, or a notification surface wanting the
     // island on screen. Not committed, so the idle countdown still runs and
@@ -241,6 +276,9 @@ Singleton {
         shown = false;
         heldOpen = false;
         forceVisible = false;
+        // The next open answers this for itself, and leaving a stale surface
+        // here would give the back stack a floor the user never spawned into
+        spawnSurface = "";
         // Leave hovered to the island's hover handlers: resetting it here
         // while the cursor is still over the island would let the next
         // handler update reopen the island immediately after it closes
@@ -300,6 +338,7 @@ Singleton {
     }
 
     function openStatus() {
+        root.claimSpawn("status");
         if (!root.shown)
             root.show();
         root.statusOpen = true;
@@ -322,11 +361,11 @@ Singleton {
         // another mode while it is already up (the `launcher mode` IPC) must
         // not re-answer it, or a launcher that *did* put the island on screen
         // would start believing it had been opened from one and refuse to take
-        // the island away again on the way out.
+        // the island away again on the way out. claimSpawn() gives that for
+        // free — the island is already shown, so the claim is a no-op.
         //
-        // Read before commit(), which may call show() and make it true.
-        if (!root.launcherOpen)
-            root.launcherOpenedIsland = !root.shown;
+        // Called before commit(), which may call show().
+        root.claimSpawn("launcher");
 
         // Commit first: it may call show(), and show() clears a stale
         // launcherOpen through applyPendingReset(). Setting the flag before
@@ -345,7 +384,7 @@ Singleton {
     }
 
     // Leave the launcher. Where that lands depends on where it came from —
-    // see launcherOpenedIsland.
+    // see spawnSurface.
     function closeLauncher() {
         if (!root.launcherOpen)
             return;
@@ -359,7 +398,7 @@ Singleton {
         // mediaExpanded uses, and for the same reason: clearing it now would
         // swap the default view's indicators in under a pill that is still
         // visibly a launcher.
-        if (root.launcherOpenedIsland) {
+        if (root.spawnSurface === "launcher") {
             hide();
             return;
         }
@@ -377,7 +416,7 @@ Singleton {
     // it, so the island goes away entirely.
     //
     // Deliberately *not* closeLauncher(): this is the one path that ignores
-    // launcherOpenedIsland. Backing out of the launcher returns you to the
+    // spawnSurface. Backing out of the launcher returns you to the
     // island you came from, because you are still using the island; launching
     // something means you are done with it, and leaving the island sitting
     // open over the app that just started would be its own small annoyance.
@@ -400,6 +439,8 @@ Singleton {
     function expandMedia() {
         if (!MediaService.player)
             return;
+
+        root.claimSpawn("media");
 
         if (!root.shown)
             root.show();
@@ -485,22 +526,19 @@ Singleton {
         if (!shown)
             return;
 
-        // The launcher is modal over the views: cycling out of a field you are
-        // typing into is never what was meant
-        if (root.launcherOpen)
+        // Cycling only ever cycles. A morph surface — the launcher, the
+        // notification centre, the media card, the status view — owns the
+        // pill while it is up, and cycling is a gesture of the cycle views
+        // underneath it, so it does nothing here.
+        //
+        // It used to back out of them instead: the media card folded and the
+        // status view closed on the first cycle input. That made one gesture
+        // mean two things depending on what was showing, and it meant a
+        // stray scroll — which a touchpad produces easily — threw away the
+        // surface you were reading. Back is Backspace and a click on the
+        // backdrop, in every surface, and nothing else performs it.
+        if (root.morphOpen)
             return;
-
-        // The expanded media card is a state of the pill, not a cycle view:
-        // the first cycle input folds it back to the compact pill
-        if (root.mediaExpanded) {
-            root.collapseMedia();
-            return;
-        }
-
-        if (root.statusOpen) {
-            root.statusOpen = false;
-            return;
-        }
 
         const current = viewCycleIndex(view);
         root.recordingView = "";
@@ -516,18 +554,8 @@ Singleton {
             return;
 
         // See cycle()
-        if (root.launcherOpen)
+        if (root.morphOpen)
             return;
-
-        if (root.mediaExpanded) {
-            root.collapseMedia();
-            return;
-        }
-
-        if (root.statusOpen) {
-            root.statusOpen = false;
-            return;
-        }
 
         const current = viewCycleIndex(view);
         root.recordingView = "";
@@ -544,48 +572,59 @@ Singleton {
         return "";
     }
 
-    // Back out of the innermost submenu or subview. Returns true when the
-    // island had somewhere to go; false on a base view so the caller can
-    // close the island instead. Scrolling and Escape both use this, so the
-    // submenus no longer need their own back buttons
+    // Back out one level, wherever the island is.
+    //
+    // This is the entire back stack and the only implementation of it.
+    // Backspace, a left click on empty island space, a left click on the dim
+    // backdrop and the `back` IPC all come through here, so no two of them
+    // can disagree about where back goes. Nothing else performs a back: no
+    // surface carries a back button, and cycling does not double as one.
+    //
+    // Returns true when there was a level to leave. Returns false when there
+    // is nothing behind the island any more, which happens two ways — a bare
+    // cycle view with no submenu open, or the surface the island was spawned
+    // into (see spawnSurface). Both mean the same thing to every caller:
+    // close the island. So "back past the beginning" and "close" stay one
+    // decision, made in one place.
     function back() {
-        // The launcher's own levels: back retraces the modes it was entered
-        // through, and once that trail is empty it leaves the launcher —
-        // handing the pill back to the island, or closing, per
-        // closeLauncher(). The keyboard reaches the same two steps through
-        // LauncherView, since the launcher holds its own keys; this is the
-        // path for the IPC `back` and the scroll gesture.
+        // The launcher's own levels first: back retraces the modes it was
+        // entered through, including the ones Tab walked into.
         if (root.launcherOpen) {
             if (LauncherService.goBack()) {
                 root.interact();
                 return true;
             }
 
+            // The trail is empty, so this is a step out of the launcher
+            // itself — and out of the island too, if the launcher is what put
+            // it on screen.
+            if (root.spawnSurface === "launcher")
+                return false;
+
             root.closeLauncher();
             return true;
         }
 
         if (NotificationService.panelOpen) {
-            // The same close the centre's own button performs, so backing out
-            // of it means one thing however you do it: to the island if that
-            // is where the centre was opened from, off screen if the centre
-            // is the only reason the island is up.
-            //
-            // Still `true` either way, deliberately. The contract here is
-            // "there was somewhere to go", and there was — `false` would send
-            // Escape's caller on to hide() an island that dismissPanel() may
-            // have already hidden, and would drop the scroll gesture through
-            // to cycling views underneath a centre that is still open.
-            NotificationService.dismissPanel();
+            if (root.spawnSurface === "notifications")
+                return false;
+
+            NotificationService.closePanel();
             return true;
         }
 
         if (root.mediaExpanded) {
+            if (root.spawnSurface === "media")
+                return false;
+
             root.collapseMedia();
             return true;
         }
 
         if (root.statusOpen) {
+            if (root.spawnSurface === "status")
+                return false;
+
             root.statusOpen = false;
             root.interact();
             return true;
@@ -626,8 +665,8 @@ Singleton {
 
     // Cycle the island's view in a direction: 1 to the next view, -1 to the
     // previous; wheel input is debounced so a single scroll gesture results
-    // in one consistent cycle. Inside a submenu or subview any direction
-    // backs out one level instead
+    // in one consistent cycle. It only ever cycles — backing out belongs to
+    // back() and the two gestures that mean it.
     function cycleScroll(direction) {
         if (!shown)
             return;
@@ -804,8 +843,13 @@ Singleton {
     // Coalesces scroll input into a single action: a scroll gesture can emit
     // several wheel events (flicks, smooth trackpads), and each of those used
     // to count as its own cycle, so the direction is captured once and applied
-    // when the scroll settles. In a submenu or subview any direction backs
-    // out one level; only base views cycle
+    // when the scroll settles.
+    //
+    // One action, and it is always a cycle. This used to try back() first and
+    // only cycle if that found nothing to leave, which is what made scrolling
+    // unpredictable: the same flick cycled a view, folded the media card, or
+    // closed the status view depending on what happened to be open, and on a
+    // touchpad it was easy to do by accident.
     Timer {
         id: scrollDebounce
 
@@ -816,9 +860,6 @@ Singleton {
             root.scrollDirection = 0;
 
             if (direction === 0)
-                return;
-
-            if (root.back())
                 return;
 
             if (direction > 0)
