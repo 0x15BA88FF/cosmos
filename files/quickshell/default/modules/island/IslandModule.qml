@@ -806,7 +806,7 @@ PanelWindow {
             cancelSelectionPress();
             // Backspace is back: one level out of whatever the island is
             // showing, and a close once there is nothing behind it. The
-            // pointer's equivalent is a left click on the dim backdrop, which
+            // pointer's equivalent is a right click on the dim backdrop, which
             // makes this same call — see IslandDim.
             if (!IslandService.back())
                 IslandService.hide();

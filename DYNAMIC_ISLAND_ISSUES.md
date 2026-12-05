@@ -1295,6 +1295,7 @@ conventional arrangement.
 | DI-043 | Notification centre: header, badges, group target, card rhythm | **FIXED** | MEASURED | — |
 | DI-044 | Notification motion: group open, card exit, corner hand-off | **FIXED** | MEASURED | — |
 | DI-045 | Closing the centre left behind an island nobody opened | **FIXED** | MEASURED | — |
+| DI-046 | Clicking a notification did nothing; preview corners were square | **FIXED** | MEASURED | — |
 
 **Open questions**
 
@@ -2521,3 +2522,75 @@ Notifications are untouched by either (`tracked` held at 10 across a dismiss and
 **Generalisation** — "close this" is a question about where the user came from, and that is state
 only the *opening* can record. Any surface that can put its own container on screen has to remember
 whether it did.
+
+### DI-046 — Clicking a notification did nothing, and its preview corners were square
+
+- **Status** `FIXED` (verified 2026-12-03) · **Evidence** `MEASURED` · **Severity** medium (the click
+  did nothing at all) / low (visual)
+- **Reported as** "make clicking an individual notification perform its primary action and also make
+  the images in the notification be a bit rounded."
+
+**The click.** A card body click called `NotificationService.activate()`, which only ever went
+looking for the sender's *window*. The notification's own primary action — the thing the spec says a
+click on a notification is for — was never consulted; it was rendered as one more button in the
+action row, alongside the sender's secondary actions, labelled with whatever string the sender chose
+for a key it expected nobody to render.
+
+The spec gives the primary action the key `default` and says an implementation is free not to display
+it. So `primaryAction()` looks it up, `activate()` invokes it before anything else, and the action
+row filters it out — the whole card body *is* that button now. `invoke()` closes the notification
+unless the sender marked it resident, so nothing needs dismissing afterwards.
+
+Measured, with one notification carrying `default|reply|later`:
+
+```
+probe: {"actions":"default|reply|later","primary":"default","primaryText":"Open"}
+tracked: 1 -> 0          invoke() closed it, as a non-resident notification should be
+```
+
+and with a sender that names no default, `primary: null` and the card stays put. A notification whose
+*only* action is `default` renders no action row at all (measured: no visible `Flow` anywhere in the
+panel, card 404x104 rather than 138).
+
+**The fallback was dead too.** Separately — and this is why clicking a notification had appeared to
+do nothing for anything that does not send a `default` action — the window-focus fallback had been
+broken by a compositor upgrade. Hyprland 0.56 evaluates a dispatch request as **Lua**:
+
+```
+$ hyprctl dispatch 'focuswindow address:0xdeadbeef'
+error: [string "return hl.dispatch(focuswindow address:0xdead..."]:1: ')' expected near 'address'
+  → Note: dispatch in lua is a shorthand for hl.dispatch(...)
+```
+
+`focuswindow` is gone from the dispatcher table as well (`hl.dsp.window` holds `close`, `move`,
+`resize`, … and no `focus`); the dispatcher is `hl.dsp.focus`, and it takes a table:
+
+```
+hl.dsp.focus("address:0x…")          -> hl.focus: expected a table, e.g. { direction = "left" }
+hl.dsp.focus{ window = "address:0x…" } -> accepted
+```
+
+Probed throughout with a made-up address, which answers `hl.focus: window not found` — the call is
+accepted, nothing is focused — and then once against the *already focused* window, which returned no
+error at all and is a no-op by construction. Both checks are side-effect free, which is what made
+this testable without clicking anything.
+
+**The images.** `imageFrame` was a `Rectangle { radius: 8; clip: true }` holding the preview
+`Image`. Qt's `clip` is a **rectangle**: it does not follow a radius. So the frame had soft corners
+and the image squared them straight back off, and the 8px radius had never once been visible. Swapped
+for `ClippingRectangle` (Quickshell.Widgets, shader-based, already the idiom used by the media card's
+artwork disc) with the radius named in `Config.notificationImageRadius`. Measured present in the
+scene as `ClippingRectangle 380x120` wrapping `QQuickImage 380x120`.
+
+The app icon tile needs no equivalent: `AppTile` insets its icon 4px inside a 9px-radius background,
+and at that inset the icon's square corner lands inside the arc. Nothing overlaps, so it does not pay
+for a render pass.
+
+**Also** — the card body now sets `cursorShape: Qt.PointingHandCursor`. It sits above the group's
+catch-all, which already pointed, so the one part of a collapsed stack that read as *not* clickable
+was the card itself.
+
+**Generalisation** — `clip: true` is not "clip to my shape", it is "clip to my bounding box". Any
+rounded container with visual children needs a real mask. And a dispatcher string handed to another
+process is an API call with no compile-time checking: this one had been silently failing on every
+click since the compositor bumped, with the evidence sitting in `quickshell log` the whole time.

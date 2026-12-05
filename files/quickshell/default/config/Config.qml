@@ -235,12 +235,11 @@ Singleton {
   // division rather than as a disabled row
   readonly property int menuSeparatorHeight: 9
 
-  // Width bounds, narrower than the launcher's: a menu is a list of short
-  // commands, and one long entry should not stretch the island into a panel.
-  // Still under IslandModule.maxWidth (640), so the layer surface's own width
-  // never has to change.
-  readonly property int menuMinWidth: 220
-  readonly property int menuMaxWidth: 420
+  // A fixed width, narrower than the launcher's: a menu is a list of short
+  // commands, and long text elides rather than stretching the island into a
+  // panel. Still under IslandModule.maxWidth (640), so the layer surface's own
+  // width never has to change.
+  readonly property int menuWidth: 200
 
   // The tallest the menu can ever get, i.e. a full nine rows. Reserved in the
   // island's window height for the same reason the launcher's maximum is:

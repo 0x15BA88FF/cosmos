@@ -122,8 +122,6 @@ Item {
         // menu never has *fewer* options than the icon it came from.
         const out = [{
             text: "Open",
-            glyph: "zap",
-            icon: "",
             separator: false,
             run: () => entry.execute()
         }];
@@ -137,8 +135,6 @@ Item {
             const action = actions[i];
             out.push({
                 text: String(action.name !== "" ? action.name : action.id),
-                glyph: "",
-                icon: root.themeIcon(action.icon),
                 separator: false,
                 run: () => action.execute()
             });
@@ -155,8 +151,6 @@ Item {
                 // The window's own title, which is what tells two windows of
                 // the same application apart
                 text: String(window.title ?? ""),
-                glyph: "app-window-mac",
-                icon: "",
                 separator: false,
                 run: () => WindowsService.focus(window.address)
             });
@@ -166,22 +160,7 @@ Item {
     }
 
     function appSeparator() {
-        return { text: "", glyph: "", icon: "", separator: true, run: () => {} };
-    }
-
-    // A theme icon name, an absolute path, or "" — resolved the way AppIcon
-    // resolves an entry's icon, because `iconPath(name)` without the check
-    // returns a URL whichever way the lookup went and the image provider then
-    // paints its own broken-image chequerboard. See AppIcon for the full note.
-    function themeIcon(name) {
-        const text = String(name ?? "");
-        if (text === "")
-            return "";
-
-        if (text.startsWith("/"))
-            return "file://" + text;
-
-        return Quickshell.iconPath(text, true);
+        return { text: "", separator: true, run: () => {} };
     }
 
     // ---- the rows, whichever source they came from ----------------------
@@ -248,25 +227,8 @@ Item {
         return root.tray && row ? row.hasChildren === true : false;
     }
 
-    // The entry's own artwork, for the menus and actions that ship it (a
-    // device list, an account list, a browser's private-window action)
-    function rowIcon(row) {
-        if (!row)
-            return "";
-
-        return String((root.tray ? row.icon : row.icon) ?? "");
-    }
-
-    // A glyph from the island's own icon set, for rows that have no artwork
-    // and still want to say what they are
-    function rowGlyph(row) {
-        return !root.tray && row ? String(row.glyph ?? "") : "";
-    }
-
-    // Checkable entries wear their state where the icon would go: a tick for a
-    // checkbox, a filled ring for a radio button, and the empty shapes when
-    // they are off — so a menu of options reads as a set rather than as a list
-    // of identical rows
+    // The state a checkable entry is in. The menu draws no glyphs, so this is
+    // reported over IPC rather than shown on the row.
     function rowState(row) {
         if (!root.tray || !row)
             return "";
@@ -342,58 +304,15 @@ Item {
         return total + (rows.length - 1) * Config.menuRowSpacing;
     }
 
-    // Whether any visible row owns a submenu, i.e. whether the trailing
-    // chevron slot is in use. Reserved for the whole list or for none of it, so
-    // the text column does not change width row by row
-    readonly property bool anySubmenu: {
-        const rows = root.rows;
-        for (let i = 0; i < rows.length; i++) {
-            if (root.rowSubmenu(rows[i]))
-                return true;
-        }
-        return false;
-    }
-
-    readonly property real rowChrome: Config.menuRowInset * 2
-        + Config.menuIconSize + Config.menuRowGap
-        + (root.anySubmenu ? Config.menuIconSize + Config.menuRowGap : 0)
-
-    // Measured with FontMetrics in a plain binding over the *visible* rows, as
-    // the launcher measures its own: at most menuMaxRows string
-    // measurements per rebuild, and reactive, which reading the delegates back
-    // through `repeater.itemAt()` would not be (agent guide §6 pitfall 8).
-    readonly property real rowsWidth: {
-        let widest = 0;
-        const rows = root.rows;
-
-        for (let i = 0; i < rows.length; i++) {
-            const row = rows[i];
-            if (root.isSeparator(row))
-                continue;
-
-            widest = Math.max(widest, labelMetrics.advanceWidth(root.rowText(row)));
-        }
-
-        return widest > 0 ? widest + root.rowChrome : 0;
-    }
-
-    readonly property real headerWidth: Config.menuIndicatorSize
-        + Config.menuRowGap + titleMetrics.advanceWidth(root.title)
-        + Config.menuRowInset
-
-    implicitWidth: Math.max(
-        Config.menuMinWidth - root.horizontalPadding * 2,
-        Math.min(Config.menuMaxWidth - root.horizontalPadding * 2,
-                 Math.max(root.rowsWidth, root.headerWidth)))
+    // Fixed rather than content-sized: the menu should not change width as
+    // rows arrive or as a long entry appears. Text elides to fit.
+    implicitWidth: Config.menuWidth - root.horizontalPadding * 2
 
     implicitHeight: Config.menuHeaderHeight + Config.menuHeaderGap
         + root.listHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
-
-    FontMetrics { id: labelMetrics; font.pixelSize: 13 }
-    FontMetrics { id: titleMetrics; font.pixelSize: 12 }
 
     // ---- whose menu this is ---------------------------------------------
 
@@ -657,9 +576,6 @@ Item {
                 readonly property bool separator: root.isSeparator(slot.modelData)
                 readonly property bool usable:
                     !slot.separator && root.rowEnabled(slot.modelData)
-                readonly property string stateIcon: root.rowState(slot.modelData)
-                readonly property string glyph: root.rowGlyph(slot.modelData)
-                readonly property string artwork: root.rowIcon(slot.modelData)
 
                 width: list.width
                 height: root.entryHeight(slot.modelData)
@@ -704,65 +620,10 @@ Item {
 
                         spacing: Config.menuRowGap
 
-                        Item {
-                            id: iconSlot
-
-                            width: Config.menuIconSize
-                            height: Config.menuIconSize
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            // A Loader rather than a `visible:`-gated Icon,
-                            // for the reason LauncherRow's artwork is one:
-                            // bindings evaluate whether or not the item is
-                            // visible, and Icon resolves its SVG path from
-                            // `name` — so a hidden Icon on every row without
-                            // a glyph would read `icons/.svg` and log a
-                            // failure per row.
-                            //
-                            // Inside it, `color` must be opaque and the
-                            // dimming must go through `opacity`: Icon
-                            // substitutes `color.toString()` into the SVG, and
-                            // a colour carrying alpha stringifies as
-                            // #AARRGGBB, which is not the byte order SVG
-                            // reads. Same note as LauncherRow's icons.
-                            Loader {
-                                id: state
-
-                                anchors.centerIn: parent
-
-                                readonly property string icon:
-                                    slot.stateIcon !== "" ? slot.stateIcon : slot.glyph
-                                readonly property real dim: slot.usable ? 0.9 : 0.35
-
-                                active: state.icon !== ""
-
-                                sourceComponent: Component {
-                                    Icon {
-                                        name: state.icon
-                                        size: 14
-                                        color: Config.foregroundColor
-                                        opacity: state.dim
-                                    }
-                                }
-                            }
-
-                            // Theme icon names and inline pixmaps both arrive
-                            // as a source string Quickshell resolves, so
-                            // IconImage takes it as-is.
-                            IconImage {
-                                anchors.fill: parent
-
-                                visible: !state.active && slot.artwork !== ""
-                                source: slot.artwork
-                                asynchronous: true
-                                opacity: slot.usable ? 1 : 0.35
-                            }
-                        }
-
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
 
-                            width: content.width - iconSlot.width - content.spacing
+                            width: content.width
                                 - (chevron.visible ? chevron.width + content.spacing : 0)
                             text: root.rowText(slot.modelData)
                             font.pixelSize: 13

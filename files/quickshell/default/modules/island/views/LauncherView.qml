@@ -130,9 +130,9 @@ Item {
     //
     // It swallows the click and does nothing with it, deliberately. The
     // background briefly performed back on left click and close on right
-    // click; both moved to the dim backdrop, because this surface is the one
-    // you are typing into and a near-miss beside a row must not throw away
-    // the query.
+    // click; both gestures moved to the dim backdrop (which now uses left to
+    // close and right to go back), because this surface is the one you are
+    // typing into and a near-miss beside a row must not throw away the query.
     TapHandler {
         gesturePolicy: TapHandler.ReleaseWithinBounds
     }
