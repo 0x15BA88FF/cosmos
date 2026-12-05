@@ -251,6 +251,99 @@ Singleton {
       + menuMaxRows * menuRowHeight
       + (menuMaxRows - 1) * menuRowSpacing
 
+  // ---- control centre --------------------------------------------------
+  //
+  // The quick settings panel: a surface inside the island like the launcher
+  // and an icon's menu, entered by clicking the connectivity indicator.
+  //
+  // It is one vertical stack at a fixed content width — a 2x2 grid of
+  // toggles, then the brightness, volume and microphone sliders — and
+  // nothing in it sits on a card. The toggles and the sliders are *on* the
+  // panel, which is why there are no container metrics here: the panel is the
+  // only surface, and a box drawn inside it would be a second one.
+
+  // Fixed, unlike the launcher's and the menu's bounds. Those grow with their
+  // content because their content is text of unknown length; this panel's
+  // content is a grid and three full-width sliders, and a width that moved
+  // with the longest status line would wobble the island every time a device
+  // name or an SSID changed underneath it.
+  readonly property int controlWidth: 300
+  readonly property int controlPadding: 12
+
+  // A panel corner rather than a capsule one, like the launcher and the
+  // notification centre, and the same radius — see IslandModule.panelCorner
+  readonly property int controlRadius: 20
+
+  // Between the toggle grid and the sliders. Larger than the gaps inside
+  // either group, so the two read as two groups.
+  readonly property int controlSectionGap: 10
+
+  // A toggle tile: a round icon button, then the name with its status line
+  // under it. The whole tile is the click target, not just the circle, so its
+  // height is the row's height and not the circle's.
+  readonly property int controlTileHeight: 40
+  readonly property int controlTileGap: 8
+  readonly property int controlTileIconSize: 34
+  readonly property int controlTileGlyphSize: 16
+  readonly property int controlTileTextGap: 9
+
+  // A slider is a bare pill with its icon inside the knob. No label and no
+  // readout: the icon says which slider it is and the fill says where it is,
+  // and a percentage next to a filled bar is the same fact twice.
+  readonly property int controlSliderHeight: 36
+  readonly property int controlSliderSpacing: 8
+
+  // The knob is inset from the pill on every side, so the track still reads
+  // as a track at both ends of its travel
+  readonly property int controlKnobInset: 3
+  readonly property int controlKnobIconSize: 15
+
+  readonly property int controlKnobSize: controlSliderHeight - controlKnobInset * 2
+
+  // How far one wheel notch or one arrow key moves a slider
+  readonly property real controlStep: 0.05
+
+  // A slider's inline device list: the rows that expand *underneath* the
+  // volume or microphone slider and push everything below them down.
+  readonly property int controlMenuGap: 6
+  readonly property int controlMenuRowHeight: 32
+  readonly property int controlMenuRowSpacing: 2
+  readonly property int controlMenuRowRadius: 10
+  readonly property int controlMenuRowInset: 8
+  readonly property int controlMenuRowGap: 9
+
+  // The device glyph sits in a circle, like the tiles' icons, so a row reads
+  // as belonging to the same panel as the controls above it
+  readonly property int controlMenuIconSize: 22
+  readonly property int controlMenuGlyphSize: 13
+
+  // Rows shown at once. Past this the list scrolls rather than growing the
+  // island, on the same reasoning as the launcher's and the menu's row caps —
+  // and it is also what bounds the reservation below. A machine with a dock,
+  // several HDMI outputs and a Bluetooth headset can publish a lot of sinks,
+  // and an uncapped list would eventually make the panel taller than the
+  // height the window reserved and resize the layer surface mid-morph.
+  readonly property int controlMenuMaxRows: 6
+
+  readonly property int controlMenuMaxHeight:
+      controlMenuGap + controlMenuMaxRows * controlMenuRowHeight
+      + (controlMenuMaxRows - 1) * controlMenuRowSpacing
+
+  // The tallest the panel can ever get: both toggle rows, all three sliders,
+  // and a full device list under one of them. Reserved in the island's window
+  // height for the same reason the launcher's and the menu's maximums are —
+  // opening a device list changes the height, and a reservation that tracked
+  // the live one would resize the Wayland surface in the middle of the morph
+  // (DI-003).
+  readonly property int controlContentMaxHeight:
+      controlTileHeight * 2 + controlTileGap
+      + controlSectionGap
+      + controlSliderHeight * 3 + controlSliderSpacing * 2
+      + controlMenuMaxHeight
+
+  readonly property int controlMaxHeight:
+      controlContentMaxHeight + controlPadding * 2
+
   // How many arriving cards the pill stacks at once
   readonly property int notificationMaxToasts: 3
 

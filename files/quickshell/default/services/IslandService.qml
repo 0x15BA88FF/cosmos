@@ -93,6 +93,17 @@ Singleton {
     // It is entered only through the compact system-status indicator.
     property bool statusOpen: false
 
+    // The control centre owns the pill while it is open: quick settings —
+    // radios, airplane mode, and the brightness, volume and microphone
+    // sliders. Like statusOpen it is not a cycle view, and it is entered the
+    // same way: through the compact indicator that summarises it, which for
+    // this surface is the connectivity indicator.
+    //
+    // What is *inside* it — which slider has its device list expanded —
+    // belongs to ControlService; this is only which surface the island is
+    // showing, the same split launcherOpen has with LauncherService.
+    property bool controlOpen: false
+
     // The omni launcher owns the pill while it is open: the island morphs into
     // it and back. Like statusOpen it is not a cycle view — it is entered
     // deliberately (Super tap, Super+Space, the launcher button) and never
@@ -125,7 +136,7 @@ Singleton {
     // out of any of them — see cycle().
     readonly property bool morphOpen:
         root.launcherOpen || root.statusOpen || root.mediaExpanded
-        || root.menuOpen || NotificationService.panelOpen
+        || root.menuOpen || root.controlOpen || NotificationService.panelOpen
 
     // Which submenu the actions view is showing; "" is its main row
     property string actionsSub: ""
@@ -176,6 +187,13 @@ Singleton {
         // launcher, because the launcher cannot be opened from inside a menu.
         if (root.menuOpen)
             return "menu";
+        // The control centre joins the launcher and a menu above a peek, for
+        // the same reason: its sliders are dragged and its device rows are
+        // clicked, so an arriving notification or a workspace switch must not
+        // pull the surface out from under a gesture in progress. It ranks
+        // below a menu only because a menu cannot be opened from inside it.
+        if (root.controlOpen)
+            return "control";
         if (peeked !== "")
             return peeked;
         if (root.statusOpen)
@@ -326,6 +344,9 @@ Singleton {
         menuPath = [];
         actionsSub = "";
         statusOpen = false;
+        // The panel's own state goes with it — including the pending
+        // device-pick close, which would otherwise fire into the next open
+        ControlService.reset();
         NotificationService.closeSurfaces();
 
         // Keep showing the current view while the pill animates out; reset
@@ -361,6 +382,8 @@ Singleton {
             // resetView timer above was about to clear — stopping that timer
             // is what would otherwise leave the flag set into the next open
             root.launcherOpen = false;
+            // And the control centre, for exactly the same reason
+            root.controlOpen = false;
         }
     }
 
@@ -379,6 +402,79 @@ Singleton {
             root.show();
         root.statusOpen = true;
         root.interact();
+    }
+
+    // ---- the control centre ---------------------------------------------
+
+    // Morph the pill into the quick settings panel.
+    //
+    // Committed rather than merely shown, unlike openStatus: the panel is
+    // driven with the pointer *and* the keyboard — arrow keys move its
+    // sliders, Escape leaves it — and an uncommitted island neither holds the
+    // keyboard nor stops its own idle countdown, so a panel left alone for a
+    // moment mid-adjustment would hide itself. `false` because the gesture
+    // that opens it is a click, which is also what grants focus (see
+    // keyboardFirst).
+    function openControl() {
+        root.claimSpawn("control");
+
+        // Commit first: it may call show(), and show() clears a stale
+        // controlOpen through applyPendingReset(). Setting the flag before
+        // that would clear the open we are in the middle of performing — the
+        // same ordering openLauncher() needs.
+        root.commit(false);
+
+        // One surface owns the pill. The control centre is taking it, so
+        // anything else holding it has to let go.
+        root.mediaExpanded = false;
+        root.statusOpen = false;
+        root.launcherOpen = false;
+        root.closeMenu();
+        NotificationService.closeSurfaces();
+
+        ControlService.reset();
+        root.controlOpen = true;
+        root.interact();
+    }
+
+    // Leave the control centre. Where that lands depends on where it came
+    // from — see spawnSurface.
+    function closeControl() {
+        if (!root.controlOpen)
+            return;
+
+        // An expanded device list goes with the panel, and the pending close
+        // timer with it: a pick made just before the panel closed would
+        // otherwise fire into the next time it opens.
+        ControlService.reset();
+
+        // The control centre put the island on screen, so leaving it takes the
+        // island with it.
+        //
+        // controlOpen is deliberately *not* cleared on this path. It stays set
+        // through the close fade so the panel fades out as itself, and
+        // resetView clears it once the animation is over — the same trick
+        // mediaExpanded and launcherOpen use, and for the same reason:
+        // clearing it now would swap the default view's indicators in under a
+        // pill that is still visibly a panel.
+        if (root.spawnSurface === "control") {
+            root.hide();
+            return;
+        }
+
+        // The island was already up. Hand the pill back to the view it was
+        // showing: clearing the flag drops `view` through to views[viewIndex],
+        // which is still where the user left it, and the overlay cross-fades
+        // out exactly as the status view does.
+        root.controlOpen = false;
+        root.interact();
+    }
+
+    function toggleControl() {
+        if (root.controlOpen)
+            root.closeControl();
+        else
+            root.openControl();
     }
 
     // ---- icon menus (tray items and pinned applications) ----------------
@@ -509,6 +605,8 @@ Singleton {
         // else holding it has to let go.
         root.mediaExpanded = false;
         root.statusOpen = false;
+        root.controlOpen = false;
+        ControlService.reset();
         root.closeMenu();
         NotificationService.closeSurfaces();
 
@@ -764,6 +862,23 @@ Singleton {
             return true;
         }
 
+        // The control centre's own level first: an expanded device list is a
+        // step inside the panel, so backing out of it lands on the panel
+        // rather than skipping past it to whatever is behind.
+        if (root.controlOpen) {
+            if (ControlService.menuOpen) {
+                ControlService.closeMenu();
+                root.interact();
+                return true;
+            }
+
+            if (root.spawnSurface === "control")
+                return false;
+
+            root.closeControl();
+            return true;
+        }
+
         // A menu's own levels come before the icon row it sits on: each
         // submenu is a step, and the step out of the root menu lands on the
         // row the icon was clicked in rather than skipping it.
@@ -828,11 +943,11 @@ Singleton {
         if (!views.includes(name))
             return;
 
-        // The launcher and a menu both outrank a peek in the view chain
-        // anyway, so a peek taken while one is open would be invisible — and
-        // then surface the moment it closed, leaving the island on a view the
-        // user never asked for. Drop it instead.
-        if (root.launcherOpen || root.menuOpen)
+        // The launcher, a menu and the control centre all outrank a peek in
+        // the view chain anyway, so a peek taken while one is open would be
+        // invisible — and then surface the moment it closed, leaving the
+        // island on a view the user never asked for. Drop it instead.
+        if (root.launcherOpen || root.menuOpen || root.controlOpen)
             return;
 
         // A peek that auto-shows the island applies the view swap while the
@@ -963,6 +1078,8 @@ Singleton {
             root.mediaExpanded = false;
             // The launcher likewise — see closeLauncher()
             root.launcherOpen = false;
+            // And the control centre — see closeControl()
+            root.controlOpen = false;
         }
     }
 

@@ -10,6 +10,34 @@ Singleton {
 
     readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
 
+    // Whether this machine has a Wi-Fi radio at all, so a control can hide
+    // itself rather than offering a switch that cannot move. Two ways it can
+    // be absent: no Wi-Fi device is present (a desktop on ethernet), or the
+    // radio is hard-blocked by a hardware switch — `wifiHardwareEnabled` is
+    // read-only for exactly that reason, and software cannot bring it back.
+    readonly property bool wifiPresent: Networking.wifiHardwareEnabled
+        && root.wifiDevices.length > 0
+
+    readonly property var wifiDevices: Networking.devices.values.filter(
+        device => device.type === DeviceType.Wifi
+    )
+
+    // Switching the radio is native: `Networking.wifiEnabled` is a writable
+    // property on Quickshell's networking singleton, so this is a property
+    // write and not an `nmcli radio wifi off` subprocess. The read above
+    // additionally ANDs in the hardware block, which is why the setter writes
+    // the underlying property rather than going through it.
+    function setWifiEnabled(on: bool): void {
+        if (!Networking.wifiHardwareEnabled)
+            return;
+
+        Networking.wifiEnabled = on === true;
+    }
+
+    function toggleWifi(): void {
+        root.setWifiEnabled(!root.wifiEnabled);
+    }
+
     // Demo overrides for the connectivity alerts: null means "read the real
     // state". Driven over IPC below so every transition can be walked through
     // without unplugging cables or killing the network
@@ -93,6 +121,12 @@ Singleton {
         }
         return null;
     }
+
+    // The joined network's name, i.e. the SSID. A Wi-Fi `Network`'s `name` is
+    // its SSID, so this is just the active one's — named for what a control
+    // showing it means by it.
+    readonly property string activeSsid: root.activeNetwork
+        ? String(root.activeNetwork.name ?? "") : ""
 
     // NetworkManager's connectivity check is the source of truth for
     // "actually online" vs "connected to a router with no internet":

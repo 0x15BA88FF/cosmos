@@ -43,10 +43,14 @@ RowLayout {
         Layout.leftMargin: root.groupGap
         spacing: 4
 
+        // The compact summary of the radios opens the panel that controls
+        // them, exactly as the status indicator opens the status view and the
+        // media indicator opens the media card: each compact indicator in this
+        // row is the way into its own expanded surface.
         ConnectivityIndicator {
             Layout.alignment: Qt.AlignVCenter
             revealActive: IslandService.shown
-            onClicked: IslandService.interact()
+            onClicked: IslandService.openControl()
         }
 
         NotificationIndicator {
