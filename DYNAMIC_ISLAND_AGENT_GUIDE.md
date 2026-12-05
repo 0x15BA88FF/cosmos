@@ -34,7 +34,7 @@ It lives in one Wayland layer-shell window on the `overlay` layer, plus a second
 |---|---|---|
 | Component | `modules/island/IslandModule.qml` → `pill` | `modules/alerts/AlertStack.qml` |
 | What it is | One pill the user drives: hover to open, cycle views, click controls | Transient OSD/notification cards that appear by themselves and expire |
-| Content | exactly one of: the view conveyor, status, speech, the omni launcher, a tray item's menu, media card, notification centre | a priority-ordered stack of independent cards |
+| Content | exactly one of: the view conveyor, status, speech, the omni launcher, a tray item's menu, the control centre, media card, notification centre | a priority-ordered stack of independent cards |
 | Lifetime | persistent while the island is open | each card has its own timeout and removes itself |
 | Input | hover, click, scroll, keyboard ring | hover (pauses expiry), click/right-click (dismiss), horizontal swipe (fling away) |
 | State owner | `services/IslandService.qml` | `services/AlertService.qml` |
@@ -92,6 +92,9 @@ files/quickshell/default/
 │   ├── TooltipService.qml     the one active tooltip request (one cursor -> one tooltip)
 │   ├── RecorderService.qml    the island's capture session; owns the recording-view rule
 │   ├── TogglesService.qml     night light, always-awake, dark theme, power profile
+│   ├── RadioService.qml       airplane mode + the radio gestures it rules over
+│   ├── ControlService.qml     the control centre's one piece of state: which
+│   │                          slider has its device list expanded
 │   ├── NotificationService.qml  notification server, toasts, panel, DND
 │   ├── SystemStats.qml        system metrics; `active` gated by IslandModule (island open)
 │   └── ...                    Battery, Volume, Network, Bluetooth, Media, Workspaces, ...
@@ -105,7 +108,9 @@ files/quickshell/default/
     │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out),
     │   │                      LauncherView + LauncherRow (the omni launcher),
     │   │                      MenuView (an icon's menu: a tray item's DBus
-    │   │                      menu, or a pinned app's desktop actions)
+    │   │                      menu, or a pinned app's desktop actions),
+    │   │                      ControlView + ControlToggle / ControlSlider /
+    │   │                      ControlDeviceList (the control centre)
     │   └── indicators/        the five compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
@@ -157,7 +162,7 @@ numbers are a guide, not a contract — re-grep if they look stale):
 - **`ViewSlot`** (`:1036`) — an inline `component`. One per view. Declares its metrics contract
   and its two axes (`cycleMember`/`overlayActive`/`shown`); translates by
   `distance * (pillHeight + padding)` only while it is actually riding the conveyor.
-- **`slotLayer`** (`:1349`) — holds the seven `ViewSlot`s. Pinned to `island.pillHeight`, *not*
+- **`slotLayer`** (`:1349`) — holds the eight `ViewSlot`s. Pinned to `island.pillHeight`, *not*
   `anchors.fill`, so its content does not drift when the pill grows past it.
 - **`mediaView` / `notificationView`** — the other two surfaces, `anchors.fill: parent` on the
   pill, permanently instantiated. Each declares a readonly `active` property and binds
@@ -333,7 +338,7 @@ It checks `visible` and **not** `enabled`, deliberately: see §6 pitfall 1.
 
 ### Responding to content changes
 
-Views are never destroyed; all seven `ViewSlot`s plus `MediaView` and `NotificationView` are
+Views are never destroyed; all eight `ViewSlot`s plus `MediaView` and `NotificationView` are
 instantiated at all times — only their visibility changes. "Switching views" moves them, fades them,
 and changes which one is `enabled` and `visible`. Content-driven sizes (the media card) propagate
 up through `implicitHeight` into the pill and, via `maxPillHeight`, into the window height. The
@@ -365,19 +370,20 @@ the pill.
 | `menuKind` | which menu the pill is showing: `"tray"`, `"app"`, or `""` for none |
 | `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
 | `menuPath` | submenu trail inside a tray menu, as `QsMenuHandle`s; `[]` is its root |
+| `controlOpen` | the control centre (quick settings) owns the pill |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
 **The derived view** — one string resolving a priority chain (`IslandService.view`):
 
 ```
-launcherOpen ("launcher")  >  menuOpen ("menu")  >  peeked
+launcherOpen ("launcher")  >  menuOpen ("menu")  >  controlOpen ("control")  >  peeked
   >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
 ```
 
-The launcher and an icon's menu are the two surfaces that outrank a peek, and for the same reason:
-the user is typing into one and clicking down the other, so an arriving notification must not swap
-the surface out mid-gesture. `peek()` drops a peek taken while either is up rather than letting it
-surface later.
+The launcher, an icon's menu and the control centre are the three surfaces that outrank a peek, and
+for the same reason: the user is typing into one, clicking down the second and dragging a slider in
+the third, so an arriving notification must not swap the surface out mid-gesture. `peek()` drops a
+peek taken while any of them is up rather than letting it surface later.
 
 `views` is `["default", "workspaces", "applications", "actions"]`.
 
@@ -839,7 +845,7 @@ early-return while it is open, and both the wheel handler and the empty-space cl
 it the way they treat the notification centre — its background is content, not empty island space.
 
 It is a **panel-shaped** surface, so it shares the notification centre's corner machinery:
-`island.panelShape` is `notificationOpen || launcherOpen || menuOpen`, and `panelCorner` picks
+`island.panelShape` is `notificationOpen || launcherOpen || menuOpen || controlOpen`, and `panelCorner` picks
 whose radius applies. A capsule radius on a 394px-tall pill is an oval.
 
 ### Icon menus are a surface, not a popup
@@ -898,6 +904,97 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
   `entries`, `activate <row>`, `scroll <delta>`, `up`, `close`) — the surface is otherwise
   reachable only by right-clicking an icon, and what an application published is invisible from
   outside.
+
+### The control centre is a surface with an inline menu, not a popup
+
+Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: quick
+settings, as one vertical stack at a fixed content width (`Config.controlWidth`). A 2x2 grid of
+toggles — Wi-Fi, Bluetooth, mic mute, airplane — then the brightness, volume and microphone
+sliders. It is an overlay view like the launcher and an icon's menu, and panel-shaped for the same
+reason.
+
+**Nothing in it sits on a card.** The panel is the only surface, so the tiles and the sliders are
+drawn directly on it. A hover tint is interaction feedback and not a container; the controls have
+nothing behind them at rest.
+
+- **State splits the usual way.** `IslandService.controlOpen` is which surface the island is
+  showing; `ControlService.menu` (`"output"` / `"input"` / `""`) is which slider has its device
+  list expanded. One string, not two booleans, so "only one list open at a time" is true by
+  construction rather than by maintenance.
+- **A slider owns no value.** Each binds to its service and every gesture calls out, so the system
+  stays the single source of truth — a keybind or another application moving a level moves the
+  slider, because there is no local copy to drift. The one exception is documented in
+  `BacklightService`: a request shows immediately and a timer holds the sysfs poll off until
+  `brightnessctl` has applied it, because the poll is on a 200ms tick and the knob would otherwise
+  trail the cursor by one. The hold expires unconditionally, so the device always wins again.
+- **Brightness writes are throttled; volume and mute are not.** Volume is a property write on a
+  bound pipewire node, while every brightness write is a *subprocess* — unthrottled, a drag is ~60
+  process spawns a second. Leading edge plus a trailing write, so the first request goes out at once
+  and the value the drag ended on is the one that lands.
+- **The value mapping is over the usable track** (`width - 2*inset - knobSize`), not the width, so
+  0% and 100% land exactly at the ends. The fill is never narrower than the knob, which is what
+  keeps the icon inside the knob sitting on the filled part at every level.
+- **The device list expands inline and the island's height follows.** This is the part to
+  understand before changing it: `ControlView.implicitHeight` is computed from *state* and is
+  deliberately **not** read back off its own `Column`. It is the pill's layout input, so deriving
+  it from the list's animated height would be DI-004 (a layout input that is a function of an
+  animated value) and the pill's `Behavior on height` would be chasing a moving target. The list's
+  own height animates on the same duration and easing, started by the same state change, so the two
+  run in lockstep — which is what makes the content below push down at exactly the rate the panel
+  grows. `Config.controlMenuMaxRows` caps the list (longer ones scroll) and is what bounds
+  `Config.controlMaxHeight`, the term the window reserves.
+- **The outside click is a geometric test, not a grab race.** The panel's background `TapHandler`
+  takes a passive grab and so fires *alongside* whatever is above it — which is what lets a click
+  on one slider dismiss the other's list. The cost is that it also fires on a tap on a device row,
+  which would close the list on the same frame and throw away the pick delay, so a tap inside the
+  open list is explicitly not an outside click. Written as a bounds test rather than relying on
+  which of a handler and an overlapping `MouseArea` wins, because that is exactly what DI-006 and
+  DI-008 were.
+- **Picking a device waits `ControlService.pickDelay` (180ms) before closing**, so the tick is
+  visibly on the row that was clicked. The timer lives in the service, not the view: a view can be
+  unloaded and a pending close must not be, and `reset()` stops it so a pick made just before the
+  panel closed cannot fire into the next time it opens.
+- **Arrow keys move a focused slider instead of the ring.** A ring target exposing
+  `keyboardAdjust(direction)` is a continuous control, and `IslandModule.adjustSelection()` offers
+  it the key before navigation gets it. Declaring the function is the whole opt-in, in keeping with
+  how the ring already discovers targets. **Tab / Shift+Tab** then move the ring, since all four
+  arrows are taken — free to use, because the only other surface that wants Tab is the launcher,
+  whose text field never reaches `handleKey`.
+- **Escape dismisses an open device list rather than closing the island.** This is the one
+  exception to "Escape closes, immediately and from any depth", and it is narrow on purpose: a list
+  is a *menu*, Escape dismissing the menu you just opened is what the key means wherever menus
+  exist, and the list is content inside a surface rather than a surface, so "any depth" never
+  described it. Backspace reaches the same place through `back()`, so the two keys agree.
+- **Presence and liveness are different questions.** `hasOutput`/`hasInput` ask "is there anything
+  to pick"; `sinkLive`/`sourceLive` ask "can this one be driven". Measured on this machine: the
+  default source is EasyEffects' virtual node, which publishes no audio interface, so `sourceReady`
+  is false while two real microphones sit in the device list. Hiding the control on `sourceReady`
+  would have removed the only way to fix that, since the input list is reached by right-clicking
+  the mic slider. A control whose device cannot report a level dims but stays, and still opens its
+  list.
+- **Airplane mode is `RadioService`'s, and the radios are not.** Wi-Fi belongs to `NetworkService`
+  and the adapter to `BluetoothService`; what `RadioService` owns is the rule about both of them
+  plus the memory of what they were. Which is why a control routes a radio toggle *through* it:
+  "turning a radio on cancels airplane mode" is a property of the gesture, and observing the radios
+  instead cannot work — switching airplane mode off turns a radio on, which would cancel the mode
+  that just ended and discard the restore mid-flight. `RadioService.active` is deliberately not
+  derived from both radios being off, which is what `NetworkService.airplaneMode` already reports
+  for the alerts: a derived flag has no memory, and restoring needs one.
+- **The radios are native writes, with one fallback that had to be measured.**
+  `Networking.wifiEnabled` and `BluetoothAdapter.enabled` are both writable, so neither needs
+  `nmcli` or `bluetoothctl`. But BlueZ cannot power an adapter that rfkill is holding down —
+  measured: `rfkill` reported `Soft blocked: yes`, BlueZ `PowerState: off-blocked`, and the property
+  write was accepted and did nothing. That block is how "turn Bluetooth off" is usually
+  implemented, so an adapter switched off by anything else is likely to be found exactly that way.
+  So `BluetoothService` runs `rfkill unblock` *and waits for it to exit* before the property write
+  (it is a subprocess, so "before" is not the next line), and reverses the order on the way down.
+  Wi-Fi needs none of this: NetworkManager owns rfkill itself.
+- IPC: `island openControl|closeControl|toggleControl` drives the surface; `control
+  menu|toggleMenu|closeMenu|state` drives the inline lists; `control hardware` reports which
+  controls are being offered and why, since each flag comes from a different subsystem (sysfs,
+  pipewire, NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
+  airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
+  whether a restore put back what it should have.
 
 ### Backdrop
 

@@ -1,0 +1,258 @@
+import QtQuick
+
+import "../../common"
+import "../../../config"
+import "../../../services"
+
+// One slider in the control centre: a bare pill with its icon inside the knob.
+//
+// No label, no percentage and no card. The icon says which slider this is and
+// the fill says where it is, so a readout beside a filled bar would be the
+// same fact written twice. The pill *is* the control — there is no container
+// around it, because the panel is the only surface in the control centre.
+//
+// This owns no value. `value` is bound to the service by whoever instantiates
+// it and every gesture here calls out, so the system stays the single source
+// of truth: a keybind, another application or wpctl moving the level moves
+// this slider, because there is no local copy for the two to disagree about.
+Item {
+    id: root
+
+    // Where the control is now, 0..1, as read from the system
+    property real value: 0
+
+    // Icon drawn inside the knob. A caller that wants it to change with the
+    // level (the volume slider's speaker) binds an expression here.
+    property string icon: ""
+
+    // Dim the whole slider: the mic slider does this while the source is
+    // muted, so "this control is not doing anything right now" is visible
+    // without taking the control away.
+    property bool dimmed: false
+
+    // Whether this slider has a device list to offer on a right click.
+    // Brightness does not, so a right click there must do nothing rather than
+    // open an empty list.
+    property bool hasMenu: false
+
+    // Set while this slider's device list is expanded, so the knob can show
+    // that the surface below belongs to it
+    property bool menuOpen: false
+
+    // The value changed and should be written to the system. Emitted on every
+    // step of a drag, not on release: the control centre writes through.
+    signal moved(real value)
+
+    // A right click, for a slider that has a device list
+    signal menuRequested()
+
+    implicitWidth: 100
+    implicitHeight: Config.controlSliderHeight
+
+    opacity: root.dimmed ? 0.45 : 1
+
+    Behavior on opacity {
+        NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
+    }
+
+    // ---- the value <-> position mapping ---------------------------------
+    //
+    // The knob has width, so the distance it can actually travel is the track
+    // minus the knob — not the track. Mapping against the full width instead
+    // is the bug that makes a slider unable to reach either end: 0% would
+    // leave the knob half off the left edge (so it clamps, and the first few
+    // percent of travel do nothing), and 100% would need the knob's centre at
+    // the right edge, which it can never reach.
+    //
+    // So position is measured in knob *left edges* over the usable track, and
+    // 0 and 1 land exactly at the two ends by construction.
+    readonly property real knobSize: Config.controlKnobSize
+    readonly property real usableTrack:
+        Math.max(0, root.width - Config.controlKnobInset * 2 - root.knobSize)
+
+    readonly property real clamped: Math.max(0, Math.min(1, root.value))
+
+    // Where the knob's left edge sits, in this item's coordinates
+    readonly property real knobX:
+        Config.controlKnobInset + root.clamped * root.usableTrack
+
+    // Turn a press/drag x into a value. The grab point is the knob's centre,
+    // so the knob lands under the cursor rather than beside it.
+    function valueAt(x: real): real {
+        if (root.usableTrack <= 0)
+            return 0;
+
+        const left = x - Config.controlKnobInset - root.knobSize / 2;
+        return Math.max(0, Math.min(1, left / root.usableTrack));
+    }
+
+    function apply(x: real): void {
+        root.moved(root.valueAt(x));
+    }
+
+    // Nudge by one step. Shared by the wheel and the arrow keys so the two
+    // cannot drift apart on what a step is.
+    function step(direction: int): void {
+        const next = root.clamped + direction * Config.controlStep;
+        root.moved(Math.max(0, Math.min(1, next)));
+    }
+
+    // ---- the pill --------------------------------------------------------
+
+    Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: Qt.alpha(Config.foregroundColor, 0.15)
+    }
+
+    // The fill. Its right edge is the knob's right edge, never less, so the
+    // knob always sits *on* the filled part and the icon inside it is always
+    // over fill rather than over empty track — which is what keeps a white
+    // glyph legible at 0% as well as at 100%.
+    Rectangle {
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+
+        width: root.knobX + root.knobSize + Config.controlKnobInset
+        height: parent.height
+        radius: height / 2
+        color: Qt.alpha(Config.foregroundColor, 0.32)
+
+        // No Behavior on width: the fill tracks the knob, and the knob tracks
+        // the cursor. Easing it would make a drag feel like it was catching
+        // up with the finger. External changes animate because `value` itself
+        // arrives in steps the service publishes.
+    }
+
+    // The knob, with the icon inside it
+    Rectangle {
+        id: knob
+
+        x: root.knobX
+        anchors.verticalCenter: parent.verticalCenter
+
+        width: root.knobSize
+        height: root.knobSize
+        radius: width / 2
+        color: Config.foregroundColor
+
+        // Grows a touch while the slider is being driven or has its device
+        // list open, so the control says which pill the surface below belongs
+        // to without needing a line drawn between them
+        scale: area.pressed ? 1.08 : root.menuOpen ? 1.04 : 1
+
+        Behavior on scale {
+            NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard }
+        }
+
+        // A Loader rather than a `visible:`-gated Icon: bindings evaluate
+        // whether or not the item is visible, and Icon resolves its SVG path
+        // from `name` — so an empty name would read `icons/.svg` and log a
+        // failure. Same reasoning as MenuView's row icons.
+        Loader {
+            anchors.centerIn: parent
+
+            active: root.icon !== ""
+
+            sourceComponent: Component {
+                Icon {
+                    // The knob is the foreground colour, so its icon has to be
+                    // the background one to be visible at all
+                    name: root.icon
+                    size: Config.controlKnobIconSize
+                    color: Config.backgroundColor
+                }
+            }
+        }
+    }
+
+    // ---- input -----------------------------------------------------------
+    //
+    // One MouseArea over the whole pill: a click anywhere on it sets the
+    // value, and a press becomes a drag. Declared last so it is above the
+    // knob, which is why pressing the knob and pressing the track are the
+    // same gesture.
+    MouseArea {
+        id: area
+
+        anchors.fill: parent
+
+        hoverEnabled: false
+        cursorShape: Qt.PointingHandCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+        // The drag continues outside the pill's bounds: a slider this short is
+        // easy to leave by a few pixels while pulling it to one end, and a
+        // gesture that stopped there would strand the value mid-travel. The
+        // grab is what delivers the moves once the cursor is outside.
+        preventStealing: true
+
+        // The ring traces the pill's own corner rather than guessing a capsule
+        // from its proportions — see IslandModule.selectionRing. It happens to
+        // *be* a capsule, so this agrees with the guess; it is declared so it
+        // stays right if the pill's corner ever stops being half its height.
+        property real keyboardRadius: root.height / 2
+
+        // Arrow keys reach a focused slider through here: IslandModule routes
+        // them to the selected target when it declares this, instead of moving
+        // the ring. Named for the gesture rather than for the key, because the
+        // wheel performs the same one.
+        function keyboardAdjust(direction) {
+            root.step(direction);
+        }
+
+        // Shift+Enter is right click's keyboard parity throughout the island
+        // (IslandModule.secondaryAction calls this), so it opens the device
+        // list exactly as the right button does — one gesture, two inputs.
+        signal rightClicked()
+
+        onRightClicked: {
+            if (root.hasMenu)
+                root.menuRequested();
+        }
+
+        // A MouseArea carries `clicked` by construction, which is what makes
+        // this a keyboard-ring target (see IslandModule.collectKeyboardItems).
+        //
+        // The ring activates a target by calling clicked(null), and Enter on a
+        // slider must not jump the value to wherever the pointer happens to
+        // be sitting — so the null case is ignored on purpose. Adjusting is
+        // the arrow keys' job via keyboardAdjust above, and a slider has no
+        // second action to confirm.
+        onClicked: mouse => {
+            if (!mouse)
+                return;
+
+            if (mouse.button === Qt.RightButton && root.hasMenu)
+                root.menuRequested();
+        }
+
+        onPressed: mouse => {
+            if (mouse.button !== Qt.LeftButton)
+                return;
+
+            IslandService.interact();
+            root.apply(mouse.x);
+        }
+
+        onPositionChanged: mouse => {
+            if (!area.pressed || !(mouse.buttons & Qt.LeftButton))
+                return;
+
+            root.apply(mouse.x);
+        }
+
+        onWheel: wheel => {
+            const dy = wheel.pixelDelta.y !== 0
+                ? wheel.pixelDelta.y : wheel.angleDelta.y;
+            if (dy === 0)
+                return;
+
+            // Consumed deliberately, and it has to be: the island's own wheel
+            // handler sits below the pill and reads anything it is left as a
+            // view cycle (DI-036).
+            IslandService.interact();
+            root.step(dy > 0 ? 1 : -1);
+        }
+    }
+}

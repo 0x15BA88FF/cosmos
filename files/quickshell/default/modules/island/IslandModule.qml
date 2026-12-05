@@ -32,19 +32,22 @@ PanelWindow {
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
         actionsSlot.targetHeight, speechSlot.targetHeight,
-        launcherSlot.targetHeight, menuSlot.targetHeight)
+        launcherSlot.targetHeight, menuSlot.targetHeight,
+        controlSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
         actionsSlot.targetWidth, speechSlot.targetWidth,
-        launcherSlot.targetWidth, menuSlot.targetWidth)
+        launcherSlot.targetWidth, menuSlot.targetWidth,
+        controlSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
         actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding,
-        launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding)
+        launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
+        controlSlot.targetHorizontalPadding)
 
     // Falls back to the compact pill while no slot is active, which happens
     // for a frame during startup and whenever a notification surface owns
@@ -88,10 +91,16 @@ PanelWindow {
     // launcher's is its maximum rather than its current height: walking into a
     // submenu changes the row count, and a reservation that tracked the live
     // height would resize the layer surface in the middle of the morph.
+    // The control centre's term is Config.controlMaxHeight — both toggle rows,
+    // all three sliders and a full device list — and not its current height,
+    // for the same reason the launcher's and the menu's are their maximums:
+    // opening a device list changes the height, and a reservation that tracked
+    // the live one would resize the layer surface in the middle of the morph
+    // (DI-003).
     readonly property real maxPillHeight:
         Math.max(compactPillHeight, statusPillHeight, mediaView.implicitHeight,
                  Config.notificationPanelHeight, Config.launcherMaxHeight,
-                 Config.menuMaxHeight)
+                 Config.menuMaxHeight, Config.controlMaxHeight)
     // NOTE: shadowRoom and statusTooltipRoom are deliberately *not* combined
     // into one reservation any more — see implicitHeight below.
 
@@ -136,22 +145,24 @@ PanelWindow {
     // Whether the pill is currently a *panel* rather than a capsule, i.e.
     // whether it wears a fixed corner radius instead of half its own height.
     //
-    // Three surfaces are panels now: the notification centre, the launcher and
-    // an icon's menu. All are tall enough that a capsule radius (half the
-    // height) would round them into an oval, which is the problem the
-    // cornerMorph machinery below exists to solve — so each joins it rather
-    // than getting its own copy of it.
+    // Four surfaces are panels now: the notification centre, the launcher, an
+    // icon's menu and the control centre. All are tall enough that a capsule
+    // radius (half the height) would round them into an oval, which is the
+    // problem the cornerMorph machinery below exists to solve — so each joins
+    // it rather than getting its own copy of it.
     readonly property bool panelShape:
         island.notificationOpen || IslandService.launcherOpen
-        || IslandService.menuOpen
+        || IslandService.menuOpen || IslandService.controlOpen
 
-    // The corner the current panel wants. All three agree today (20), and they
+    // The corner the current panel wants. All four agree today (20), and they
     // are still read separately: they are different surfaces' metrics and
     // nothing should make one quietly follow another.
     readonly property real panelCorner: island.notificationOpen
         ? Config.notificationRadius
         : IslandService.menuOpen
-            ? Config.menuRadius : Config.launcherRadius
+            ? Config.menuRadius
+            : IslandService.controlOpen
+                ? Config.controlRadius : Config.launcherRadius
 
     // The notification centre lives in the pill (declared later in this
     // file); the id still resolves document-wide, but guard against it being
@@ -477,6 +488,9 @@ PanelWindow {
         // An icon's menu: the ring walks its rows, which are plain
         // MouseAreas like the icons the menu was opened from
         case "menu": return menuView;
+        // The control centre: the ring walks its tiles, its sliders and —
+        // while one is expanded — the rows of its device list
+        case "control": return controlView;
         default: return null;
         }
     }
@@ -526,6 +540,12 @@ PanelWindow {
         if (view === "menu")
             return "menu:" + IslandService.menuKind
                 + ":" + IslandService.menuPath.length;
+        // Expanding a device list adds rows to the middle of the control
+        // centre's ring, so each state is its own list and keys its own
+        // context — closing the list then returns the ring to the slider it
+        // was opened from rather than to the top of the panel
+        if (view === "control")
+            return "control:" + ControlService.menu;
         return view;
     }
 
@@ -608,6 +628,30 @@ PanelWindow {
         layoutTick++;
 
         rememberFocus();
+    }
+
+    // Offer an arrow key to the selected target as a *value change* rather
+    // than as navigation, and report whether it took it.
+    //
+    // A target exposing `keyboardAdjust(direction)` is a continuous control —
+    // the control centre's sliders are the only ones today — and for those the
+    // arrow keys mean "move the value", which is what they mean on a slider
+    // everywhere else. `direction` is +1 for up/right and -1 for down/left;
+    // the control decides what one step is, so the keyboard and the wheel
+    // cannot disagree about it (see ControlSlider.step).
+    //
+    // Declaring the function is the whole opt-in, in keeping with how the ring
+    // already discovers its targets (a `clicked` or `held` function makes an
+    // item a target at all). Nothing else is affected: every other target
+    // simply does not have it, and the arrows keep moving the ring.
+    function adjustSelection(direction) {
+        const item = selectedItem;
+        if (!item || typeof item.keyboardAdjust !== "function")
+            return false;
+
+        IslandService.interact();
+        item.keyboardAdjust(direction);
+        return true;
     }
 
     // Hold-to-confirm buttons expose beginHold/endHold instead of acting on
@@ -751,24 +795,48 @@ PanelWindow {
 
         switch (event.key) {
         case Qt.Key_Left:
-            moveSelection(-1);
+            if (!adjustSelection(-1))
+                moveSelection(-1);
             break;
         case Qt.Key_Right:
+            if (!adjustSelection(1))
+                moveSelection(1);
+            break;
+        // Tab moves the ring while a continuous control holds the arrow keys.
+        //
+        // The control centre's sliders take all four arrows (see
+        // adjustSelection), which leaves nothing to step between its controls
+        // with — so Tab does it there, which is the key that means exactly
+        // that everywhere else. It is free to take: the only other surface
+        // that wants Tab is the launcher, whose text field holds focus and so
+        // never reaches this handler at all.
+        case Qt.Key_Tab:
             moveSelection(1);
             break;
-        // Up/Down cycle views, except on the one ring surface that is a
-        // vertical list: in an icon's menu they are the list. Nothing is lost by
-        // taking them — a surface that owns the pill makes cycling inert
-        // anyway (IslandService.cycle() returns on morphOpen), so these keys
-        // were dead while a menu was up.
+        case Qt.Key_Backtab:
+            moveSelection(-1);
+            break;
+        // Up/Down cycle views, except on the ring surfaces that are vertical
+        // lists: an icon's menu, and the control centre. There they are the
+        // list. Nothing is lost by taking them — a surface that owns the pill
+        // makes cycling inert anyway (IslandService.cycle() returns on
+        // morphOpen), so these keys were already dead while either was up.
+        //
+        // A focused slider claims them first, before either reading: on a
+        // continuous control an arrow key means "move the value", which is
+        // what it means on a slider everywhere else.
         case Qt.Key_Up:
-            if (IslandService.menuOpen)
+            if (adjustSelection(1))
+                break;
+            if (IslandService.menuOpen || IslandService.controlOpen)
                 moveSelection(-1);
             else
                 IslandService.cycleUp();
             break;
         case Qt.Key_Down:
-            if (IslandService.menuOpen)
+            if (adjustSelection(-1))
+                break;
+            if (IslandService.menuOpen || IslandService.controlOpen)
                 moveSelection(1);
             else
                 IslandService.cycle();
@@ -813,11 +881,33 @@ PanelWindow {
             break;
         case Qt.Key_Escape:
             cancelSelectionPress();
-            // Escape closes, immediately and from any depth. It is no longer
-            // a back key: two keys that both walked the stack, one of which
-            // closed at the bottom and one of which stopped dead there, is
-            // what made leaving the island feel different depending on which
-            // surface you were in and which key you reached for.
+            // A control centre device list is the one thing Escape dismisses
+            // instead of closing the island.
+            //
+            // Escape is otherwise a close, immediately and from any depth —
+            // two keys that both walked the stack, one closing at the bottom
+            // and one stopping dead there, is what made leaving the island
+            // feel different depending on which surface you were in and which
+            // key you reached for. That rule stands; this is a deliberate
+            // exception to it, and it is narrow on purpose.
+            //
+            // The reason it has to be one: an inline device list is a *menu*,
+            // and Escape dismissing the menu you just opened — without taking
+            // the panel behind it — is what the key means wherever a menu
+            // exists. The list is also not an island surface. It is content
+            // inside one, so "any depth" never described it; losing the whole
+            // panel to a key that was reaching for the list would be the
+            // surprise here, not the exception.
+            //
+            // Backspace reaches the same place through IslandService.back(),
+            // so the two keys that mean "leave this" agree about where the
+            // list sits in the stack.
+            if (IslandService.controlOpen && ControlService.menuOpen) {
+                ControlService.closeMenu();
+                IslandService.interact();
+                break;
+            }
+
             IslandService.hide();
             break;
         default:
@@ -1009,6 +1099,13 @@ PanelWindow {
         // expandMedia/collapseMedia, which exist for the same reason.
         function openStatus(): void { IslandService.openStatus(); }
         function closeStatus(): void { IslandService.statusOpen = false; }
+        // The control centre, for the same reason: it is otherwise reachable
+        // only by clicking the compact connectivity indicator. The panel's own
+        // internals — which slider has its device list out — are the `control`
+        // target's (see ControlService).
+        function openControl(): void { IslandService.openControl(); }
+        function closeControl(): void { IslandService.closeControl(); }
+        function toggleControl(): void { IslandService.toggleControl(); }
         function mediaDebug(): string {
             return JSON.stringify({
                 expanded: IslandService.mediaExpanded,
@@ -1359,14 +1456,16 @@ PanelWindow {
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
                 actions: actionsSlot.distance, speech: speechSlot.distance,
-                launcher: launcherSlot.distance, menu: menuSlot.distance
+                launcher: launcherSlot.distance, menu: menuSlot.distance,
+                control: controlSlot.distance
             },
             slotShown: {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
                 actions: actionsSlot.shown, speech: speechSlot.shown,
-                launcher: launcherSlot.shown, menu: menuSlot.shown
+                launcher: launcherSlot.shown, menu: menuSlot.shown,
+                control: controlSlot.shown
             },
             activeSlot: {
                 width: island.activeSlotWidth,
@@ -1592,6 +1691,29 @@ PanelWindow {
         function onRowsChanged() {
             if (island.keyboardActive)
                 island.refreshSelection(false);
+        }
+    }
+
+    // The control centre's ring changes the same way, and needs the same
+    // treatment: expanding a device list adds its rows to the middle of the
+    // ring, collapsing one takes them away, and a device appearing or going
+    // away rebuilds the Repeater and destroys the row items the ring is
+    // holding (see ControlView.ringContents).
+    //
+    // Both passes, unlike the menu's: a collapsing list animates out over
+    // durationStandard and its rows are still `visible` for that long, so the
+    // immediate refresh can still collect rows that are on their way out and
+    // selectionSettle is what finally drops them. `false` keeps the index, so
+    // a hotplug that does not change the row count leaves the ring where the
+    // user put it.
+    Connections {
+        target: controlView
+
+        function onRingContentsChanged() {
+            if (island.keyboardActive)
+                island.refreshSelection(false);
+
+            selectionSettle.restart();
         }
     }
 
@@ -1861,8 +1983,12 @@ PanelWindow {
         // An icon's menu joins the launcher above the peek, matching the view
         // chain in IslandService: it is a surface the user is clicking through
         // and a peek must not take it away mid-gesture.
+        // The control centre joins them above the peek on the same reasoning:
+        // its sliders are dragged and its rows clicked, so a peek must not
+        // take it away mid-gesture.
         readonly property bool overlayActive: IslandService.launcherOpen
             || IslandService.menuOpen
+            || IslandService.controlOpen
             || (IslandService.peeked === ""
                 && (IslandService.statusOpen
                     || IslandService.heldOpen
@@ -2368,6 +2494,31 @@ PanelWindow {
 
                 MenuView {
                     id: menuView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // The control centre: quick settings — the radios, airplane mode,
+            // and the brightness, volume and microphone sliders. An overlay
+            // like the launcher and a menu, out of the scroll cycle: entered
+            // by clicking the connectivity indicator, left through the
+            // island's back gesture.
+            //
+            // It declares all three metrics, so the pill takes its size and
+            // padding from the panel itself and the panel needs no special
+            // case for it (DI-017). Its content height changes when a slider's
+            // device list expands — inside height the window already reserved,
+            // see maxPillHeight.
+            ViewSlot {
+                id: controlSlot
+                viewName: "control"
+                implicitWidth: controlView.implicitWidth
+                contentHeight: controlView.implicitHeight
+                horizontalPadding: controlView.horizontalPadding
+                verticalPadding: controlView.verticalPadding
+
+                ControlView {
+                    id: controlView
                     anchors.centerIn: parent
                 }
             }
