@@ -33,3 +33,9 @@ singleton RadioService 1.0 RadioService.qml
 singleton ControlService 1.0 ControlService.qml
 singleton TooltipService 1.0 TooltipService.qml
 singleton RecorderService 1.0 RecorderService.qml
+singleton ToolsService 1.0 ToolsService.qml
+singleton ThemeService 1.0 ThemeService.qml
+singleton TailscaleService 1.0 TailscaleService.qml
+singleton ActionsCatalog 1.0 ActionsCatalog.qml
+singleton ActionsService 1.0 ActionsService.qml
+IslandAction 1.0 IslandAction.qml

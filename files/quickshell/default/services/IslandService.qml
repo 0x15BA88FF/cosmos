@@ -138,8 +138,15 @@ Singleton {
         root.launcherOpen || root.statusOpen || root.mediaExpanded
         || root.menuOpen || root.controlOpen || NotificationService.panelOpen
 
-    // Which submenu the actions view is showing; "" is its main row
-    property string actionsSub: ""
+    // Where the actions view is in the action tree: one node id per level
+    // entered, outermost first. Empty is its main row.
+    //
+    // It used to be a single string naming the open submenu, which could only
+    // describe one level — so "capture" and the "video" row inside it were
+    // siblings in the same flat namespace, and getting back out of one needed a
+    // hand-written parent map (`parentSub`). A path says where it is, so back
+    // is a pop and nothing has to be told what hangs off what.
+    property var actionsPath: []
 
     // The view the island defaults to while a recording session runs
     // ("video" or "audio"): the whole island shows the recording submenu
@@ -342,7 +349,7 @@ Singleton {
         menuKind = "";
         menuTarget = null;
         menuPath = [];
-        actionsSub = "";
+        actionsPath = [];
         statusOpen = false;
         // The panel's own state goes with it — including the pending
         // device-pick close, which would otherwise fire into the next open
@@ -798,10 +805,48 @@ Singleton {
 
     // Parent of an actions submenu; "" is the main row. Screenshot and
     // video live one level under capture
-    function parentSub(sub) {
-        if (sub === "screenshot" || sub === "video")
-            return "capture";
-        return "";
+    // ---- the actions tree ------------------------------------------------
+
+    // Descend into a submenu. The whole path is taken from the id rather than
+    // pushed onto what is already there, so entering "capture.video" from a
+    // keybind lands with "capture" underneath it and backs out the way a click
+    // would have come in.
+    function enterActions(actionId) {
+        root.actionsPath = ActionsService.pathTo(actionId);
+        root.interact();
+    }
+
+    // One level out. Returns false at the main row, which is what tells back()
+    // there is nothing left here to leave.
+    function leaveActions() {
+        if (root.actionsPath.length === 0)
+            return false;
+
+        root.actionsPath = root.actionsPath.slice(0, -1);
+        root.interact();
+        return true;
+    }
+
+    function resetActions() {
+        root.actionsPath = [];
+    }
+
+    // Open the island on the actions view, at a submenu. The IPC's way in, and
+    // the shape a keybind onto one group of actions wants: `ipc call actions
+    // open capture.video`.
+    function openActionsView(actionId) {
+        root.claimSpawn("actions");
+
+        const at = root.views.indexOf("actions");
+        if (at >= 0)
+            root.viewIndex = at;
+
+        root.actionsPath = ActionsService.pathTo(actionId);
+
+        if (!root.shown)
+            root.show();
+
+        root.interact();
     }
 
     // Back out one level, wherever the island is.
@@ -908,17 +953,18 @@ Singleton {
         // returns to the row it was opened from and leaves the recording
         // running so it can still be stopped from there
         if (root.recordingView !== "") {
-            root.actionsSub = root.parentSub(root.recordingView);
+            // Land on the row the recording was started from — the ancestors
+            // of its own node, so the stop button is one step away rather than
+            // back at the top of the tree.
+            root.actionsPath = ActionsService.ancestors(
+                ActionsService.recordingNode(root.recordingView));
             root.recordingView = "";
             root.interact();
             return true;
         }
 
-        if (root.actionsSub !== "") {
-            root.actionsSub = root.parentSub(root.actionsSub);
-            root.interact();
+        if (root.leaveActions())
             return true;
-        }
 
         return false;
     }

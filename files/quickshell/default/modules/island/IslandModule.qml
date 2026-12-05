@@ -528,8 +528,11 @@ PanelWindow {
     // main row). Focus memory is kept per key so back-navigation into a parent
     // context resumes that context's own remembered button
     function keyboardContext(): string {
-        if (view === "actions")
-            return "actions" + (IslandService.actionsSub !== "" ? ":" + IslandService.actionsSub : "");
+        if (view === "actions") {
+            const path = IslandService.actionsPath;
+            return "actions"
+                + (path.length > 0 ? ":" + path[path.length - 1] : "");
+        }
         // The recording submenus stand in for the actions view while a
         // session runs, so they key their own context
         if (view === "video" || view === "audio")
@@ -1615,9 +1618,12 @@ PanelWindow {
             });
         }
 
-        function onActionsSubChanged() {
-            // Let the submenu's visibility bindings settle first, otherwise
-            // the walk still sees the old row
+        function onActionsPathChanged() {
+            // Let the row rebuild first, otherwise the walk still sees the
+            // level that was open: the actions row is a Repeater over the
+            // catalogue now, so a path change destroys one set of buttons and
+            // builds another rather than flipping `visible` on rows that were
+            // all already there.
             selectionSettle.restart();
 
             Qt.callLater(function() {

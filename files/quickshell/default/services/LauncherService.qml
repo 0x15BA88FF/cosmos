@@ -48,7 +48,7 @@ Singleton {
             icon: "zap",
             accent: Config.amberColor,
             hint: "Run a shell action",
-            ready: false
+            ready: true
         },
         {
             id: "calculator",
@@ -159,6 +159,8 @@ Singleton {
             return root.matchModes(root.query);
         if (root.mode === "apps")
             return root.matchApps(root.query);
+        if (root.mode === "actions")
+            return root.matchActions(root.query);
         if (root.mode === "calculator")
             return root.matchCalculator(root.query);
         if (root.mode === "emoji")
@@ -300,6 +302,37 @@ Singleton {
             icon: "",
             badge: "",
             entry: entry
+        }));
+    }
+
+    // Everything in the action catalogue, searchable. This mode was declared
+    // in the registry above long before it could do anything — it is the
+    // second consumer that made a catalogue worth having, rather than thirty
+    // buttons written out in the island's actions view.
+    //
+    // The island presents the same actions as a tree because that is how a row
+    // of 24px circles has to present them; typing wants them flat, so the
+    // group each one came from becomes part of the row's subtitle instead of
+    // part of its position. Neither view owns the actions.
+    function matchActions(query) {
+        return ActionsService.match(query).map(action => ({
+            kind: "action",
+            id: action.actionId,
+            label: action.label,
+
+            // The group, the hint, and whether it can run at all. The "not
+            // available" suffix is the same wording the base view uses for a
+            // mode that is not built yet, for the same reason: an action that
+            // is listed and does nothing when activated is worse than one that
+            // says so before being picked.
+            sublabel: [
+                action.group,
+                action.hint,
+                action.ready ? "" : "not available"
+            ].filter(part => part !== "").join(" · "),
+
+            icon: action.icon,
+            badge: ""
         }));
     }
 
@@ -624,6 +657,21 @@ Singleton {
         case "command":
             IslandService.finishLauncher();
             CommandService.run(item.command);
+            return;
+
+        // An action from the catalogue. Closing first, like every other
+        // terminal row: several actions put something else on screen — the
+        // region picker, the colour picker, hyprlock — and the launcher must
+        // not still be sitting over them.
+        //
+        // `run` declines an action that is not ready rather than doing half of
+        // it, so a row listed as unavailable closes nothing and changes
+        // nothing.
+        case "action":
+            if (!ActionsService.run(item.id))
+                return;
+
+            IslandService.finishLauncher();
             return;
 
         case "window":

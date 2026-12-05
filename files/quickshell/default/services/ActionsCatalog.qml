@@ -1,0 +1,598 @@
+pragma Singleton
+
+import Quickshell
+import QtQuick
+
+import "../config"
+
+// Every action the shell offers, as one tree.
+//
+// **This is the file you edit to add an action.** A node here shows up in the
+// island's actions row, in the launcher's actions mode and on the `actions` IPC
+// at once, because all three read this tree rather than listing actions of
+// their own. Nothing else in the shell names an individual action.
+//
+// It used to be three dozen hand-written buttons in ActionsView, each repeating
+// `IslandService.interact()`, each submenu a `Row` with a `visible:` gate, and
+// the whole set reachable from exactly one place. The reason to pull it apart
+// was not the duplication — RULES.md L1 is explicit that deduplication is not a
+// goal — it was that a second consumer already existed: LauncherService has
+// declared an `actions` mode since before any of this, and had no catalogue to
+// fill it from.
+//
+// Three rules keep this file honest:
+//
+//  1. **No state.** A node describes an action and calls a service. The state a
+//     toggle reads belongs to the service that owns the thing being toggled
+//     (R-E1), so reloading this file loses nothing.
+//  2. **No navigation.** Descending into a submenu, calling `interact()`, and
+//     remembering where you are belong to ActionsService and the row that draws
+//     it. A node does not know it is on screen.
+//  3. **Say when something cannot work.** `ready: false` draws an action dim
+//     and swallows its click. A button that looks live and silently does
+//     nothing is the thing this whole change set is against, and most of what
+//     was wrong with the old row.
+Singleton {
+    id: root
+
+    // The main row. Its children are what the island shows when no submenu is
+    // open; everything else hangs off them.
+    readonly property IslandAction tree: mainRow
+
+    IslandAction {
+        id: mainRow
+
+        // The root is not addressable: "" is the empty navigation path, which
+        // already means "the main row".
+        actionId: ""
+        kind: "submenu"
+        label: "Actions"
+
+        // ---- groups ------------------------------------------------------
+
+        IslandAction {
+            actionId: "power"
+            kind: "submenu"
+            icon: "power"
+            label: "Power"
+            hint: "Lock, suspend, reboot, shut down"
+
+            IslandAction {
+                actionId: "power.lock"
+                icon: "lock"
+                label: "Lock"
+                hint: "Lock the session with hyprlock"
+                ready: ToolsService.has("hyprlock")
+
+                // The same command the compositor's own idle and sleep hooks
+                // use (modules/hyprland.nix), including the guard: hyprlock
+                // started twice leaves a second locker stacked on the first.
+                onTriggered: CommandService.run("pidof hyprlock || hyprlock")
+            }
+
+            IslandAction {
+                actionId: "power.suspend"
+                icon: "pause"
+                label: "Suspend"
+                hint: "Sleep to RAM"
+
+                onTriggered: CommandService.run("systemctl suspend")
+            }
+
+            // Logging out, hibernating, rebooting and shutting down all throw
+            // away unsaved work, so each is a press-and-hold rather than a
+            // click. The hold is the confirmation; there is no dialog.
+            IslandAction {
+                actionId: "power.logout"
+                kind: "confirm"
+                icon: "log-out"
+                label: "Log out"
+                hint: "End the Hyprland session"
+
+                onTriggered: CommandService.run("hyprctl dispatch exit")
+            }
+
+            IslandAction {
+                actionId: "power.hibernate"
+                kind: "confirm"
+                icon: "monitor-pause"
+                label: "Hibernate"
+
+                // Honest caveat: this machine's only swap is zram
+                // (modules/power.nix), and hibernation needs somewhere
+                // persistent to write the image — systemd will refuse. Left
+                // enabled rather than dimmed because the answer belongs to the
+                // host's disk layout, not to the shell, and a host with real
+                // swap would need nothing changed here.
+                onTriggered: CommandService.run("systemctl hibernate")
+            }
+
+            IslandAction {
+                actionId: "power.reboot"
+                kind: "confirm"
+                icon: "rotate-ccw"
+                label: "Reboot"
+
+                onTriggered: CommandService.run("systemctl reboot")
+            }
+
+            IslandAction {
+                actionId: "power.shutdown"
+                kind: "confirm"
+                icon: "power"
+                label: "Shut down"
+
+                onTriggered: CommandService.run("systemctl poweroff")
+            }
+        }
+
+        IslandAction {
+            actionId: "capture"
+            kind: "submenu"
+            icon: "camera"
+            label: "Capture"
+            hint: "Screenshots, recordings, colour picker"
+
+            IslandAction {
+                actionId: "capture.screenshot"
+                kind: "submenu"
+                icon: "camera"
+                label: "Screenshot"
+
+                IslandAction {
+                    actionId: "capture.screenshot.region"
+                    icon: "crop"
+                    label: "Screenshot region"
+                    hint: "Pick an area with slurp"
+                    ready: ToolsService.has("grim") && ToolsService.has("slurp")
+
+                    onTriggered: RecorderService.takeScreenshot("region")
+                }
+
+                IslandAction {
+                    actionId: "capture.screenshot.fullscreen"
+                    icon: "fullscreen"
+                    label: "Screenshot fullscreen"
+                    ready: ToolsService.has("grim")
+
+                    onTriggered: RecorderService.takeScreenshot("fullscreen")
+                }
+
+                IslandAction {
+                    actionId: "capture.screenshot.window"
+                    icon: "app-window-mac"
+                    label: "Screenshot window"
+                    hint: "The focused window only"
+                    ready: ToolsService.has("grim")
+
+                    onTriggered: RecorderService.takeScreenshot("window")
+                }
+
+                IslandAction {
+                    actionId: "capture.screenshot.delay"
+                    kind: "cycle"
+                    label: "Screenshot timer"
+                    values: [0, 3, 5, 10]
+                    value: RecorderService.screenshotDelay
+                    valueText: seconds => seconds > 0 ? seconds + "s" : "off"
+                    tooltip: RecorderService.screenshotDelay > 0
+                        ? "Timer: " + RecorderService.screenshotDelay + "s"
+                        : "Timer: off"
+
+                    onCycled: seconds => RecorderService.screenshotDelay = seconds
+                }
+            }
+
+            IslandAction {
+                actionId: "capture.video"
+                kind: "submenu"
+                icon: "video"
+                label: "Screen recording"
+
+                // A button rather than a toggle: a running recording is a red
+                // square, which is what a stop button looks like everywhere
+                // else, and not a lit video glyph.
+                IslandAction {
+                    actionId: "capture.video.record"
+                    icon: "video"
+                    activeIcon: "square"
+                    accentColor: Config.dangerColor
+                    active: RecorderService.screenRecording
+                    label: "Screen recording"
+                    hint: "Record the screen with wf-recorder"
+                    tooltip: RecorderService.screenRecording
+                        ? "Stop recording" : "Start recording"
+                    ready: ToolsService.has("wf-recorder")
+
+                    onTriggered: RecorderService.toggleVideo()
+                }
+
+                IslandAction {
+                    actionId: "capture.video.region"
+                    kind: "toggle"
+                    icon: "crop"
+                    label: "Record region"
+                    active: RecorderService.videoMode === "region"
+
+                    onTriggered: RecorderService.videoMode = "region"
+                }
+
+                IslandAction {
+                    actionId: "capture.video.fullscreen"
+                    kind: "toggle"
+                    icon: "fullscreen"
+                    label: "Record fullscreen"
+                    active: RecorderService.videoMode === "fullscreen"
+
+                    onTriggered: RecorderService.videoMode = "fullscreen"
+                }
+
+                IslandAction {
+                    actionId: "capture.video.window"
+                    kind: "toggle"
+                    icon: "app-window-mac"
+                    label: "Record window"
+                    active: RecorderService.videoMode === "window"
+
+                    onTriggered: RecorderService.videoMode = "window"
+                }
+
+                IslandAction {
+                    actionId: "capture.video.delay"
+                    kind: "cycle"
+                    label: "Recording timer"
+                    values: [0, 3, 5, 10]
+                    value: RecorderService.videoDelay
+                    valueText: seconds => seconds > 0 ? seconds + "s" : "off"
+                    tooltip: RecorderService.videoDelay > 0
+                        ? "Timer: " + RecorderService.videoDelay + "s"
+                        : "Timer: off"
+
+                    onCycled: seconds => RecorderService.videoDelay = seconds
+                }
+
+                IslandAction {
+                    actionId: "capture.video.mic"
+                    kind: "toggle"
+                    icon: "mic"
+                    label: "Record microphone"
+                    active: RecorderService.videoMic
+
+                    onTriggered: RecorderService.videoMic = !RecorderService.videoMic
+                }
+
+                // Reuses the camera glyph until a webcam icon exists. Dim
+                // because nothing consumes the flag: wf-recorder captures one
+                // source, so an overlay needs a second capture composited in,
+                // which does not exist yet.
+                IslandAction {
+                    actionId: "capture.video.camera"
+                    kind: "toggle"
+                    icon: "camera"
+                    label: "Record webcam"
+                    active: RecorderService.videoCam
+                    ready: false
+
+                    onTriggered: RecorderService.videoCam = !RecorderService.videoCam
+                }
+            }
+
+            IslandAction {
+                actionId: "capture.picker"
+                icon: "pipette"
+                label: "Colour picker"
+                hint: "Pick a colour to the clipboard"
+                ready: ToolsService.has("hyprpicker")
+
+                // -a puts the value straight on the clipboard, which is the
+                // only reason to pick a colour off the screen.
+                onTriggered: CommandService.run("hyprpicker -a")
+            }
+        }
+
+        IslandAction {
+            actionId: "audio"
+            kind: "submenu"
+            icon: "mic"
+            label: "Audio recording"
+            hint: "Record from the default input"
+
+            IslandAction {
+                actionId: "audio.start"
+                icon: "mic"
+                label: "Start recording"
+                hint: "Record audio to ~/Recordings"
+                shown: !RecorderService.audioRecording
+                ready: ToolsService.has("pw-record")
+
+                onTriggered: RecorderService.startAudio()
+            }
+
+            IslandAction {
+                actionId: "audio.stop"
+                icon: "square"
+                accentColor: Config.dangerColor
+                active: true
+                label: "Stop recording"
+                shown: RecorderService.audioRecording
+
+                onTriggered: RecorderService.stopAudio()
+            }
+
+            IslandAction {
+                actionId: "audio.pause"
+                kind: "toggle"
+                icon: "pause"
+                label: "Pause recording"
+                tooltip: RecorderService.audioPaused
+                    ? "Resume recording" : "Pause recording"
+                active: RecorderService.audioPaused
+                shown: RecorderService.audioRecording
+
+                onTriggered: RecorderService.toggleAudioPaused()
+            }
+        }
+
+        // Speech to text: one button that starts a session and stops the one
+        // running. The transcript is shown on the island's own speech view,
+        // which the session holds open.
+        IslandAction {
+            actionId: "speech"
+            icon: "speech"
+            activeIcon: "square"
+            label: "Speech to text"
+            hint: "Dictate into the focused window"
+            active: IslandService.heldOpen
+            tooltip: IslandService.heldOpen
+                ? "Stop speech to text" : "Speech to text"
+
+            onTriggered: {
+                if (IslandService.heldOpen)
+                    IslandService.stopSpeech();
+                else
+                    IslandService.startSpeech();
+            }
+        }
+
+        // Dim: there is no picker. Wallpaper.qml reads one path from Config, so
+        // changing it means a picker surface and somewhere mutable to write the
+        // choice — neither of which exists, and F3 says a linked file is
+        // read-only.
+        IslandAction {
+            actionId: "wallpaper"
+            icon: "image"
+            label: "Wallpaper"
+            ready: false
+        }
+
+        IslandAction {
+            actionId: "performance"
+            kind: "submenu"
+            icon: "zap"
+            label: "Performance mode"
+            hint: "Power saver, balanced, performance"
+
+            // Names the mode that is active, not the submenu it opens — the
+            // tooltip is the only place the current profile shows while the
+            // row is closed.
+            tooltip: "Performance mode: " + TogglesService.powerProfileName
+
+            IslandAction {
+                actionId: "performance.savings"
+                kind: "toggle"
+                icon: "leaf"
+                label: "Power saver"
+                active: TogglesService.powerProfile === "savings"
+
+                onTriggered: TogglesService.setPowerProfile("savings")
+            }
+
+            IslandAction {
+                actionId: "performance.balanced"
+                kind: "toggle"
+                icon: "scale"
+                label: "Balanced"
+                active: TogglesService.powerProfile === "balanced"
+
+                onTriggered: TogglesService.setPowerProfile("balanced")
+            }
+
+            IslandAction {
+                actionId: "performance.performance"
+                kind: "toggle"
+                icon: "zap"
+                label: "Performance"
+                active: TogglesService.powerProfile === "performance"
+
+                // Dimmed rather than hidden when the firmware offers no
+                // performance profile: the mode exists, this machine cannot
+                // take it, and power-profiles-daemon would refuse the write.
+                ready: TogglesService.hasPerformanceProfile
+
+                onTriggered: TogglesService.setPowerProfile("performance")
+            }
+        }
+
+        // ---- quick toggles ------------------------------------------------
+
+        IslandAction {
+            actionId: "toggles.divider"
+            kind: "separator"
+        }
+
+        // Dim: the flag is real state with its own IPC, but nothing applies it
+        // to a device yet. Doing so means naming Hyprland input devices
+        // (`hyprctl keyword device:<name>:enabled`), and the device list is
+        // per-machine.
+        IslandAction {
+            actionId: "screen-input"
+            kind: "toggle"
+            icon: "monitor"
+            label: "Screen input"
+            active: InputDevicesService.screenInput
+            ready: false
+
+            onTriggered: InputDevicesService.screenInput = !InputDevicesService.screenInput
+        }
+
+        IslandAction {
+            actionId: "touchpad"
+            kind: "toggle"
+            icon: "touchpad"
+            label: "Touchpad"
+            active: InputDevicesService.touchpad
+            ready: false
+
+            onTriggered: InputDevicesService.touchpad = !InputDevicesService.touchpad
+        }
+
+        IslandAction {
+            actionId: "dnd"
+            kind: "toggle"
+            icon: "moon"
+            label: "Do not disturb"
+            hint: "Hold back notification toasts"
+            active: NotificationService.dnd
+
+            onTriggered: NotificationService.dnd = !NotificationService.dnd
+        }
+
+        IslandAction {
+            actionId: "night-light"
+            kind: "toggle"
+            icon: "sunset"
+            label: "Night light"
+            hint: "Warm the screen to "
+                + TogglesService.nightLightTemperature + "K"
+            active: TogglesService.nightLight
+            ready: ToolsService.has("hyprsunset")
+
+            onTriggered: TogglesService.toggleNightLight()
+        }
+
+        IslandAction {
+            actionId: "always-awake"
+            kind: "toggle"
+            icon: "coffee"
+            label: "Always awake"
+            hint: "Block idle locking and sleep"
+            active: TogglesService.alwaysAwake
+            ready: ToolsService.has("systemd-inhibit")
+
+            onTriggered: TogglesService.toggleAlwaysAwake()
+        }
+
+        // The theme switcher. A submenu rather than the dark-mode toggle it
+        // replaces, because the choice is one of several and a boolean cannot
+        // grow a third option without becoming two booleans that can disagree.
+        //
+        // Picking one changes ThemeService and nothing else — see the note
+        // there. The actions are real, the theming is not, and that is why the
+        // entries are not dimmed: the choice genuinely is recorded.
+        IslandAction {
+            actionId: "theme"
+            kind: "submenu"
+            icon: ThemeService.current !== null ? ThemeService.current.icon : "sun-moon"
+            label: "Theme"
+            hint: "Light, dim or dark"
+            tooltip: "Theme: " + ThemeService.themeName
+
+            IslandAction {
+                actionId: "theme.light"
+                kind: "toggle"
+                icon: "sun"
+                label: "Light theme"
+                active: ThemeService.theme === "light"
+
+                onTriggered: ThemeService.setTheme("light")
+            }
+
+            IslandAction {
+                actionId: "theme.dim"
+                kind: "toggle"
+                icon: "sun-dim"
+                label: "Dim theme"
+                active: ThemeService.theme === "dim"
+
+                onTriggered: ThemeService.setTheme("dim")
+            }
+
+            IslandAction {
+                actionId: "theme.dark"
+                kind: "toggle"
+                icon: "moon"
+                label: "Dark theme"
+                active: ThemeService.theme === "dark"
+
+                onTriggered: ThemeService.setTheme("dark")
+            }
+        }
+
+        // Tailscale. The tooltip carries the detail because "connected" on its
+        // own cannot be told apart from a toggle that is lying: which tailnet
+        // name this machine has, how many peers are up, and which exit node is
+        // carrying the traffic.
+        IslandAction {
+            actionId: "tailscale"
+            kind: "toggle"
+            icon: "globe"
+            label: "Tailscale"
+            hint: "Connect to the tailnet"
+            active: TailscaleService.connected
+
+            // Three different reasons it cannot be clicked, and the tooltip
+            // names which: no daemon, nobody logged in, or this user is not the
+            // operator tailscaled will take orders from.
+            ready: TailscaleService.available
+                && !TailscaleService.needsLogin
+                && !TailscaleService.denied
+
+            tooltip: {
+                if (!ToolsService.has("tailscale"))
+                    return "Tailscale: not installed";
+                if (!TailscaleService.available)
+                    return "Tailscale: daemon not running";
+                if (TailscaleService.needsLogin)
+                    return "Tailscale: not logged in";
+                if (TailscaleService.denied)
+                    return "Tailscale: not permitted (operator not set)";
+
+                if (!TailscaleService.connected)
+                    return "Tailscale: disconnected";
+
+                const where = TailscaleService.exitNode !== ""
+                    ? " via " + TailscaleService.exitNode : "";
+
+                return "Tailscale: " + TailscaleService.hostname
+                    + " · " + TailscaleService.peersOnline + " peers online"
+                    + where;
+            }
+
+            onTriggered: TailscaleService.toggle()
+        }
+
+        IslandAction {
+            actionId: "kanata"
+            kind: "toggle"
+            icon: "keyboard"
+            label: "Kanata"
+            hint: "Tap-hold keyboard remapping"
+            active: KanataService.active
+
+            onTriggered: KanataService.toggle()
+        }
+
+        // Only ever changes the shared state. The mode alert watches that
+        // state, so a toggle from Steam or from the IPC pops the same card as a
+        // click here.
+        IslandAction {
+            actionId: "gaming"
+            kind: "toggle"
+            icon: "gamepad"
+            label: "Gaming mode"
+            active: GamingModeService.active
+
+            onTriggered: GamingModeService.toggle()
+        }
+    }
+}
