@@ -52,7 +52,21 @@ Singleton {
 
         path: root.device ? root.device + "/brightness" : ""
 
-        onLoaded: root.brightness = parseInt(text())
+        // The device is the source of truth, with one short exception: a
+        // request still being written (see setLevel) holds the poll off, so a
+        // tick landing between the request and brightnessctl applying it does
+        // not snap the value back to the old reading for a frame.
+        //
+        // The hold is a timer and nothing clears it early, so the device
+        // always wins again a moment later. That is what keeps this from
+        // being a local copy that can drift: there is no path where a
+        // requested value survives its own write failing.
+        onLoaded: {
+            if (writeHold.running)
+                return;
+
+            root.brightness = parseInt(text());
+        }
     }
 
     // sysfs does not emit inotify events on attribute writes, so the
@@ -72,15 +86,84 @@ Singleton {
         }
     }
 
+    // How long one brightnessctl write is given before another may follow.
+    //
+    // Unlike volume and mute — property writes on a bound pipewire node —
+    // every brightness write is a *subprocess*, and a drag produces one
+    // request per frame. Unthrottled that is ~60 process spawns a second for
+    // a gesture whose visible result only has to keep up with a finger.
+    //
+    // Leading-edge, so the first request of a gesture goes out immediately
+    // and the control never feels like it is waiting; the trailing write
+    // below is what guarantees the value the drag finished on is the value
+    // the device ends up at.
+    readonly property int writeInterval: 60
+
+    // The most recent requested fraction, or -1 when nothing is waiting to
+    // be written
+    property real pendingLevel: -1
+
     // Writes go through brightnessctl, the tool the brightness keybinds
     // use: the sysfs attributes are root-owned and this shell is not
     function setLevel(fraction: real): void {
-        if (!root.device)
+        if (!root.device || root.max <= 0)
             return;
 
         const clamped = Math.max(0, Math.min(1, fraction));
-        setter.command = ["brightnessctl", "--device", root.device, "set", Math.round(clamped * 100) + "%"];
+
+        // Show the request straight away. The poll is on a 200ms tick, so
+        // without this the control would trail the cursor by up to a tick on
+        // every drag — see the hold in brightnessFile.onLoaded for why this
+        // cannot become a value that outlives its write.
+        root.brightness = Math.round(clamped * root.max);
+        writeHold.restart();
+
+        // Mid-gesture: remember the latest request and let the throttle's own
+        // timeout send it, so a drag collapses into one write per interval
+        // instead of one per frame.
+        if (throttle.running) {
+            root.pendingLevel = clamped;
+            return;
+        }
+
+        root.write(clamped);
+        throttle.restart();
+    }
+
+    function write(fraction: real): void {
+        setter.command = ["brightnessctl", "--device", root.device, "set", Math.round(fraction * 100) + "%"];
         setter.running = true;
+    }
+
+    // Holds the trailing edge: when the interval ends with a request waiting,
+    // that request is written and the window opens again, so a drag keeps
+    // issuing one write per interval and the *last* value always lands
+    Timer {
+        id: throttle
+
+        interval: root.writeInterval
+        repeat: false
+
+        onTriggered: {
+            if (root.pendingLevel < 0)
+                return;
+
+            const level = root.pendingLevel;
+            root.pendingLevel = -1;
+            root.write(level);
+            throttle.restart();
+        }
+    }
+
+    // Covers a request from the moment it is made until brightnessctl has had
+    // time to apply it and the next poll can read it back. Comfortably longer
+    // than the write interval and one poll tick, so it spans a whole drag and
+    // expires shortly after it ends.
+    Timer {
+        id: writeHold
+
+        interval: 500
+        repeat: false
     }
 
     Process {
