@@ -11,9 +11,13 @@ import "../../../services"
 // through the island's back gesture — and panel-shaped while it is up.
 //
 // One vertical stack at a fixed content width: a 2x2 grid of toggles, then
-// the brightness, volume and microphone sliders. Nothing in it sits on a card.
-// The panel is the only surface; a box drawn around the toggles or around the
-// sliders would be a second one, and the island already has an outline.
+// the brightness, volume and microphone sliders.
+//
+// Each control carries its own dim surface — a capsule behind a tile, the
+// track behind a slider — and nothing groups them. There is no card around the
+// grid and none around the sliders: a box around a set of controls that already
+// have shapes of their own would be a second outline inside the island's, and
+// the stack's spacing already says which controls belong together.
 //
 // This view renders service state and owns none of it. The radios are
 // NetworkService's and BluetoothService's, airplane mode is RadioService's,
