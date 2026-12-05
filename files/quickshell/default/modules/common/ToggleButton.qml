@@ -13,6 +13,17 @@ Item {
 
     property bool active: false
 
+    // Whether the button can be pressed. Opt-out, defaulting to true, so every
+    // existing call site is unaffected.
+    //
+    // It gates `visible` on the MouseArea rather than `enabled`: a disabled
+    // MouseArea is not reliably out of the input path, because Qt's
+    // effective-enable propagation early-returns on a subtree that already
+    // matches the new value (DI-008, agent guide §6 pitfall 1). `visible` is
+    // also what the keyboard ring walks, so one property takes the button out
+    // of the pointer's reach and the ring's together.
+    property bool interactive: true
+
     // Accent the circle takes while active; defaults to the island's
     // monochrome active styling (white circle, black icon)
     property color activeColor: Config.foregroundColor
@@ -52,6 +63,7 @@ Item {
         id: area
 
         anchors.fill: parent
+        visible: root.interactive
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 

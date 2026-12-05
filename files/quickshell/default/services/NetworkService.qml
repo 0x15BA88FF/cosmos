@@ -167,6 +167,102 @@ Singleton {
         return false;
     }
 
+    // ---- starting and stopping the hotspot -------------------------------
+    //
+    // The one control here that genuinely has no native path. Quickshell's
+    // networking API reports a device's mode but cannot *set* it: there is no
+    // writable property, and no method on WifiDevice for sharing a connection.
+    // So unlike the Wi-Fi radio — a plain property write — this is nmcli, the
+    // same tool the metered poll above already shells out to.
+    //
+    // `nmcli device wifi hotspot` creates the shared connection and brings it
+    // up in one call, generating an SSID and a WPA key if none is configured.
+    // Those defaults are NetworkManager's, not this shell's: a hotspot needing
+    // a particular name or password wants a saved connection, which nmcli will
+    // then reuse rather than regenerate.
+    //
+    // Stopping it brings the connection down by name rather than disconnecting
+    // the device. `nmcli device disconnect` would also work, but it marks the
+    // device manually-disconnected and blocks autoconnect — so turning the
+    // hotspot off would leave the machine off Wi-Fi until something reconnected
+    // it by hand. Bringing the connection down lets NetworkManager fall back to
+    // the network it was on before, which is what "turn the hotspot off" means.
+    //
+    // The connection to bring down is whichever one is active on the device in
+    // AP mode, looked up at the time rather than assumed to be called
+    // "Hotspot": that is only nmcli's default name, and a saved hotspot can be
+    // called anything.
+    function setHotspotEnabled(on: bool): void {
+        const device = root.hotspotDevice;
+        if (device === "")
+            return;
+
+        if (on === true) {
+            hotspot.command = ["nmcli", "device", "wifi", "hotspot", "ifname", device];
+            hotspot.running = true;
+            return;
+        }
+
+        hotspot.command = ["sh", "-c",
+            "nmcli -t -f NAME,DEVICE connection show --active"
+            + " | awk -F: -v d=\"$1\" '$2 == d { print $1; exit }'"
+            + " | while IFS= read -r name; do nmcli connection down \"$name\"; done",
+            "sh", device];
+        hotspot.running = true;
+    }
+
+    function toggleHotspot(): void {
+        root.setHotspotEnabled(!root.hotspotActive);
+    }
+
+    // The interface to run the hotspot on: the one already in AP mode while it
+    // is up, else the first Wi-Fi device. Empty on a machine with no Wi-Fi,
+    // which is what makes the control hide rather than run nmcli against
+    // nothing.
+    readonly property string hotspotDevice: {
+        const devices = root.wifiDevices;
+        for (let i = 0; i < devices.length; i++) {
+            if (devices[i].mode === WifiDeviceMode.AccessPoint)
+                return String(devices[i].name ?? "");
+        }
+        return devices.length > 0 ? String(devices[0].name ?? "") : "";
+    }
+
+    // Hotspot failures are worth seeing: unlike the rfkill call in
+    // BluetoothService — a no-op when nothing is blocked — this one either
+    // brings a network up or does not, and "nothing happened" is otherwise
+    // indistinguishable from a missing driver or a refused policy.
+    Process {
+        id: hotspot
+
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim() !== "")
+                console.warn("hotspot:", text.trim())
+        }
+    }
+
+    // Real network actions, as opposed to the `network-sim` simulations below.
+    // The hotspot is otherwise only reachable by clicking its tile, and it is
+    // the one control here that shells out, so being able to drive it — and to
+    // read which interface it resolved — from a script is worth the handler:
+    //
+    //   quickshell ipc call network hotspot true
+    //   quickshell ipc call network state
+    IpcHandler {
+        target: "network"
+
+        function hotspot(on: bool): void { root.setHotspotEnabled(on); }
+        function toggleHotspot(): void { root.toggleHotspot(); }
+
+        function state(): string {
+            return JSON.stringify({
+                wifi: { present: root.wifiPresent, enabled: root.wifiEnabled },
+                ssid: root.activeSsid,
+                hotspot: { active: root.hotspotActive, device: root.hotspotDevice }
+            });
+        }
+    }
+
     // Metered status lives on NetworkManager connections rather than in
     // Quickshell's network API, so poll nmcli like the other services poll
     // their non-reactive sources. A demo override can drive it over IPC
