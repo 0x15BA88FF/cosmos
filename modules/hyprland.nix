@@ -46,8 +46,13 @@ mkFeature args {
   user = { pkgs, ... }: {
     packages = with pkgs; [
       wtype
+      grim
+      slurp
       hypridle
       hyprlock
+      hyprpicker
+      hyprsunset
+      wf-recorder
       pavucontrol
       wl-clipboard
       brightnessctl
