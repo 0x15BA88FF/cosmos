@@ -42,16 +42,23 @@ Item {
 
     implicitHeight: Config.controlTileHeight
 
+    // Whether the tile can be acted on. False when the hardware is absent —
+    // the tile stays, because it holds the grid's shape and is the clearest
+    // place to say that a radio is missing, but it stops being something the
+    // pointer or the keyboard can aim at.
+    property bool interactive: true
+
     // The whole tile is the keyboard target, not the circle inside it: this
     // root carries `clicked`, so IslandModule.collectKeyboardItems stops here
     // and skips the children — which is what makes the ring outline the row
     // the pointer would click rather than just its icon.
     //
-    // And it declares the corner the row actually wears. Without this the ring
-    // guesses half the shorter side, which is right for a round button and
-    // wrong for a wide row: a 40px-tall tile would come back wearing a
-    // 20px capsule around a 10px corner (see IslandModule.selectionRing).
-    readonly property real keyboardRadius: Config.controlMenuRowRadius
+    // And it declares the corner the row actually wears, which is now a full
+    // radius. The ring's own guess would be half the shorter side, which is
+    // the same number here — it is declared anyway so the ring keeps tracing
+    // the tile if the tile's corner ever stops being a capsule (see
+    // IslandModule.selectionRing).
+    readonly property real keyboardRadius: root.height / 2
 
     readonly property string glyph:
         !root.active && root.offIcon !== "" ? root.offIcon : root.icon
@@ -62,7 +69,13 @@ Item {
     Rectangle {
         id: circle
 
+        // Inset by `controlTileInset` and centred vertically, which is what
+        // makes it concentric with the capsule's rounded end: that inset plus
+        // half the circle is exactly half the tile's height, i.e. the
+        // capsule's own radius. See the note in Config — the inset is derived
+        // from these two sizes so it cannot drift out of step with them.
         anchors.left: parent.left
+        anchors.leftMargin: Config.controlTileInset
         anchors.verticalCenter: parent.verticalCenter
 
         width: Config.controlTileIconSize
@@ -110,6 +123,9 @@ Item {
         anchors.left: circle.right
         anchors.leftMargin: Config.controlTileTextGap
         anchors.right: parent.right
+        // Kept off the capsule's rounded end, so a long SSID elides before it
+        // reaches the curve rather than appearing to run out of the tile
+        anchors.rightMargin: Config.controlTileInset
         anchors.verticalCenter: parent.verticalCenter
 
         spacing: 1
@@ -146,6 +162,12 @@ Item {
 
         anchors.fill: parent
 
+        // A tile with no hardware behind it takes no input and is not in the
+        // keyboard ring. `visible` rather than `enabled`, for the reason given
+        // in ControlSlider: a disabled MouseArea is not reliably out of the
+        // input path (DI-008), and the ring walks on `visible` anyway.
+        visible: root.interactive
+
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton
@@ -167,11 +189,15 @@ Item {
     // tile a click will land on, which is the same brightness step the
     // launcher's and the menu's rows use. The tile still has nothing behind it
     // at rest, which is the point.
+    //
+    // A full radius, so the tint is a capsule whose rounded end is concentric
+    // with the circle sitting in it rather than a rounded box with a circle
+    // floating near one corner.
     Rectangle {
         anchors.fill: parent
 
         z: -1
-        radius: Config.controlMenuRowRadius
+        radius: height / 2
         color: area.containsMouse
             ? Qt.alpha(Config.foregroundColor, 0.07) : "transparent"
 

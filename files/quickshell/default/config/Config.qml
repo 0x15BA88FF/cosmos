@@ -281,24 +281,49 @@ Singleton {
   // A toggle tile: a round icon button, then the name with its status line
   // under it. The whole tile is the click target, not just the circle, so its
   // height is the row's height and not the circle's.
-  readonly property int controlTileHeight: 40
-  readonly property int controlTileGap: 8
+  //
+  // The tile wears a *full* radius — a capsule — and its circle nests
+  // concentrically into the rounded end, on the same reasoning as the
+  // launcher's mode indicator and the menu's header circle. The circle is
+  // centred vertically and inset from the left by the same `controlTileInset`,
+  // so that inset plus half the circle comes to exactly half the tile's
+  // height, which *is* the capsule's radius: circle and corner share a centre
+  // and the gap around the circle is even all the way round.
+  //
+  // Which is why the inset is derived rather than written down. Changing the
+  // height or the circle alone would break the concentricity silently; this
+  // way the one number that has to follow does.
+  readonly property int controlTileHeight: 48
   readonly property int controlTileIconSize: 34
+  readonly property int controlTileInset:
+      (controlTileHeight - controlTileIconSize) / 2
+  readonly property int controlTileGap: 8
   readonly property int controlTileGlyphSize: 16
   readonly property int controlTileTextGap: 9
 
-  // A slider is a bare pill with its icon inside the knob. No label and no
-  // readout: the icon says which slider it is and the fill says where it is,
-  // and a percentage next to a filled bar is the same fact twice.
+  // A slider is a bare pill. No label and no readout: the icon says which
+  // slider it is and the fill says where it is, and a percentage next to a
+  // filled bar is the same fact twice.
   readonly property int controlSliderHeight: 36
   readonly property int controlSliderSpacing: 8
 
-  // The knob is inset from the pill on every side, so the track still reads
-  // as a track at both ends of its travel
+  // The knob carries the icon and nothing else — it has no fill of its own, so
+  // the only thing marking the position is the track fill ending underneath
+  // it. These are still the knob's metrics because they are what the
+  // value-to-position mapping measures against: the travel is the track minus
+  // the knob, and the inset is what keeps the icon off the pill's rounded ends.
   readonly property int controlKnobInset: 3
   readonly property int controlKnobIconSize: 15
 
   readonly property int controlKnobSize: controlSliderHeight - controlKnobInset * 2
+
+  // The toggle beside a slider: mute for the volume and microphone sliders,
+  // night light beside brightness. A circle exactly as tall as the pill, so
+  // the two read as one row rather than as a control with something stuck on
+  // the end of it.
+  readonly property int controlSideToggleSize: controlSliderHeight
+  readonly property int controlSideToggleGlyphSize: 15
+  readonly property int controlSideGap: 8
 
   // How far one wheel notch or one arrow key moves a slider
   readonly property real controlStep: 0.05

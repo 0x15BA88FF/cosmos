@@ -909,13 +909,39 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
 
 Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: quick
 settings, as one vertical stack at a fixed content width (`Config.controlWidth`). A 2x2 grid of
-toggles — Wi-Fi, Bluetooth, mic mute, airplane — then the brightness, volume and microphone
-sliders. It is an overlay view like the launcher and an icon's menu, and panel-shaped for the same
-reason.
+toggles — **Wi-Fi, Bluetooth, hotspot, airplane** — then the brightness, volume and microphone
+sliders, **each with one round toggle beside it**: night light, output mute, mic mute. It is an
+overlay view like the launcher and an icon's menu, and panel-shaped for the same reason.
+
+The grid is the *connectivity* set, which is why mic mute is not in it: it is the same device as
+the slider it now sits beside, and "is the mic on, and how hot" is one question read in one place.
+That freed the fourth cell for the hotspot, which belonged with the other radios and had nowhere to
+live.
 
 **Nothing in it sits on a card.** The panel is the only surface, so the tiles and the sliders are
 drawn directly on it. A hover tint is interaction feedback and not a container; the controls have
 nothing behind them at rest.
+
+- **A tile is a capsule with its circle nested concentrically into the rounded end.**
+  `Config.controlTileInset` is *derived* from the tile height and the circle size, so that inset
+  plus half the circle is exactly half the height — the capsule's own radius. Circle and corner
+  therefore share a centre. Deriving it is the point: changing the height or the circle alone would
+  break the concentricity silently.
+- **A slider's knob has no fill.** The icon rides the leading edge of the track fill and the fill
+  is the only thing marking the position. A distinct white disc read as a separate *object* on an
+  otherwise surface-only panel, and it said what the fill already said. Tinting it to match the
+  fill instead of removing it does not work: both are translucent, so the overlap doubles the alpha
+  and the disc returns as a brighter circle. The knob metrics stay because the value mapping still
+  measures against them.
+- **A control that cannot be driven takes no input.** `ControlSlider.interactive`,
+  `ControlToggle.interactive` and `ToggleButton.interactive` all gate their `MouseArea` on
+  `visible`, never `enabled` — a disabled `MouseArea` is not reliably out of the input path
+  (DI-008), and `visible` is also what the ring walks, so one property removes the control from the
+  pointer's reach and the keyboard's together. Verified with `island-probe scene`: a collapsed
+  device list and every row inside it report `visible: false`.
+- **`dimmed` and `interactive` are different facts.** A muted sink is dimmed but fully adjustable,
+  because a muted device's level is still a real setting. Only a device that cannot report or
+  accept a level is non-interactive.
 
 - **State splits the usual way.** `IslandService.controlOpen` is which surface the island is
   showing; `ControlService.menu` (`"output"` / `"input"` / `""`) is which slider has its device
@@ -980,6 +1006,20 @@ nothing behind them at rest.
   that just ended and discard the restore mid-flight. `RadioService.active` is deliberately not
   derived from both radios being off, which is what `NetworkService.airplaneMode` already reports
   for the alerts: a derived flag has no memory, and restoring needs one.
+- **The hotspot is the one control with no native path at all.** Quickshell's networking API
+  reports a Wi-Fi device's mode but cannot set it — no writable property, no method on
+  `WifiDevice` for sharing a connection — so `NetworkService.setHotspotEnabled()` is nmcli, the
+  same tool the metered poll already shells out to. Starting it is
+  `nmcli device wifi hotspot ifname <dev>`. Stopping it brings the *connection* down rather than
+  disconnecting the device: `nmcli device disconnect` marks the device manually-disconnected and
+  blocks autoconnect, so turning the hotspot off would leave the machine off Wi-Fi until something
+  reconnected it by hand. The connection to bring down is looked up as whichever one is active on
+  the AP-mode device, not assumed to be called "Hotspot" — that is only nmcli's default name.
+- **Night light beside brightness has no backend yet.** `TogglesService.nightLight` is a bare bool
+  (so is `darkTheme`); nothing in this config runs wlsunset, gammastep or hyprsunset, so the toggle
+  changes shell state and the alert that watches it, and nothing else. It is wired anyway because
+  the actions view already surfaces it and `sunset` is already its glyph — one meaning, one icon.
+  Give it a backend before trusting it.
 - **The radios are native writes, with one fallback that had to be measured.**
   `Networking.wifiEnabled` and `BluetoothAdapter.enabled` are both writable, so neither needs
   `nmcli` or `bluetoothctl`. But BlueZ cannot power an adapter that rfkill is holding down —
@@ -989,8 +1029,9 @@ nothing behind them at rest.
   So `BluetoothService` runs `rfkill unblock` *and waits for it to exit* before the property write
   (it is a subprocess, so "before" is not the next line), and reverses the order on the way down.
   Wi-Fi needs none of this: NetworkManager owns rfkill itself.
-- IPC: `island openControl|closeControl|toggleControl` drives the surface; `control
-  menu|toggleMenu|closeMenu|state` drives the inline lists; `control hardware` reports which
+- IPC: `island openControl|closeControl|toggleControl` drives the surface; `network
+  hotspot|toggleHotspot|state` drives and reports the hotspot (and which interface it resolved);
+  `control menu|toggleMenu|closeMenu|state` drives the inline lists; `control hardware` reports which
   controls are being offered and why, since each flag comes from a different subsystem (sysfs,
   pipewire, NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to

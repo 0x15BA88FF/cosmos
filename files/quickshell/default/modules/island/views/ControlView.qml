@@ -1,5 +1,6 @@
 import QtQuick
 
+import "../../common"
 import "../../../config"
 import "../../../services"
 
@@ -179,16 +180,16 @@ Item {
         return devices.length + " devices";
     }
 
-    readonly property string micStatus: {
-        if (!root.hasInput)
-            return "No input";
-        // There are inputs, but the one in use cannot report a level — a
-        // virtual node standing in as the default. Naming the state rather
-        // than naming the node, because the fix is to pick a different one and
-        // the list is one right click away.
-        if (!root.sourceLive)
-            return "Unavailable";
-        return VolumeService.sourceMuted ? "Muted" : "On";
+    // The hotspot needs a Wi-Fi interface to run on, and nmcli needs a name
+    // for it — so "available" is "we resolved an interface", which is also
+    // exactly the condition under which the nmcli call is worth making
+    readonly property bool hotspotAvailable:
+        root.wifiPresent && NetworkService.hotspotDevice !== ""
+
+    readonly property string hotspotStatus: {
+        if (!root.hotspotAvailable)
+            return "No adapter";
+        return NetworkService.hotspotActive ? "On" : "Off";
     }
 
     readonly property string airplaneStatus: {
@@ -310,13 +311,13 @@ Item {
                     label: "Wi-Fi"
                     status: root.wifiStatus
                     active: NetworkService.wifiEnabled
+                    interactive: root.wifiPresent
 
                     // Routed through RadioService rather than NetworkService:
                     // switching a radio *on* is also the gesture that cancels
                     // airplane mode, and that rule belongs to whoever performs
                     // the gesture — see RadioService.
-                    onClicked: if (root.wifiPresent)
-                        RadioService.toggleWifi()
+                    onClicked: RadioService.toggleWifi()
                 }
 
                 ControlToggle {
@@ -327,38 +328,35 @@ Item {
                     label: "Bluetooth"
                     status: root.bluetoothStatus
                     active: BluetoothService.enabled
+                    interactive: root.bluetoothPresent
 
-                    onClicked: if (root.bluetoothPresent)
-                        RadioService.toggleBluetooth()
+                    onClicked: RadioService.toggleBluetooth()
                 }
             }
 
             Row {
                 spacing: Config.controlTileGap
 
+                // The hotspot took the microphone's place here. Mic mute moved
+                // beside the mic slider, where it belongs: it is the same
+                // device as the slider and the two are read together, whereas
+                // this grid is the connectivity one — Wi-Fi, Bluetooth,
+                // hotspot, airplane — and the hotspot was the member of that
+                // set that had nowhere to live.
                 ControlToggle {
                     width: toggles.cellWidth
 
-                    icon: "mic"
-                    offIcon: "mic-off"
-                    label: "Microphone"
-                    status: root.micStatus
+                    // No "off" variant of this glyph exists in the icon set,
+                    // and none is needed: the circle's fill carries on/off for
+                    // every tile, and the crossed-out Wi-Fi and Bluetooth
+                    // glyphs are an extra rather than the only signal.
+                    icon: "radio-tower"
+                    label: "Hotspot"
+                    status: root.hotspotStatus
+                    active: NetworkService.hotspotActive
+                    interactive: root.hotspotAvailable
 
-                    // Active means "the microphone is live", so the tile is
-                    // lit while it is *not* muted. Reading it the other way
-                    // round would light the tile for the state in which the
-                    // control is doing nothing.
-                    //
-                    // Liveness, not presence: a source that cannot report a
-                    // level cannot be muted either, and lighting the tile for
-                    // it would claim a microphone is open when nothing can say
-                    // whether it is. VolumeService.toggleSourceMuted() is
-                    // itself a no-op without a bound source, so the guard here
-                    // is about what the tile *says* rather than about safety.
-                    active: root.sourceLive && !VolumeService.sourceMuted
-
-                    onClicked: if (root.sourceLive)
-                        VolumeService.toggleSourceMuted()
+                    onClicked: NetworkService.toggleHotspot()
                 }
 
                 ControlToggle {
@@ -368,6 +366,7 @@ Item {
                     label: "Airplane"
                     status: root.airplaneStatus
                     active: RadioService.active
+                    interactive: RadioService.available
 
                     // The warning accent rather than the island's usual active
                     // white: airplane mode is the one toggle here that
@@ -375,8 +374,7 @@ Item {
                     // distinguishing from a radio simply being on.
                     activeColor: Config.amberColor
 
-                    onClicked: if (RadioService.available)
-                        RadioService.toggle()
+                    onClicked: RadioService.toggle()
                 }
             }
         }
@@ -392,19 +390,56 @@ Item {
 
             spacing: Config.controlSliderSpacing
 
-            // Brightness. No device list: a backlight has no alternatives to
-            // offer, so a right click here deliberately does nothing rather
-            // than opening an empty one.
-            ControlSlider {
+            // Brightness, with night light beside it. No device list: a
+            // backlight has no alternatives to offer, so a right click here
+            // deliberately does nothing rather than opening an empty one.
+            Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
 
                 visible: root.hasBacklight
+                height: Config.controlSliderHeight
 
-                value: BacklightService.level
-                icon: root.brightnessIcon()
+                ControlSlider {
+                    anchors.left: parent.left
+                    anchors.right: nightLight.left
+                    anchors.rightMargin: Config.controlSideGap
+                    anchors.verticalCenter: parent.verticalCenter
 
-                onMoved: level => BacklightService.setLevel(level)
+                    value: BacklightService.level
+                    icon: root.brightnessIcon()
+
+                    onMoved: level => BacklightService.setLevel(level)
+                }
+
+                // Night light rather than the dark theme, of the two toggles
+                // TogglesService carries: this sits beside the brightness
+                // slider, and what belongs next to "how bright is the screen"
+                // is the other control over how the screen looks to the eye.
+                // Application theming is a different subject.
+                //
+                // `sunset` is already this shell's glyph for it, in the
+                // actions view and in the mode alert — one meaning, one icon.
+                ToggleButton {
+                    id: nightLight
+
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    width: Config.controlSideToggleSize
+                    height: Config.controlSideToggleSize
+
+                    icon: "sunset"
+                    iconSize: Config.controlSideToggleGlyphSize
+                    active: TogglesService.nightLight
+
+                    onClicked: {
+                        IslandService.interact();
+                        TogglesService.toggleNightLight();
+                    }
+
+                    Tooltip { text: "Night light" }
+                }
             }
 
             // Volume, with its output list
@@ -415,30 +450,72 @@ Item {
                 visible: root.hasOutput
                 spacing: 0
 
-                ControlSlider {
+                Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
 
-                    // The slider's travel is 0..100%, not 0..maxLevel.
-                    // Pipewire lets a node be driven to 150% and the OSD shows
-                    // that, but a slider whose full travel was 150% would make
-                    // 100% — the value that matters — an unmarked point two
-                    // thirds of the way along it.
-                    value: VolumeService.sinkVolume
-                    icon: root.volumeIcon()
+                    height: Config.controlSliderHeight
 
-                    // Same treatment as the mic slider: a sink that cannot
-                    // report a level dims but stays, so the output list it
-                    // opens is still reachable
-                    dimmed: !root.sinkLive
+                    ControlSlider {
+                        anchors.left: parent.left
+                        anchors.right: outputMute.left
+                        anchors.rightMargin: Config.controlSideGap
+                        anchors.verticalCenter: parent.verticalCenter
 
-                    hasMenu: true
-                    menuOpen: root.outputMenuOpen
+                        // The slider's travel is 0..100%, not 0..maxLevel.
+                        // Pipewire lets a node be driven to 150% and the OSD
+                        // shows that, but a slider whose full travel was 150%
+                        // would make 100% — the value that matters — an
+                        // unmarked point two thirds of the way along it.
+                        value: VolumeService.sinkVolume
+                        icon: root.volumeIcon()
 
-                    onMoved: level => VolumeService.setVolume(level)
-                    onMenuRequested: {
-                        IslandService.interact();
-                        ControlService.toggleMenu("output");
+                        // Muted dims it but leaves it adjustable: a muted
+                        // sink's level is still a real setting, and the mute
+                        // is its own control now. A sink that cannot report a
+                        // level at all is a different matter — it dims *and*
+                        // stops taking input, but stays, so the output list it
+                        // opens on a right click is still reachable.
+                        dimmed: VolumeService.sinkMuted || !root.sinkLive
+                        interactive: root.sinkLive
+
+                        hasMenu: true
+                        menuOpen: root.outputMenuOpen
+
+                        onMoved: level => VolumeService.setVolume(level)
+                        onMenuRequested: {
+                            IslandService.interact();
+                            ControlService.toggleMenu("output");
+                        }
+                    }
+
+                    // Output mute. Active means muted — the button is lit when
+                    // the mute is *engaged*, which is what a mute control
+                    // means by on. (The grid's tiles read the other way round,
+                    // because there "on" is the radio being up; these are
+                    // different questions and each is lit for its own answer.)
+                    ToggleButton {
+                        id: outputMute
+
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        width: Config.controlSideToggleSize
+                        height: Config.controlSideToggleSize
+
+                        icon: VolumeService.sinkMuted ? "volume-x" : "volume-2"
+                        iconSize: Config.controlSideToggleGlyphSize
+                        active: VolumeService.sinkMuted
+                        interactive: root.sinkLive
+
+                        onClicked: {
+                            IslandService.interact();
+                            VolumeService.toggleMuted();
+                        }
+
+                        Tooltip {
+                            text: VolumeService.sinkMuted ? "Unmute output" : "Mute output"
+                        }
                     }
                 }
 
@@ -467,36 +544,73 @@ Item {
                 visible: root.hasInput
                 spacing: 0
 
-                ControlSlider {
+                Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
 
-                    value: VolumeService.sourceVolume
-                    icon: !root.sourceLive || VolumeService.sourceMuted
-                        ? "mic-off" : "mic"
+                    height: Config.controlSliderHeight
 
-                    // The whole slider dims while the source is muted, so
-                    // "this is not picking anything up" is visible without the
-                    // control being taken away — the level is still there and
-                    // still adjustable, which is what a muted microphone's
-                    // gain is.
-                    //
-                    // It dims for the same reason when the source cannot
-                    // report a level at all. The slider stays, and its right
-                    // click still opens the input list, because picking
-                    // another device is exactly the way out of that state —
-                    // the drag is already inert, since
-                    // VolumeService.setSourceVolume() returns without a bound
-                    // source.
-                    dimmed: VolumeService.sourceMuted || !root.sourceLive
+                    ControlSlider {
+                        anchors.left: parent.left
+                        anchors.right: micMute.left
+                        anchors.rightMargin: Config.controlSideGap
+                        anchors.verticalCenter: parent.verticalCenter
 
-                    hasMenu: true
-                    menuOpen: root.inputMenuOpen
+                        value: VolumeService.sourceVolume
+                        icon: !root.sourceLive || VolumeService.sourceMuted
+                            ? "mic-off" : "mic"
 
-                    onMoved: level => VolumeService.setSourceVolume(level)
-                    onMenuRequested: {
-                        IslandService.interact();
-                        ControlService.toggleMenu("input");
+                        // Muted dims the slider, so "this is not picking
+                        // anything up" is visible without the control being
+                        // taken away — the gain is still a real setting while
+                        // muted, and the mute is the button beside it.
+                        //
+                        // A source that cannot report a level at all also
+                        // dims, and additionally stops taking input: a drag
+                        // that moved nothing was the thing to avoid. It stays
+                        // on screen though, and its right click still opens
+                        // the input list, because picking another device is
+                        // exactly the way out of that state.
+                        dimmed: VolumeService.sourceMuted || !root.sourceLive
+                        interactive: root.sourceLive
+
+                        hasMenu: true
+                        menuOpen: root.inputMenuOpen
+
+                        onMoved: level => VolumeService.setSourceVolume(level)
+                        onMenuRequested: {
+                            IslandService.interact();
+                            ControlService.toggleMenu("input");
+                        }
+                    }
+
+                    // Mic mute, moved here out of the 2x2 grid. It is the same
+                    // device as the slider it sits beside, and the two are
+                    // read together — "is the mic on, and how hot" is one
+                    // question. The grid it left is the connectivity one, and
+                    // the hotspot took the space.
+                    ToggleButton {
+                        id: micMute
+
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        width: Config.controlSideToggleSize
+                        height: Config.controlSideToggleSize
+
+                        icon: VolumeService.sourceMuted ? "mic-off" : "mic"
+                        iconSize: Config.controlSideToggleGlyphSize
+                        active: VolumeService.sourceMuted
+                        interactive: root.sourceLive
+
+                        onClicked: {
+                            IslandService.interact();
+                            VolumeService.toggleSourceMuted();
+                        }
+
+                        Tooltip {
+                            text: VolumeService.sourceMuted ? "Unmute microphone" : "Mute microphone"
+                        }
                     }
                 }
 

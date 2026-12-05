@@ -25,10 +25,23 @@ Item {
     // level (the volume slider's speaker) binds an expression here.
     property string icon: ""
 
-    // Dim the whole slider: the mic slider does this while the source is
-    // muted, so "this control is not doing anything right now" is visible
-    // without taking the control away.
+    // Dim the whole slider: the mute toggles beside the volume and microphone
+    // sliders do this, so "this control is not doing anything right now" is
+    // visible without taking the control away.
     property bool dimmed: false
+
+    // Whether the slider can be driven at all.
+    //
+    // False means the device cannot report or accept a level — a virtual node
+    // standing in as the default, say — and then the control genuinely does
+    // nothing, so it must not *feel* like it does. A control that takes a
+    // grab, shrinks under the press and moves nothing is worse than one that
+    // plainly does not respond.
+    //
+    // Distinct from `dimmed`: a muted sink is dimmed but entirely adjustable,
+    // because a muted device's level is still a real setting. These are two
+    // different facts and the view sets them separately.
+    property bool interactive: true
 
     // Whether this slider has a device list to offer on a right click.
     // Brightness does not, so a right click there must do nothing rather than
@@ -124,8 +137,19 @@ Item {
         // arrives in steps the service publishes.
     }
 
-    // The knob, with the icon inside it
-    Rectangle {
+    // The knob: a position for the icon, and nothing else.
+    //
+    // It deliberately has no fill. A distinct white disc read as a separate
+    // object sitting on the track — the one piece of the panel that was a
+    // *thing* rather than a surface — and the fill already says where the
+    // value is, so the disc was saying it twice in a louder voice. Tinting it
+    // to match the fill instead of removing it does not work either: both are
+    // translucent, so the overlap would double the alpha and the knob would
+    // come back as a brighter circle.
+    //
+    // So the icon rides the leading edge of the fill, and the fill is the only
+    // thing marking the position.
+    Item {
         id: knob
 
         x: root.knobX
@@ -133,12 +157,12 @@ Item {
 
         width: root.knobSize
         height: root.knobSize
-        radius: width / 2
-        color: Config.foregroundColor
 
         // Grows a touch while the slider is being driven or has its device
         // list open, so the control says which pill the surface below belongs
-        // to without needing a line drawn between them
+        // to without needing a line drawn between them. With no disc to grow
+        // it is the icon that does, which is the only thing left to give
+        // press feedback with.
         scale: area.pressed ? 1.08 : root.menuOpen ? 1.04 : 1
 
         Behavior on scale {
@@ -156,11 +180,12 @@ Item {
 
             sourceComponent: Component {
                 Icon {
-                    // The knob is the foreground colour, so its icon has to be
-                    // the background one to be visible at all
+                    // Foreground, not background: the icon now sits on the
+                    // track fill rather than on a white disc, so it is the
+                    // light mark on a dark surface and not the reverse
                     name: root.icon
                     size: Config.controlKnobIconSize
-                    color: Config.backgroundColor
+                    color: Config.foregroundColor
                 }
             }
         }
@@ -176,6 +201,17 @@ Item {
         id: area
 
         anchors.fill: parent
+
+        // A slider that cannot be driven takes no input at all — no grab, no
+        // press feedback, no device list, and no place in the keyboard ring.
+        //
+        // `visible` and not `enabled`: a disabled MouseArea is not reliably
+        // out of the input path, because Qt's effective-enable propagation
+        // early-returns on a subtree that already matches the new value
+        // (DI-008, agent guide §6 pitfall 1). `visible: false` is the only
+        // thing that removes it, and it is also what the ring walks on, so
+        // this takes the slider out of both with one property.
+        visible: root.interactive
 
         hoverEnabled: false
         cursorShape: Qt.PointingHandCursor
