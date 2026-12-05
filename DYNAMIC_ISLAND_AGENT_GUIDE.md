@@ -918,10 +918,16 @@ the slider it now sits beside, and "is the mic on, and how hot" is one question 
 That freed the fourth cell for the hotspot, which belonged with the other radios and had nowhere to
 live.
 
-**Nothing in it sits on a card.** The panel is the only surface, so the tiles and the sliders are
-drawn directly on it. A hover tint is interaction feedback and not a container; the controls have
-nothing behind them at rest.
+**Each control carries its own surface, and nothing groups them.** A dim capsule behind a tile, the
+track behind a slider — but no card around the grid and none around the sliders. A box around
+controls that already have shapes of their own would be a second outline inside the island's, and
+the stack's spacing already says which controls belong together.
 
+- **A tile's surface is dimmer than the circle it holds** (0.07 against the circle's 0.15 when
+  off). Both are translucent white over the panel, so the circle composites on top and lands near
+  0.21 — it reads as sitting *on* the tile instead of dissolving into it. Hover and press are steps
+  up from that same ground, so resting state and feedback are one scale rather than a tint
+  appearing out of nothing.
 - **A tile is a capsule with its circle nested concentrically into the rounded end.**
   `Config.controlTileInset` is *derived* from the tile height and the circle size, so that inset
   plus half the circle is exactly half the height — the capsule's own radius. Circle and corner

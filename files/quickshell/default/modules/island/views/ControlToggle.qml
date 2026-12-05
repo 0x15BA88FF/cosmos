@@ -7,10 +7,10 @@ import "../../../services"
 // One tile in the control centre's toggle grid: a round icon button, then the
 // control's name with a one-line status under it.
 //
-// There is no card behind it. The tile sits directly on the panel, and the
-// whole row is the click target rather than just the circle — a name and a
-// status line that read as part of the control but cannot be clicked are a
-// smaller target than the control looks like.
+// The tile carries a dim capsule surface of its own, and the whole row is the
+// click target rather than just the circle — a name and a status line that
+// read as part of the control but cannot be clicked are a smaller target than
+// the control looks like, and the surface is what says how big that target is.
 //
 // It owns no state: `active` and `status` are bound to services by the caller
 // and the click calls out.
@@ -154,9 +154,9 @@ Item {
     }
 
     // Covers the whole tile, declared last so it is above both the circle and
-    // the text. Hover is a brightness step on the row, like the launcher's and
-    // the menu's rows: the grid stays monochrome and the tint says which tile
-    // the click will land on.
+    // the text. Hover and press are brightness steps on the tile's own
+    // surface, like the launcher's and the menu's rows: the grid stays
+    // monochrome and the step says which tile the click will land on.
     MouseArea {
         id: area
 
@@ -181,25 +181,32 @@ Item {
         }
     }
 
-    // The hover tint, behind everything. Declared after the MouseArea so it
-    // can read it, and given a negative z so it still draws underneath the
-    // content — a rounded rectangle over the text would hide it.
+    // The tile's own surface, behind everything. Declared after the MouseArea
+    // so it can read it, and given a negative z so it still draws underneath
+    // the content — a rounded rectangle over the text would hide it.
     //
-    // A tint is not a container: it appears under the cursor and says which
-    // tile a click will land on, which is the same brightness step the
-    // launcher's and the menu's rows use. The tile still has nothing behind it
-    // at rest, which is the point.
+    // A full radius, so the surface is a capsule whose rounded end is
+    // concentric with the circle sitting in it rather than a rounded box with
+    // a circle floating near one corner.
     //
-    // A full radius, so the tint is a capsule whose rounded end is concentric
-    // with the circle sitting in it rather than a rounded box with a circle
-    // floating near one corner.
+    // It is deliberately *dimmer than the circle it holds* (0.15 when that
+    // circle is off). Both are translucent white over the panel, so the
+    // circle's own fill composites on top of this one and lands near 0.21
+    // against a 0.07 ground — the circle still reads as sitting on the tile
+    // rather than dissolving into it. Matching the two would have made an off
+    // tile one flat capsule with a glyph floating in it.
+    //
+    // Hover and press are steps up from that same ground, so the tile's
+    // resting state and its feedback are one scale rather than a tint
+    // appearing out of nothing.
     Rectangle {
         anchors.fill: parent
 
         z: -1
         radius: height / 2
-        color: area.containsMouse
-            ? Qt.alpha(Config.foregroundColor, 0.07) : "transparent"
+        color: area.pressed ? Qt.alpha(Config.foregroundColor, 0.16)
+             : area.containsMouse ? Qt.alpha(Config.foregroundColor, 0.12)
+             : Qt.alpha(Config.foregroundColor, 0.07)
 
         Behavior on color {
             ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }

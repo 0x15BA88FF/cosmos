@@ -258,10 +258,12 @@ Singleton {
   // and an icon's menu, entered by clicking the connectivity indicator.
   //
   // It is one vertical stack at a fixed content width — a 2x2 grid of
-  // toggles, then the brightness, volume and microphone sliders — and
-  // nothing in it sits on a card. The toggles and the sliders are *on* the
-  // panel, which is why there are no container metrics here: the panel is the
-  // only surface, and a box drawn inside it would be a second one.
+  // toggles, then the brightness, volume and microphone sliders.
+  //
+  // Each control carries its own dim surface (a capsule behind a tile, the
+  // track behind a slider), and nothing groups them — which is why there are
+  // no container metrics here. A box around the grid or around the sliders
+  // would be a second outline inside the island's own.
 
   // Fixed, unlike the launcher's and the menu's bounds. Those grow with their
   // content because their content is text of unknown length; this panel's
