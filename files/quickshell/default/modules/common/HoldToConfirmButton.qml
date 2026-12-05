@@ -18,6 +18,11 @@ Item {
     // Ring and icon tint while the hold is arming
     property color armColor: Config.dangerColor
 
+    // Whether the button can be held at all. Opt-out, defaulting to true. Same
+    // property, meaning and mechanism as ToggleButton's and IconButton's: a
+    // `visible: false` MouseArea, not a disabled one (DI-008).
+    property bool interactive: true
+
     // Fired once when the hold completes; a quick release fires nothing
     signal held()
 
@@ -119,6 +124,7 @@ Item {
     MouseArea {
         id: area
         anchors.fill: parent
+        visible: root.interactive
         cursorShape: Qt.PointingHandCursor
 
         onPressed: {

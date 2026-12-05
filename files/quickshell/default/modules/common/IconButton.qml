@@ -30,6 +30,14 @@ Item {
     // Optional animated rotation for the icon, e.g. the tray chevron
     property real iconRotation: 0
 
+    // Whether the button can be pressed. Opt-out, defaulting to true, so every
+    // existing call site is unaffected. Same property, same meaning and same
+    // mechanism as ToggleButton's: it gates `visible` on the MouseArea rather
+    // than `enabled`, because a disabled MouseArea is not reliably out of the
+    // input path (DI-008, agent guide §6 pitfall 1), and `visible` is also what
+    // the keyboard ring walks.
+    property bool interactive: true
+
     signal clicked()
     signal rightClicked()
     signal middleClicked()
@@ -66,6 +74,7 @@ Item {
         id: area
 
         anchors.fill: parent
+        visible: root.interactive
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         hoverEnabled: root.tracksHover
