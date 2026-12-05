@@ -29,5 +29,6 @@ singleton DisplayService 1.0 DisplayService.qml
 singleton GamingModeService 1.0 GamingModeService.qml
 singleton InputDevicesService 1.0 InputDevicesService.qml
 singleton TogglesService 1.0 TogglesService.qml
+singleton RadioService 1.0 RadioService.qml
 singleton TooltipService 1.0 TooltipService.qml
 singleton RecorderService 1.0 RecorderService.qml
