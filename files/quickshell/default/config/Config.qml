@@ -476,6 +476,22 @@ Singleton {
   readonly property int clockAlarmRowSpacing: 4
   readonly property int clockAlarmRowRadius: 12
 
+  // The day selector in the add form: seven circles across the page.
+  readonly property int clockDaySize: 30
+  readonly property int clockDaySpacing: 5
+
+  // How far back a missed alarm is still worth ringing.
+  //
+  // A lid closed at 23:00 and opened at 07:40 should ring the 07:30 alarm; the
+  // same lid opened at 16:00 should not — the reminder has stopped being one
+  // and become an interruption about this morning. An hour is the span in which
+  // "you just missed it" is still true.
+  //
+  // This only ever applies to a shell that was *running* through the miss: the
+  // last-checked moment is deliberately not persisted, so a restart never fires
+  // anything retroactively (see AlarmService.lastCheck).
+  readonly property int alarmCatchUpMinutes: 60
+
   // How long a fired alarm keeps the island marked. Longer than an ordinary
   // alert, because an alarm is the one thing here that is meant to interrupt.
   readonly property int alarmRingMinutes: 1

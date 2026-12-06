@@ -37,6 +37,7 @@ Item {
     KanataView {}
     TimerDoneView {}
     PomodoroPhaseView {}
+    AlarmRingView {}
     KeyboardLockView {}
     HyprlandReloadView {}
     StorageDevicesView {}

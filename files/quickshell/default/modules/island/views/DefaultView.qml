@@ -64,8 +64,9 @@ RowLayout {
             // Whichever one it is reporting, which is the same priority the
             // indicator itself draws by
             ClockPanelService.showPage(
-                PomodoroService.running || PomodoroService.paused
-                    ? "pomodoro" : "timer");
+                AlarmService.ringing !== null ? "alarms"
+                    : PomodoroService.running || PomodoroService.paused
+                        ? "pomodoro" : "timer");
         }
     }
 

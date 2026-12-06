@@ -90,6 +90,21 @@ Singleton {
         root.selectedDay = root.selectedDay === value ? "" : value;
     }
 
+    // ---- the alarms page's two modes --------------------------------------
+    //
+    // Whether the alarms page is showing its add form instead of its list.
+    //
+    // Here rather than in the view for the reason the page is: the panel is
+    // destroyed whenever the island hides, and a form that vanished because
+    // the cursor left the island would lose what was typed into it. It is also
+    // what makes the form reachable from the IPC — it is otherwise only
+    // reachable by clicking a 24px button, which is the same argument every
+    // other surface in this island makes for having one.
+    property bool alarmFormOpen: false
+
+    function openAlarmForm(): void { root.alarmFormOpen = true; }
+    function closeAlarmForm(): void { root.alarmFormOpen = false; }
+
     // ---- opening ----------------------------------------------------------
     //
     // A fresh open lands on whatever is *running* — a countdown is the thing
@@ -117,6 +132,7 @@ Singleton {
         root.page = 0;
         root.monthOffset = 0;
         root.selectedDay = "";
+        root.alarmFormOpen = false;
     }
 
     // Clock-panel IPC. The panel is otherwise only reachable by clicking the
@@ -144,6 +160,9 @@ Singleton {
 
         function month(offset: int): void { root.showMonth(offset); }
 
+        // quickshell ipc call clock alarmForm true
+        function alarmForm(open: bool): void { root.alarmFormOpen = open === true; }
+
         function state(): string {
             return JSON.stringify({
                 open: IslandService.clockOpen,
@@ -151,7 +170,8 @@ Singleton {
                 pageName: root.pageName,
                 pages: root.pages,
                 monthOffset: root.monthOffset,
-                selectedDay: root.selectedDay
+                selectedDay: root.selectedDay,
+                alarmFormOpen: root.alarmFormOpen
             });
         }
     }

@@ -56,7 +56,8 @@ Item {
     // Whether a text field inside the panel holds the keyboard. Forwarded to
     // the island, which counts it as the island itself holding the keyboard —
     // see IslandModule.keyboardActive for why that matters more than it looks.
-    readonly property bool inputFocused: tasksPage.inputFocused
+    readonly property bool inputFocused:
+        tasksPage.inputFocused || alarmsPage.inputFocused
 
     // Arrow keys mean directions on screen in here, not steps through the
     // order the controls happen to be written in — the calendar is a 7-column
@@ -149,6 +150,8 @@ Item {
             }
 
             ClockAlarms {
+                id: alarmsPage
+
                 y: 4 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
@@ -240,6 +243,8 @@ Item {
             return tasksPage;
         if (ClockPanelService.pageName === "world")
             return worldPage;
+        if (ClockPanelService.pageName === "alarms")
+            return alarmsPage;
         return null;
     }
 
