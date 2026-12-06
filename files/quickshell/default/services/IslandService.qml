@@ -104,6 +104,17 @@ Singleton {
     // showing, the same split launcherOpen has with LauncherService.
     property bool controlOpen: false
 
+    // The clock panel owns the pill while it is open: the calendar, the
+    // pomodoro, the timer, the world clocks and the alarms, one view at a time.
+    // Like controlOpen it is not a cycle view, and it is entered the same way:
+    // through the compact readout that summarises it, which for this surface is
+    // the clock in the default view.
+    //
+    // What is *inside* it — which view, and where its calendar is looking —
+    // belongs to ClockPanelService; this is only which surface the island is
+    // showing.
+    property bool clockOpen: false
+
     // The omni launcher owns the pill while it is open: the island morphs into
     // it and back. Like statusOpen it is not a cycle view — it is entered
     // deliberately (Super tap, Super+Space, the launcher button) and never
@@ -136,7 +147,8 @@ Singleton {
     // out of any of them — see cycle().
     readonly property bool morphOpen:
         root.launcherOpen || root.statusOpen || root.mediaExpanded
-        || root.menuOpen || root.controlOpen || NotificationService.panelOpen
+        || root.menuOpen || root.controlOpen || root.clockOpen
+        || NotificationService.panelOpen
 
     // Speech-to-text sessions: while heldOpen is true the island stays
     // open on the speech view without cursor or input until the session
@@ -190,6 +202,13 @@ Singleton {
         // below a menu only because a menu cannot be opened from inside it.
         if (root.controlOpen)
             return "control";
+        // The clock panel joins them above a peek on the same reasoning: its
+        // views are scrolled between and its controls clicked, so an arriving
+        // notification must not pull the surface out from under a gesture. It
+        // ranks below the control centre only because the two cannot both be
+        // open and the order has to be written down somewhere.
+        if (root.clockOpen)
+            return "clock";
         if (peeked !== "")
             return peeked;
         if (root.statusOpen)
@@ -335,9 +354,12 @@ Singleton {
         menuTarget = null;
         menuPath = [];
         statusOpen = false;
-        // The panel's own state goes with it — including the pending
-        // device-pick close, which would otherwise fire into the next open
+        clockOpen = false;
+        // The panels' own state goes with them — including the control
+        // centre's pending device-pick close, which would otherwise fire into
+        // the next open
         ControlService.reset();
+        ClockPanelService.reset();
         NotificationService.closeSurfaces();
 
         // Keep showing the current view while the pill animates out; reset
@@ -551,6 +573,60 @@ Singleton {
 
         if (!items || items.indexOf(root.menuTarget) < 0)
             root.closeMenu();
+    }
+
+    // ---- the clock panel -------------------------------------------------
+    //
+    // Committed rather than merely shown, like the control centre and for the
+    // same reason: the panel is scrolled, clicked and driven with the keyboard,
+    // and an uncommitted island neither holds the keyboard nor stops its own
+    // idle countdown — so a panel left alone for a moment mid-gesture would
+    // hide itself.
+    function openClock() {
+        root.claimSpawn("clock");
+
+        // Commit first: it may call show(), and show() clears a stale
+        // clockOpen through applyPendingReset(). Setting the flag before that
+        // would clear the open we are in the middle of performing — the same
+        // ordering openControl() and openLauncher() need.
+        root.commit(false);
+
+        // One surface owns the pill. The clock panel is taking it, so anything
+        // else holding it has to let go.
+        root.mediaExpanded = false;
+        root.statusOpen = false;
+        root.launcherOpen = false;
+        root.controlOpen = false;
+        root.closeMenu();
+        NotificationService.closePanel();
+
+        ClockPanelService.enter();
+        root.clockOpen = true;
+        root.interact();
+    }
+
+    function closeClock() {
+        if (!root.clockOpen)
+            return;
+
+        // The panel is what put the island on screen, so leaving it leaves the
+        // island — the same rule every other surface follows through
+        // spawnSurface, applied by the one function that knows it.
+        if (root.spawnSurface === "clock") {
+            root.hide();
+            return;
+        }
+
+        root.clockOpen = false;
+        ClockPanelService.reset();
+        root.interact();
+    }
+
+    function toggleClock() {
+        if (root.clockOpen)
+            root.closeClock();
+        else
+            root.openClock();
     }
 
     // ---- the omni launcher ----------------------------------------------
@@ -872,6 +948,21 @@ Singleton {
                 return false;
 
             root.closeControl();
+            return true;
+        }
+
+        // The clock panel is one level, with nothing inside it that back could
+        // mean instead: its views are a pager, and paging is not a stack (see
+        // ClockPanelService.cyclePage — it clamps rather than wrapping, and
+        // Up/Down move it). So back leaves the panel, or the island when the
+        // panel is what put it there.
+        if (root.clockOpen) {
+            if (root.spawnSurface === "clock")
+                return false;
+
+            root.clockOpen = false;
+            ClockPanelService.reset();
+            root.interact();
             return true;
         }
 

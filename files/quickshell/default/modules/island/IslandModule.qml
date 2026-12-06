@@ -31,21 +31,21 @@ PanelWindow {
     readonly property real activeSlotHeight: Math.max(
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
-        speechSlot.targetHeight,
+        speechSlot.targetHeight, clockSlot.targetHeight,
         launcherSlot.targetHeight, menuSlot.targetHeight,
         controlSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
-        speechSlot.targetWidth,
+        speechSlot.targetWidth, clockSlot.targetWidth,
         launcherSlot.targetWidth, menuSlot.targetWidth,
         controlSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
-        speechSlot.targetHorizontalPadding,
+        speechSlot.targetHorizontalPadding, clockSlot.targetHorizontalPadding,
         launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
         controlSlot.targetHorizontalPadding)
 
@@ -153,6 +153,7 @@ PanelWindow {
     readonly property bool panelShape:
         island.notificationOpen || IslandService.launcherOpen
         || IslandService.menuOpen || IslandService.controlOpen
+        || IslandService.clockOpen
 
     // The corner the current panel wants. All four agree today (20), and they
     // are still read separately: they are different surfaces' metrics and
@@ -162,7 +163,9 @@ PanelWindow {
         : IslandService.menuOpen
             ? Config.menuRadius
             : IslandService.controlOpen
-                ? Config.controlRadius : Config.launcherRadius
+                ? Config.controlRadius
+                : IslandService.clockOpen
+                    ? Config.clockRadius : Config.launcherRadius
 
     // The notification centre lives in the pill (declared later in this
     // file); the id still resolves document-wide, but guard against it being
@@ -497,6 +500,9 @@ PanelWindow {
         case "workspaces": return workspacesView;
         case "applications": return applicationsView;
         case "speech": return speechView;
+        // The clock panel: the ring walks the current view's own controls and
+        // the column of dots beside them
+        case "clock": return clockView;
         // An icon's menu: the ring walks its rows, which are plain
         // MouseAreas like the icons the menu was opened from
         case "menu": return menuView;
@@ -553,6 +559,11 @@ PanelWindow {
         // from rather than to the top of the panel
         if (view === "control")
             return "control:" + ControlService.menu + ":" + ControlService.group;
+        // Each of the clock panel's views is its own list of controls, so each
+        // keys its own context — paging away and back returns the ring to the
+        // control it was on rather than to the top of the panel
+        if (view === "clock")
+            return "clock:" + ClockPanelService.pageName;
         return view;
     }
 
@@ -1129,6 +1140,15 @@ PanelWindow {
         case Qt.Key_Up:
             if (adjustSelection(1))
                 break;
+            // In the clock panel they move the *pager*, which is the same thing
+            // they mean on the island's own views one level up: Up/Down change
+            // which view you are looking at. Its controls are reached with Tab
+            // and Left/Right instead.
+            if (IslandService.clockOpen) {
+                IslandService.interact();
+                ClockPanelService.cyclePage(-1);
+                break;
+            }
             if (IslandService.menuOpen || IslandService.controlOpen)
                 moveDirection(0, -1);
             else
@@ -1137,6 +1157,11 @@ PanelWindow {
         case Qt.Key_Down:
             if (adjustSelection(-1))
                 break;
+            if (IslandService.clockOpen) {
+                IslandService.interact();
+                ClockPanelService.cyclePage(1);
+                break;
+            }
             if (IslandService.menuOpen || IslandService.controlOpen)
                 moveDirection(0, 1);
             else
@@ -1869,7 +1894,7 @@ PanelWindow {
                 default: defaultSlot.distance, status: statusSlot.distance,
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
-                speech: speechSlot.distance,
+                speech: speechSlot.distance, clock: clockSlot.distance,
                 launcher: launcherSlot.distance, menu: menuSlot.distance,
                 control: controlSlot.distance
             },
@@ -1877,7 +1902,7 @@ PanelWindow {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
-                speech: speechSlot.shown,
+                speech: speechSlot.shown, clock: clockSlot.shown,
                 launcher: launcherSlot.shown, menu: menuSlot.shown,
                 control: controlSlot.shown
             },
@@ -2109,6 +2134,25 @@ PanelWindow {
     // selectionSettle is what finally drops them. `false` keeps the index, so
     // a hotplug that does not change the row count leaves the ring where the
     // user put it.
+    // Paging the clock panel swaps which view's controls are in the scene, so
+    // the ring has to be re-walked — and `false` keeps the index, which with the
+    // per-view focus memory (see keyboardContext) is what returns the ring to
+    // the control it was on rather than to the panel's first one.
+    //
+    // Both passes, like the control centre's: the pages are all shown while the
+    // strip is sliding, so the immediate walk can still collect the outgoing
+    // view's controls and selectionSettle is what finally drops them.
+    Connections {
+        target: clockView
+
+        function onRingContentsChanged() {
+            if (island.keyboardActive)
+                island.refreshSelection(false);
+
+            selectionSettle.restart();
+        }
+    }
+
     Connections {
         target: controlView
 
@@ -2936,6 +2980,31 @@ PanelWindow {
 
                 ControlView {
                     id: controlView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // The clock panel: a calendar, a pomodoro, a timer, world clocks
+            // and alarms, one view at a time. An overlay like the launcher and
+            // the control centre, out of the scroll cycle: entered by clicking
+            // the clock in the default view, left through the island's back
+            // gesture.
+            //
+            // It declares all three metrics, so the pill takes its size and
+            // padding from the panel itself and the panel needs no special case
+            // (DI-017). Its content height never changes — every view in it is
+            // the same height — so the pill morphs on the way in and out and
+            // not once in between.
+            ViewSlot {
+                id: clockSlot
+                viewName: "clock"
+                implicitWidth: clockView.implicitWidth
+                contentHeight: clockView.implicitHeight
+                horizontalPadding: clockView.horizontalPadding
+                verticalPadding: clockView.verticalPadding
+
+                ClockView {
+                    id: clockView
                     anchors.centerIn: parent
                 }
             }

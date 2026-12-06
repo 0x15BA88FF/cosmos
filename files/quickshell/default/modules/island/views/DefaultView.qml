@@ -44,10 +44,13 @@ RowLayout {
         }
     }
 
+    // The clock is the way into the clock panel: calendar, pomodoro, timer,
+    // world clocks, alarms. Same contract as its neighbours — a compact
+    // readout, and a click into the surface it summarises.
     TimeIndicator {
         Layout.alignment: Qt.AlignVCenter
         Layout.fillWidth: true
-        onClicked: IslandService.interact()
+        onClicked: IslandService.openClock()
     }
 
     RowLayout {

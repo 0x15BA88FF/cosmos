@@ -16,7 +16,9 @@ Item {
     Behavior on scale { NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard } }
 
     // Clickable, but no background pill: the time is a plain readout rather
-    // than a filled button
+    // than a filled button. The click opens the clock panel — the same contract
+    // every other indicator in this row has, where a compact readout is the way
+    // into the surface that expands on it.
     MouseArea {
         id: area
 

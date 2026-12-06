@@ -346,6 +346,122 @@ Singleton {
       + menuMaxRows * menuRowHeight
       + (menuMaxRows - 1) * menuRowSpacing
 
+  // ---- the clock panel ---------------------------------------------------
+  //
+  // The surface the island morphs into when the clock in its default view is
+  // clicked: one view at a time — calendar, pomodoro, timer, world clocks,
+  // alarms — with a slim column of dots on the right edge saying which.
+  //
+  // **Every view is exactly `clockPageHeight` tall.** That is the panel's one
+  // hard rule: the island must not resize while a scroll gesture moves between
+  // views, so a page that wants more room elides or scrolls inside itself
+  // rather than growing the pill (the alarms list does exactly that). The pill
+  // morphs once on the way in and once on the way out, and never in between.
+  readonly property int clockWidth: 320
+  readonly property int clockPadding: 12
+
+  // A panel corner rather than a capsule one, and the same radius the
+  // launcher, the icon menu and the control centre use — see
+  // IslandModule.panelCorner.
+  readonly property int clockRadius: 20
+
+  // The pager's own width: the panel minus the dot column it sits beside.
+  readonly property int clockDotColumnWidth: 16
+  readonly property int clockPageWidth: clockWidth - clockDotColumnWidth
+
+  // Derived from the calendar, which is the one page whose height is not a
+  // choice: a header, the weekday letters and six rows of cells (see
+  // clockCalendarRows). Every other page is laid out to fit this.
+  readonly property int clockPageHeight: clockHeaderHeight + clockHeaderGap
+      + clockWeekdayHeight + clockCalendarRows * clockCellHeight
+
+  readonly property int clockHeaderHeight: 24
+  readonly property int clockHeaderGap: 8
+
+  // The position dots: a column on the trailing edge, the current one drawn as
+  // a capsule rather than a bigger circle — a dot that grows moves its
+  // neighbours, and one that lengthens does not. Clickable, unlike the control
+  // centre's page dots, because five views is a set you aim at rather than a
+  // position readout.
+  readonly property int clockDotSize: 5
+  readonly property int clockDotActiveLength: 12
+  readonly property int clockDotSpacing: 6
+  readonly property int clockDotHitSize: 16
+
+  // ---- the calendar ------------------------------------------------------
+  //
+  // Always six rows, whatever the month needs. February on a Monday fits in
+  // four and a 31-day month starting on Sunday needs six, so a grid that sized
+  // itself would change the panel's height depending on the month — which is
+  // the one thing this panel does not do.
+  readonly property int clockCalendarRows: 6
+  readonly property int clockWeekdayHeight: 16
+  readonly property int clockCellHeight: 30
+  readonly property int clockCellRadius: 9
+
+  // How far a neighbouring month's days are faded. They are still real
+  // targets — clicking one jumps to that month — so they read as dimmed
+  // rather than disabled.
+  readonly property real clockOutsideOpacity: 0.3
+
+  // ---- the pomodoro ------------------------------------------------------
+  //
+  // Minutes, because that is the unit the technique is described in and the
+  // unit anyone changing them thinks in. The service converts once.
+  readonly property int pomodoroFocusMinutes: 25
+  readonly property int pomodoroShortBreakMinutes: 5
+  readonly property int pomodoroLongBreakMinutes: 15
+
+  // How many focus sessions make a cycle: the fourth break is the long one,
+  // and the markers under the ring count to this.
+  readonly property int pomodoroCycleLength: 4
+
+  // ---- the timer ---------------------------------------------------------
+  readonly property var timerPresetMinutes: [1, 5, 10, 15, 25]
+  readonly property int timerDefaultMinutes: 5
+
+  // What "+1 min" adds, in seconds — to a running timer or a finished one
+  readonly property int timerBumpSeconds: 60
+
+  // The ring both the pomodoro and the timer draw, and the small one the
+  // collapsed island shows beside the clock while either runs.
+  readonly property int clockRingSize: 116
+  readonly property int clockRingThickness: 6
+  readonly property int clockPillRingSize: 16
+  readonly property int clockPillRingThickness: 2
+
+  // ---- world clocks ------------------------------------------------------
+  //
+  // Display name and IANA zone. The zone is resolved to a UTC offset once an
+  // hour by one short process — QML's engine has no `Intl`, so neither
+  // `Qt.formatDateTime` nor `toLocaleString` can be told a timezone, and the
+  // offset is the only portable way in. See WorldClockService.
+  readonly property var worldClocks: [
+      { name: "London", zone: "Europe/London" },
+      { name: "New York", zone: "America/New_York" },
+      { name: "Tokyo", zone: "Asia/Tokyo" }
+  ]
+
+  readonly property int clockCityHeight: 44
+
+  // ---- alarms ------------------------------------------------------------
+  //
+  // Where the alarms are kept. A fixed path rather than `Quickshell.stateDir`,
+  // which is hashed per config *path* (~/.local/state/quickshell/by-shell/<id>)
+  // — running this shell by path instead of by name would silently hand it a
+  // different set of alarms. Never the config directory: that is a live-edited
+  // Nix checkout.
+  readonly property string alarmStatePath:
+      Quickshell.env("HOME") + "/.local/state/cosmos/alarms.json"
+
+  readonly property int clockAlarmRowHeight: 48
+  readonly property int clockAlarmRowSpacing: 4
+  readonly property int clockAlarmRowRadius: 12
+
+  // How long a fired alarm keeps the island marked. Longer than an ordinary
+  // alert, because an alarm is the one thing here that is meant to interrupt.
+  readonly property int alarmRingMinutes: 1
+
   // ---- control centre --------------------------------------------------
   //
   // The quick settings panel: a surface inside the island like the launcher
