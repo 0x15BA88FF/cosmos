@@ -1,5 +1,7 @@
 singleton ClockService 1.0 ClockService.qml
 singleton ClockPanelService 1.0 ClockPanelService.qml
+singleton TimerService 1.0 TimerService.qml
+singleton NotifyService 1.0 NotifyService.qml
 singleton IslandService 1.0 IslandService.qml
 singleton LauncherService 1.0 LauncherService.qml
 singleton ClipboardService 1.0 ClipboardService.qml

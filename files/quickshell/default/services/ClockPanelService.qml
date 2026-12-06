@@ -128,7 +128,11 @@ Singleton {
         function toggle(): void { IslandService.toggleClock(); }
 
         function page(index: int): void { root.setPage(index); }
-        function show(name: string): void { root.showPage(String(name)); }
+
+        // Named "view" and not "show": the CLI has its own `ipc show`
+        // subcommand and rejects `ipc call clock show timer` before it ever
+        // reaches the shell.
+        function view(name: string): void { root.showPage(String(name)); }
         function next(): bool { return root.cyclePage(1); }
         function previous(): bool { return root.cyclePage(-1); }
 

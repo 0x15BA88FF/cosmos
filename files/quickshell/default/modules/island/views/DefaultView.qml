@@ -53,6 +53,18 @@ RowLayout {
         onClicked: IslandService.openClock()
     }
 
+    // What is counting, if anything. Beside the clock rather than in the
+    // right-hand group, because it belongs to the clock: it is the panel the
+    // clock opens, reporting itself while that panel is closed.
+    SessionIndicator {
+        Layout.alignment: Qt.AlignVCenter
+        Layout.rightMargin: root.groupGap
+        onClicked: {
+            IslandService.openClock();
+            ClockPanelService.showPage("timer");
+        }
+    }
+
     RowLayout {
         Layout.alignment: Qt.AlignVCenter
         Layout.leftMargin: root.groupGap

@@ -79,11 +79,11 @@ Item {
         height: Config.clockPageHeight
         clip: true
 
-        Column {
+        Item {
             id: strip
 
             width: pager.width
-            spacing: 0
+            height: Config.clockPageHeight * ClockPanelService.pageCount
 
             // One page height per view, and the strip is taller than the
             // panel: the pager's clip is what makes only one show.
@@ -98,40 +98,51 @@ Item {
                 }
             }
 
+            // Placed by arithmetic in a plain Item, *not* stacked by a Column.
+            //
+            // A positioner skips children that are not visible — so hiding the
+            // four pages that are off-screen made the Column stack the one that
+            // was left at y 0, the strip's offset then pushed it out of the
+            // clip, and the panel drew nothing at all from page two onward.
+            // Measured through `islandDebug ring`, which reported the timer
+            // page's controls at y −444. The emoji grid hit the same thing from
+            // the other direction (see the refactor log): a fixed layout has
+            // nothing to negotiate and cannot decline to run.
+            //
             // Each page is `visible` only when it is the one showing — not
             // merely clipped. That is what keeps the keyboard ring on the view
-            // the user is looking at (the walk reads `visible`, DI-008), and
-            // it keeps four pages' worth of bindings from being live while one
-            // is on screen.
-            //
-            // While the strip is sliding both the outgoing and the incoming
-            // page are shown, because otherwise one would vanish rather than
-            // slide away.
+            // the user is looking at (the walk reads `visible`, DI-008) and
+            // keeps four pages' worth of bindings idle while one is on screen.
             ClockCalendar {
+                y: 0
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(0)
             }
 
             ClockPomodoro {
+                y: Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(1)
             }
 
             ClockTimer {
+                y: 2 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(2)
             }
 
             ClockWorld {
+                y: 3 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(3)
             }
 
             ClockAlarms {
+                y: 4 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(4)

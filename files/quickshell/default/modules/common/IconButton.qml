@@ -15,6 +15,12 @@ Item {
     // style, e.g. the red of a recording's stop button
     property color buttonColor: Qt.alpha(Config.foregroundColor, 0.15)
 
+    // The glyph's own colour, for the one case the default cannot serve: a
+    // button whose circle is *filled* with the foreground needs a dark glyph
+    // on it, the same inversion ControlToggle's lit tiles use. Defaulted, so
+    // every existing call site is unaffected.
+    property color iconColor: Config.foregroundColor
+
     // Tint the circle takes while the cursor is over it.
     //
     // Opt-in, and deliberately so: hover tracking is only switched on once a
@@ -65,7 +71,7 @@ Item {
         name: root.icon
         size: root.iconSize
         anchors.centerIn: parent
-        color: Config.foregroundColor
+        color: root.iconColor
         rotation: root.iconRotation
         Behavior on rotation { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
     }

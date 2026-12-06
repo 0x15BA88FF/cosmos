@@ -8,6 +8,12 @@ mkFeature args {
     packages = with pkgs; [
       cava
       udisks2
+      # notify-send, for the clock panel's timers and alarms: an alert that
+      # only exists inside the island is one you miss while looking at
+      # something else, and this shell *is* the notification daemon — so a
+      # notification it sends comes straight back to it as a toast, and would
+      # also reach any other daemon that replaced it.
+      libnotify
       qt6.qtsvg
       quickshell
       qt6.qt5compat

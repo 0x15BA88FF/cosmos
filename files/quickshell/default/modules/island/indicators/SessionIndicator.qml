@@ -1,0 +1,117 @@
+import QtQuick
+
+import "../../common"
+import "../../../config"
+import "../../../services"
+
+// A countdown in progress, beside the clock in the island's default view: a
+// small ring and the time left.
+//
+// The clock panel is a *surface*, and a surface is only on screen while you are
+// looking at it — so a timer set there would otherwise be invisible the moment
+// the island collapsed, which is the state the island spends nearly all its
+// time in. This is the collapsed island's answer to "is anything counting?",
+// and clicking it goes back to the view that owns it.
+//
+// It is conditional, like CaptureIndicator and unlike the row's other widgets:
+// it takes no width while nothing is counting, so the pill is exactly as wide
+// as it has something to say.
+//
+// The stopwatch is deliberately *not* here. It has no end, so it has no ring to
+// draw and no remaining time to show — and a readout that counted up in the
+// pill would be a clock beside the clock.
+Item {
+    id: root
+
+    signal clicked()
+
+    // Which session the pill is showing. The pomodoro outranks the timer when
+    // both run: it is the longer commitment, and the one whose phase changing
+    // is an event in itself.
+    readonly property bool pomodoro: false
+    readonly property bool timer: TimerService.running || TimerService.paused
+
+    readonly property bool active: root.pomodoro || root.timer
+
+    readonly property real progress: root.timer ? TimerService.progress : 0
+    readonly property int remaining: root.timer ? TimerService.remaining : 0
+
+    // Paused is amber, exactly as the panel's own ring is: the island should
+    // never be the only place that disagrees about what a colour means.
+    readonly property color accent: root.timer && TimerService.paused
+        ? Config.amberColor : Config.foregroundColor
+
+    // mm:ss, and no hours: a pill is a glance, and a countdown long enough to
+    // need an hours field is one the panel is for.
+    readonly property string label: {
+        const total = Math.max(0, root.remaining);
+        const minutes = Math.floor(total / 60000);
+        const seconds = Math.floor(total / 1000) % 60;
+
+        if (minutes >= 60)
+            return Math.floor(minutes / 60) + "h" + (minutes % 60);
+
+        return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+    }
+
+    implicitWidth: root.active
+        ? Config.clockPillRingSize + 4 + text.implicitWidth : 0
+    implicitHeight: 24
+
+    visible: root.implicitWidth > 0.001
+    clip: true
+
+    Behavior on implicitWidth {
+        NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+    }
+
+    scale: area.pressed ? 0.88 : 1
+
+    Behavior on scale {
+        NumberAnimation { duration: Config.durationInstant; easing.type: Config.easingStandard }
+    }
+
+    ProgressRing {
+        id: ring
+
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+
+        width: Config.clockPillRingSize
+        height: Config.clockPillRingSize
+
+        thickness: Config.clockPillRingThickness
+        progress: root.progress
+        color: root.accent
+    }
+
+    Text {
+        id: text
+
+        anchors.left: ring.right
+        anchors.leftMargin: 4
+        anchors.verticalCenter: parent.verticalCenter
+
+        text: root.label
+        font.pixelSize: 11
+        font.bold: true
+        color: root.accent
+    }
+
+    MouseArea {
+        id: area
+
+        anchors.fill: parent
+
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+
+        onClicked: root.clicked()
+    }
+
+    Tooltip {
+        text: root.timer
+            ? (TimerService.paused ? "Timer paused" : "Timer running")
+            : "Session running"
+    }
+}

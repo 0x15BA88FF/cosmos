@@ -35,6 +35,7 @@ Item {
     CriticalWindowView {}
     KeyboardLayoutView {}
     KanataView {}
+    TimerDoneView {}
     KeyboardLockView {}
     HyprlandReloadView {}
     StorageDevicesView {}
