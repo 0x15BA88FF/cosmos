@@ -16,10 +16,6 @@ import "../../../services"
 // It is conditional, like CaptureIndicator and unlike the row's other widgets:
 // it takes no width while nothing is counting, so the pill is exactly as wide
 // as it has something to say.
-//
-// The stopwatch is deliberately *not* here. It has no end, so it has no ring to
-// draw and no remaining time to show — and a readout that counted up in the
-// pill would be a clock beside the clock.
 Item {
     id: root
 
@@ -28,18 +24,33 @@ Item {
     // Which session the pill is showing. The pomodoro outranks the timer when
     // both run: it is the longer commitment, and the one whose phase changing
     // is an event in itself.
-    readonly property bool pomodoro: false
-    readonly property bool timer: TimerService.running || TimerService.paused
+    readonly property bool pomodoro:
+        PomodoroService.running || PomodoroService.paused
+    readonly property bool timer:
+        !root.pomodoro && (TimerService.running || TimerService.paused)
 
     readonly property bool active: root.pomodoro || root.timer
 
-    readonly property real progress: root.timer ? TimerService.progress : 0
-    readonly property int remaining: root.timer ? TimerService.remaining : 0
+    readonly property real progress: root.pomodoro
+        ? PomodoroService.progress : root.timer ? TimerService.progress : 0
 
-    // Paused is amber, exactly as the panel's own ring is: the island should
-    // never be the only place that disagrees about what a colour means.
-    readonly property color accent: root.timer && TimerService.paused
-        ? Config.amberColor : Config.foregroundColor
+    readonly property int remaining: root.pomodoro
+        ? PomodoroService.remaining : root.timer ? TimerService.remaining : 0
+
+    // Paused is amber and a break is green, exactly as the panel's own rings
+    // are: the island must never be the one place that disagrees about what a
+    // colour means.
+    readonly property color accent: {
+        if (root.pomodoro) {
+            if (PomodoroService.paused)
+                return Config.amberColor;
+            return PomodoroService.onBreak
+                ? Config.greenColor : Config.foregroundColor;
+        }
+
+        return root.timer && TimerService.paused
+            ? Config.amberColor : Config.foregroundColor;
+    }
 
     // mm:ss, and no hours: a pill is a glance, and a countdown long enough to
     // need an hours field is one the panel is for.
@@ -110,8 +121,11 @@ Item {
     }
 
     Tooltip {
-        text: root.timer
-            ? (TimerService.paused ? "Timer paused" : "Timer running")
-            : "Session running"
+        text: root.pomodoro
+            ? PomodoroService.phaseName
+                + (PomodoroService.paused ? " · paused" : "")
+            : root.timer
+                ? (TimerService.paused ? "Timer paused" : "Timer running")
+                : "Session running"
     }
 }

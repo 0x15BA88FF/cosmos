@@ -147,6 +147,13 @@ Item {
                 height: Config.clockPageHeight
                 visible: root.pageShown(4)
             }
+
+            ClockTasks {
+                y: 5 * Config.clockPageHeight
+                width: strip.width
+                height: Config.clockPageHeight
+                visible: root.pageShown(5)
+            }
         }
     }
 

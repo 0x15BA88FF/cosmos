@@ -23,7 +23,7 @@ Singleton {
 
     // The views, in order. The dots count these and the pager lays them out,
     // so adding one is appending a name here and a page to ClockView.
-    readonly property var pages: ["calendar", "pomodoro", "timer", "world", "alarms"]
+    readonly property var pages: ["calendar", "pomodoro", "timer", "world", "alarms", "tasks"]
 
     property int page: 0
 
@@ -92,17 +92,23 @@ Singleton {
 
     // ---- opening ----------------------------------------------------------
     //
-    // A fresh open lands on the calendar; reopening while the island is still
-    // up keeps the page, because then it is the same visit. Once the pomodoro
-    // and the timer exist this prefers whichever of them is *running* — a
-    // countdown is worth seeing — which is why the rule lives here rather than
-    // in the caller.
+    // A fresh open lands on whatever is *running* — a countdown is the thing
+    // worth seeing, and the pomodoro outranks the timer the same way it does in
+    // the collapsed island's pill — and on the calendar otherwise. Reopening
+    // while the island is still up keeps the page, because then it is the same
+    // visit.
     //
     // The calendar's own position is always reset: a month you scrolled to
     // three visits ago is not where you meant to land.
     function enter(): void {
         root.monthOffset = 0;
-        root.showPage("calendar");
+
+        if (PomodoroService.running || PomodoroService.paused)
+            root.showPage("pomodoro");
+        else if (TimerService.running || TimerService.paused)
+            root.showPage("timer");
+        else
+            root.showPage("calendar");
     }
 
     // The island hid, taking the panel with it. Only the view's own position

@@ -6,7 +6,7 @@ import QtQuick
 
 import "../config"
 
-// The clock panel's countdown and its stopwatch.
+// The clock panel's countdown.
 //
 // Here rather than in the view because the view is destroyed and rebuilt all
 // the time — the island shows on hover and hides on idle — and a timer that
@@ -21,10 +21,6 @@ import "../config"
 // per-second pulse does is ask the view to redraw. A timer built the other way
 // (subtract 1000ms per tick) drifts by however much the shell was busy and
 // loses the whole suspend.
-//
-// The two are independent on purpose: the mode switch in the view is about
-// which one you are *looking at*, not which one exists. Starting a stopwatch
-// while a timer runs would otherwise silently throw the timer away.
 Singleton {
     id: root
 
@@ -144,46 +140,12 @@ Singleton {
         root.start(step);
     }
 
-    // ---- the stopwatch ----------------------------------------------------
-
-    property double startedAt: 0
-    property int accumulated: 0
-
-    readonly property bool watchRunning: root.startedAt > 0
-
-    readonly property int elapsed: {
-        if (!root.watchRunning)
-            return root.accumulated;
-
-        const tick = ClockService.second;
-        return root.accumulated + Math.max(0, Date.now() - root.startedAt);
-    }
-
-    // The ring wraps once a minute, so it reads as a second hand rather than
-    // as progress towards nothing: a stopwatch has no end to be a fraction of.
-    readonly property real watchProgress: (root.elapsed % 60000) / 60000
-
-    function watchToggle(): void {
-        if (root.watchRunning) {
-            root.accumulated = root.elapsed;
-            root.startedAt = 0;
-            return;
-        }
-
-        root.startedAt = Date.now();
-    }
-
-    function watchReset(): void {
-        root.startedAt = 0;
-        root.accumulated = 0;
-    }
-
     // ---- the second hand --------------------------------------------------
     //
     // Asked for only while something is actually counting, and handed back the
     // moment it is not: the shell's 1s pulse does not run when the panel is
     // closed and nothing is going (see ClockService.wantSeconds).
-    readonly property bool counting: root.running || root.watchRunning
+    readonly property bool counting: root.running
 
     onCountingChanged: {
         if (root.counting)
@@ -261,9 +223,6 @@ Singleton {
         function reset(): void { root.reset(); }
         function bump(): void { root.bump(); }
 
-        function watch(): void { root.watchToggle(); }
-        function watchReset(): void { root.watchReset(); }
-
         // Fire the end of a countdown without waiting for one, so the alert and
         // the notification can be checked in a second rather than in five
         // minutes
@@ -281,8 +240,6 @@ Singleton {
                 duration: root.duration,
                 remaining: root.remaining,
                 progress: Math.round(root.progress * 1000) / 1000,
-                watchRunning: root.watchRunning,
-                elapsed: root.elapsed,
                 counting: root.counting,
                 secondsWanted: ClockService.secondsWanted
             });
