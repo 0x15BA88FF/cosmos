@@ -2467,9 +2467,17 @@ PanelWindow {
         // The control centre joins them above the peek on the same reasoning:
         // its sliders are dragged and its rows clicked, so a peek must not
         // take it away mid-gesture.
+        // The clock panel is in here for the reason the others are, and leaving
+        // it out is exactly what it looks like: the default view kept drawing
+        // *through* the panel and kept taking clicks, because a slot that is
+        // not told an overlay owns the pill still believes it is shown. The
+        // one-visible-surface invariant is asserted on `visible` and nothing
+        // else (R-A1), so a surface that forgets to claim the pill is a surface
+        // that shares it.
         readonly property bool overlayActive: IslandService.launcherOpen
             || IslandService.menuOpen
             || IslandService.controlOpen
+            || IslandService.clockOpen
             || (IslandService.peeked === ""
                 && (IslandService.statusOpen || IslandService.heldOpen))
 
