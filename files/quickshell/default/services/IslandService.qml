@@ -138,21 +138,6 @@ Singleton {
         root.launcherOpen || root.statusOpen || root.mediaExpanded
         || root.menuOpen || root.controlOpen || NotificationService.panelOpen
 
-    // Where the actions view is in the action tree: one node id per level
-    // entered, outermost first. Empty is its main row.
-    //
-    // It used to be a single string naming the open submenu, which could only
-    // describe one level — so "capture" and the "video" row inside it were
-    // siblings in the same flat namespace, and getting back out of one needed a
-    // hand-written parent map (`parentSub`). A path says where it is, so back
-    // is a pop and nothing has to be told what hangs off what.
-    property var actionsPath: []
-
-    // The view the island defaults to while a recording session runs
-    // ("video" or "audio"): the whole island shows the recording submenu
-    // while set, not just the actions view; "" keeps the normal views
-    property string recordingView: ""
-
     // Speech-to-text sessions: while heldOpen is true the island stays
     // open on the speech view without cursor or input until the session
     // ends
@@ -178,7 +163,11 @@ Singleton {
 
     // Cycle order — the conveyor in IslandModule slides views along this
     // list, so it works for any number of entries
-    readonly property var views: ["default", "applications", "workspaces", "actions"]
+    // The actions view used to be the fourth entry. Its actions are tiles in
+    // the control centre now, so the cycle is three views of *status* — what
+    // the machine is doing — and everything you can do *to* it is one surface
+    // away behind the connectivity indicator.
+    readonly property var views: ["default", "applications", "workspaces"]
 
     readonly property string view: {
         // The launcher outranks everything, peeks included. It holds the
@@ -205,10 +194,6 @@ Singleton {
             return peeked;
         if (root.statusOpen)
             return "status";
-        // A recording session defaults the whole island to the recording
-        // submenu view while it runs
-        if (root.recordingView !== "")
-            return root.recordingView;
         // A speech session shows its view even when the cycled index still
         // waits on a regular view
         if (root.heldOpen)
@@ -349,7 +334,6 @@ Singleton {
         menuKind = "";
         menuTarget = null;
         menuPath = [];
-        actionsPath = [];
         statusOpen = false;
         // The panel's own state goes with it — including the pending
         // device-pick close, which would otherwise fire into the next open
@@ -360,18 +344,6 @@ Singleton {
         // to the default view only once that is over so the swap is never
         // seen
         resetView.restart();
-    }
-
-    // A recording session: the whole island defaults to the capturing
-    // submenu view while it runs; "" (the default) keeps the normal views
-    function setRecordingView(name) {
-        root.recordingView = name;
-    }
-
-    // Called when the session ends; only clears if that view is still set
-    function clearRecordingView(name) {
-        if (root.recordingView === name)
-            root.recordingView = "";
     }
 
     // A re-shown island always starts on the default view
@@ -742,16 +714,11 @@ Singleton {
             revert.stop();
     }
 
-    // Position in the conveyor list: the recording submenus stand in for
-    // the actions view while they are the island's default, so transitions
-    // into and out of a recording animate like any other view
+    // Position in the conveyor list. -1 for anything that is not a cycle view,
+    // which is every overlay surface: they do not ride the conveyor, they
+    // replace it (see ViewSlot.overlayActive).
     function viewCycleIndex(name) {
-        const names = views;
-        if (names.includes(name))
-            return names.indexOf(name);
-        if (name === "video" || name === "audio")
-            return names.indexOf("actions");
-        return -1;
+        return views.indexOf(name);
     }
 
     // Switch to the next view in the cycle; the change lasts until the
@@ -780,7 +747,6 @@ Singleton {
             return;
 
         const current = viewCycleIndex(view);
-        root.recordingView = "";
         peeked = "";
         viewIndex = (current + 1) % views.length;
         updateRevert();
@@ -797,75 +763,36 @@ Singleton {
             return;
 
         const current = viewCycleIndex(view);
-        root.recordingView = "";
         peeked = "";
         viewIndex = (current - 1 + views.length) % views.length;
         updateRevert();
     }
 
-    // Parent of an actions submenu; "" is the main row. Screenshot and
-    // video live one level under capture
-    // ---- the actions tree ------------------------------------------------
+    // ---- the actions ------------------------------------------------------
 
-    // Descend into a submenu. The whole path is taken from the id rather than
-    // pushed onto what is already there, so entering "capture.video" from a
-    // keybind lands with "capture" underneath it and backs out the way a click
-    // would have come in.
-    function enterActions(actionId) {
-        root.actionsPath = ActionsService.pathTo(actionId);
-        root.interact();
-    }
+    // Open the control centre with one group of actions expanded: the IPC's way
+    // in (`ipc call actions open capture.video`), the shape a keybind onto one
+    // group wants, and what a strip calls when a node inside it is itself a
+    // group.
+    //
+    // This is all that is left of the actions view's navigation. The view had a
+    // path through the catalogue, one level per submenu entered, with its own
+    // enter/leave/reset and a place in the back stack; the panel has one
+    // expanded group at a time and ControlService holds which. The tree is
+    // still a tree — the launcher lists it depth-first, and `actions run <id>`
+    // reaches any leaf — but nothing *navigates* it any more, which is the
+    // whole of what merging the two surfaces removed.
+    function openActions(actionId) {
+        // openControl() claims the spawn surface, commits the island and takes
+        // the pill off whatever else was holding it — all of which this needs
+        // and none of which it should repeat.
+        root.openControl();
 
-    // One level out. Returns false at the main row, which is what tells back()
-    // there is nothing left here to leave.
-    function leaveActions() {
-        if (root.actionsPath.length === 0)
-            return false;
-
-        root.actionsPath = root.actionsPath.slice(0, -1);
-        root.interact();
-        return true;
-    }
-
-    function resetActions() {
-        root.actionsPath = [];
-    }
-
-    // Open the island on the actions view, at a submenu. The IPC's way in, the
-    // shape a keybind onto one group of actions wants (`ipc call actions open
-    // capture.video`), and what the control centre's power button calls to
-    // reach the Power group rather than carrying a second copy of it.
-    function openActionsView(actionId) {
-        root.claimSpawn("actions");
-
-        // One surface owns the pill, and the actions view is a *conveyor* view
-        // — it only appears once the overlays that outrank it have let go (see
-        // `view`). Releasing them is therefore part of opening it, not
-        // something the caller should have to remember: without this the path
-        // and the view index were set correctly and the panel on screen did not
-        // change, which is how `actions open` behaved while the control centre
-        // was up.
-        //
-        // The flag is cleared outright rather than through closeControl(),
-        // which would `hide()` the island when the control centre is what put
-        // it on screen. This is the other half of that function — the path that
-        // hands the pill back to the conveyor and lets the overlay cross-fade
-        // out as itself.
-        if (root.controlOpen)
-            ControlService.reset();
-
-        root.controlOpen = false;
-        root.statusOpen = false;
-        root.mediaExpanded = false;
-
-        const at = root.views.indexOf("actions");
-        if (at >= 0)
-            root.viewIndex = at;
-
-        root.actionsPath = ActionsService.pathTo(actionId);
-
-        if (!root.shown)
-            root.show();
+        // A group only; running a leaf by id is `actions run`, and expanding
+        // something that is not a group would leave the strip empty.
+        const node = ActionsService.node(String(actionId ?? ""));
+        ControlService.openGroup(node !== null && node.kind === "submenu"
+            ? node.actionId : "");
 
         root.interact();
     }
@@ -932,8 +859,11 @@ Singleton {
         // step inside the panel, so backing out of it lands on the panel
         // rather than skipping past it to whatever is behind.
         if (root.controlOpen) {
-            if (ControlService.menuOpen) {
-                ControlService.closeMenu();
+            // Either expansion: a device list under a slider, or an action's
+            // options under the grid. One call, so the key and the backdrop
+            // cannot disagree about which of them "back" means.
+            if (ControlService.inlineOpen) {
+                ControlService.closeInline();
                 root.interact();
                 return true;
             }
@@ -963,29 +893,12 @@ Singleton {
         }
 
         // A speech session holds the island on its own view; back ends the
-        // session and returns to the actions view
+        // session and lets the island return to whatever it was showing
         if (root.heldOpen) {
             root.stopSpeech();
             root.interact();
             return true;
         }
-
-        // A recording view replaces the actions submenu while it runs; back
-        // returns to the row it was opened from and leaves the recording
-        // running so it can still be stopped from there
-        if (root.recordingView !== "") {
-            // Land on the row the recording was started from — the ancestors
-            // of its own node, so the stop button is one step away rather than
-            // back at the top of the tree.
-            root.actionsPath = ActionsService.ancestors(
-                ActionsService.recordingNode(root.recordingView));
-            root.recordingView = "";
-            root.interact();
-            return true;
-        }
-
-        if (root.leaveActions())
-            return true;
 
         return false;
     }
@@ -1072,9 +985,11 @@ Singleton {
         viewIndex = views.indexOf("workspaces");
     }
 
-    // Speech-to-text session: hold the island open on the speech view
-    // without cursor or input until stopSpeech; the auto-show runs on the
-    // actions view path so the pill opens onto the speech slot
+    // Speech-to-text session: hold the island open on the speech view without
+    // cursor or input until stopSpeech. The view wins over the cycled index
+    // while it runs (see `view`), so the pill opens straight onto the speech
+    // slot however the session was started — the tile in the control centre,
+    // `actions run speech`, or a keybind.
     function startSpeech() {
         if (!root.heldOpen) {
             root.heldOpen = true;

@@ -253,25 +253,20 @@ Singleton {
         onTriggered: root.audioRecording = false
     }
 
-    // ---- the island's view while a session runs --------------------------
-
-    // While a recording runs the island defaults to that recording's submenu
-    // view, so the stop button stays reachable from wherever the user is.
-    // Owning this here means the island's view follows the session rather than
-    // a view mutating island state from a signal handler.
-    onScreenRecordingChanged: {
-        if (root.screenRecording)
-            IslandService.setRecordingView("video");
-        else
-            IslandService.clearRecordingView("video");
-    }
-
-    onAudioRecordingChanged: {
-        if (root.audioRecording)
-            IslandService.setRecordingView("audio");
-        else
-            IslandService.clearRecordingView("audio");
-    }
+    // ---- how a running session shows itself ------------------------------
+    //
+    // It used to take the island over: a recording parked the whole island on
+    // its own submenu view, so the stop button was wherever you looked. That
+    // view is gone with the rest of the actions view, and the session is
+    // visible in two better places instead — the capture indicator in the
+    // island's default view, which appears only while something is recording
+    // and opens the panel on the tile that stops it, and the Screen recording
+    // and Audio recording tiles themselves, which go red and say "Recording".
+    //
+    // Nothing is needed here for either: both read this service's own state.
+    // Which is the point of the state living here rather than in a view
+    // (DI-016) — the island following a session was the one thing in this file
+    // that reached back out into the island's own navigation.
 
     IpcHandler {
         target: "recorder"

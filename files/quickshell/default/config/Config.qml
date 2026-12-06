@@ -352,9 +352,17 @@ Singleton {
   // and an icon's menu, entered by clicking the connectivity indicator.
   //
   // It is one vertical stack at a fixed content width: page dots and a power
-  // button in the header, then a 2-column grid of toggle tiles three rows tall
-  // that pages sideways, then the brightness, volume and microphone sliders.
-  // Only the grid pages — the header and the sliders stay where they are.
+  // button in the header, then a 2-column grid of tiles four rows tall that
+  // pages sideways, then the brightness, volume and microphone sliders. Only
+  // the grid pages — the header and the sliders stay where they are.
+  //
+  // The grid holds the shell's *actions* as well as its settings now: the
+  // island's actions view is gone and this panel is the only place either
+  // lives. A tile is the island's one control vocabulary — a circle, a name
+  // and a line saying what the thing is doing — and it suits "Screen
+  // recording · fullscreen, mic" exactly as well as it suits "Wi-Fi · eduroam",
+  // which is what made the merge worth doing rather than bolting a strip of
+  // bare circles onto the bottom of the panel.
   //
   // Each control carries its own dim surface (a capsule behind a tile, the
   // track behind a slider), and nothing groups them — which is why there are
@@ -400,13 +408,24 @@ Singleton {
   readonly property int controlTileGlyphSize: 16
   readonly property int controlTileTextGap: 9
 
+  // The disclosure chevron on a tile that has a strip of options behind it.
+  // Smaller than the glyph in the circle: it is a hint about the tile, not a
+  // second icon competing with the one that says which control this is.
+  readonly property int controlTileChevronSize: 12
+
   // How many rows of tiles are on screen at once. The grid scrolls past this
   // rather than growing.
   //
-  // Three rather than all of them, for the same reason the device list caps at
+  // Four rather than all of them, for the same reason the device list caps at
   // six and the launcher at eight: the panel's height is reserved once in the
   // island's window (DI-003), and a grid that grew with the number of settings
   // would resize the layer surface every time one was added.
+  //
+  // It was three until the actions moved in. Nineteen tiles over three rows is
+  // four pages with one tile on the last — the shape that made the keyboard
+  // and the scroll both feel like they had run out of grid — and over four it
+  // is three pages with the last two thirds full. Fewer pages is also simply
+  // less hunting: a page of a paged grid is a thing you have to go and look at.
   //
   // There is no matching column count, deliberately. Two columns is baked into
   // ControlView's markup — each tile names its own `x`, because the tiles are
@@ -415,7 +434,7 @@ Singleton {
   // Two is also the only count that works: a tile is a circle, a name and a
   // status line, and three across `controlWidth` would elide every status into
   // nothing.
-  readonly property int controlToggleRows: 3
+  readonly property int controlToggleRows: 4
 
   // The header: page dots on the left, a power button on the right.
   //
@@ -507,6 +526,61 @@ Singleton {
   readonly property int controlPowerOpenHeight:
       controlPowerGap + controlPowerRowHeight
 
+  // How far the panel's two levels slide past each other as they cross-fade.
+  //
+  // Small on purpose: it is a hint about direction, not a journey. The island's
+  // view conveyor moves a whole panel width because those views are *beside*
+  // each other in a cycle; these two are one *inside* the other, and a deep
+  // slide would read as a third view arriving rather than as a step down.
+  readonly property int controlLevelSlide: 24
+
+  // ---- an action group as a view ---------------------------------------
+  //
+  // The second level of the panel: the Power group, the screenshot modes, a
+  // recording's options. Entering one replaces the grid and the sliders rather
+  // than expanding under them, because four to six actions with names, hints
+  // and settings are a *list* and a list wants the surface.
+  //
+  // A row is two lines tall — the action's name and the line the catalogue
+  // writes under it — which is the same anatomy a tile has and about the same
+  // height. The metrics deliberately echo the icon menu's (a 10-12px corner, an
+  // 8px inset, a circle for the glyph): both are lists of things to click
+  // inside the island, and there is no reason for them to be two shapes.
+  readonly property int controlGroupRowHeight: 40
+  readonly property int controlGroupRowSpacing: 2
+  readonly property int controlGroupRowRadius: 12
+  readonly property int controlGroupRowInset: 8
+  readonly property int controlGroupRowGap: 9
+  readonly property int controlGroupIconSize: 28
+  readonly property int controlGroupGlyphSize: 15
+
+  // The header: the group's icon in a circle, then its name and the line the
+  // catalogue writes under it.
+  //
+  // The same circle the rows use, deliberately — the header is the group and
+  // the rows are its actions, so one circle size says they belong to each
+  // other. It is *not* nested concentrically into the panel's corner the way
+  // the icon menu's indicator is: that trick needs the circle's radius to equal
+  // the panel's corner minus its padding, which here would be 16px, and a 16px
+  // badge cannot hold a legible glyph. The panel has no corner-concentric
+  // circle anywhere else either — its tiles nest into their own capsules.
+  readonly property int controlGroupHeaderHeight: controlGroupIconSize
+  readonly property int controlGroupHeaderGap: 10
+
+  // How long a destructive row has to be held to fire. The same 900ms
+  // HoldToConfirmButton uses, because it is the same confirmation — only drawn
+  // as a fill across the row instead of a ring around a circle.
+  readonly property int controlGroupHoldDuration: 900
+
+  // The tallest a group can get, for the window's reservation: the largest
+  // group in the catalogue is the Power one at six rows, and the recording
+  // options come to six as well. Eight leaves room for a group to grow without
+  // the layer surface having to resize (DI-003).
+  readonly property int controlGroupMaxHeight:
+      controlPadding * 2
+      + controlGroupHeaderHeight + controlGroupHeaderGap
+      + 8 * controlGroupRowHeight + 7 * controlGroupRowSpacing
+
   // The grid's own height: three rows, whatever the tile count. Fixed rather
   // than derived from how many toggles there are, which is the point of
   // scrolling it — adding a setting must not change the panel's shape.
@@ -522,14 +596,16 @@ Singleton {
   // the middle of the morph (DI-003).
   readonly property int controlContentMaxHeight:
       controlHeaderHeight + controlHeaderGap
-      + controlPowerOpenHeight
       + controlTogglesHeight
       + controlSectionGap
       + controlSliderHeight * 3 + controlSliderSpacing * 2
       + controlMenuMaxHeight
 
+  // The taller of the panel's two levels, since the surface reserves whichever
+  // is on screen and either may be
   readonly property int controlMaxHeight:
-      controlContentMaxHeight + controlPadding * 2
+      Math.max(controlContentMaxHeight + controlPadding * 2,
+               controlGroupMaxHeight)
 
   // How many arriving cards the pill stacks at once
   readonly property int notificationMaxToasts: 3

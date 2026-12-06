@@ -4,19 +4,20 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 
-// Reading the action catalogue: which node is on screen, which rows it has,
-// and performing one by name.
+// Reading the action catalogue: looking a node up, listing a group, and
+// performing one by name.
 //
 // Split from ActionsCatalog deliberately. The catalogue is *what exists* and is
-// the file a person edits; this is *what is open and what running one means*,
-// and is the file nobody should need to touch to add an action. Keeping them
-// apart also keeps the dependency acyclic — the catalogue reads ToolsService to
-// decide what is usable, and nothing reads the catalogue except this.
+// the file a person edits; this is *what running one means*, and is the file
+// nobody should need to touch to add an action. Keeping them apart also keeps
+// the dependency acyclic — the catalogue reads ToolsService to decide what is
+// usable, and nothing reads the catalogue except this.
 //
-// Where the island *is* in the tree is not here either: that lives in
-// IslandService.actionsPath, with the rest of the back stack, because backing
-// out of a submenu is the same gesture as backing out of every other surface
-// and the refactor plan is explicit that there is one implementation of it.
+// Where an action is *shown* is not here either. The island has no actions view
+// any more: the control centre draws the catalogue, its tiles hold the actions
+// with state and its strips hold the groups behind them, and which group is
+// expanded is ControlService's (`ControlService.group`) along with the rest of
+// that panel's session state.
 Singleton {
     id: root
 
@@ -44,104 +45,42 @@ Singleton {
         return null;
     }
 
-    // ---- paths -----------------------------------------------------------
+    // ---- a group's children ----------------------------------------------
 
-    // A node's ancestors, outermost first, read straight off its dotted id:
-    // "capture.screenshot.region" hangs off "capture.screenshot", which hangs
-    // off "capture".
+    // What a strip draws: the children of one group, in catalogue order, minus
+    // the ones that have asked not to be drawn.
     //
-    // This is why the dotted id has to mirror the tree (see IslandAction): the
-    // island's navigation path is derived from it rather than maintained
-    // alongside it. The alternative was IslandService.parentSub — a two-entry
-    // parent map, hand-written, that existed purely because the open submenu
-    // was a flat string with no way to say what it hung off, and that would
-    // have needed a third entry for every submenu added from here on.
-    function ancestors(actionId: string): var {
-        const parts = String(actionId ?? "").split(".");
-        const out = [];
-
-        for (let i = 1; i < parts.length; i++)
-            out.push(parts.slice(0, i).join("."));
-
-        return out;
-    }
-
-    // The full path that has a node open: its ancestors, then itself. Entering
-    // a submenu from the IPC therefore lands with the levels above it already
-    // on the path, so backing out of it retraces the route it would have taken
-    // if it had been clicked into.
-    function pathTo(actionId: string): var {
-        const id = String(actionId ?? "");
-
-        if (id === "")
+    // Reading `shown` here is what makes the answer re-evaluate when a node
+    // hides itself — the audio group swapping Start for Stop is exactly that,
+    // and it works because nodes are QObjects whose property reads a binding
+    // can track. `onRow` is the other filter: a node the panel draws some other
+    // way (a recording's own start/stop, which is its tile) keeps its id and
+    // stays runnable by name, it just has no second copy inside its own group.
+    // See IslandAction.onRow.
+    //
+    // A function rather than a property, because there is no longer one group
+    // "on screen": the power section and a tile's options strip can each ask
+    // for a different one, and ControlView holds which.
+    function groupNodes(actionId: string): var {
+        // "" is the catalogue root, which matches `mainRow`. Nothing draws the
+        // root any more — that was the actions row — so the empty id means
+        // "nothing is expanded" rather than "draw everything".
+        if (String(actionId ?? "") === "")
             return [];
 
-        return root.ancestors(id).concat([id]);
+        const group = root.node(actionId);
+        if (group === null)
+            return [];
+
+        return group.nodes.filter(action => action.shown && action.onRow);
     }
-
-    // ---- what is on screen -----------------------------------------------
-
-    // A running recording takes the island to that recording's row, so the
-    // stop button stays reachable from wherever the user was.
-    //
-    // The island's view axis calls these "video" and "audio" (ViewSlot and
-    // IslandModule.keyboardContext both match on those names), while the
-    // catalogue addresses them as nodes. This is the whole of the translation,
-    // and it replaces IslandService.parentSub — a hardcoded parent map that
-    // existed only because the submenu was a flat string and could not say what
-    // it hung off.
-    function recordingNode(name: string): string {
-        if (name === "video")
-            return "capture.video";
-        if (name === "audio")
-            return "audio";
-        return "";
-    }
-
-    // The node whose children the row is drawing.
-    readonly property var currentNode: {
-        if (IslandService.recordingView !== "") {
-            const recording = root.node(root.recordingNode(IslandService.recordingView));
-            if (recording !== null)
-                return recording;
-        }
-
-        const path = IslandService.actionsPath;
-
-        if (path.length > 0) {
-            const open = root.node(path[path.length - 1]);
-
-            // A path naming a node that no longer exists (an action deleted
-            // while its submenu was open, which hot-reloading does) falls back
-            // to the main row rather than drawing nothing.
-            if (open !== null)
-                return open;
-        }
-
-        return ActionsCatalog.tree;
-    }
-
-    // The rows to draw, in order, minus the ones that have asked not to be
-    // there. Reading `shown` here is what makes this list re-evaluate when a
-    // node hides itself — the audio row swapping start for stop and pause is
-    // exactly that, and it works because nodes are QObjects whose property
-    // reads a binding can track.
-    //
-    // `onRow` is the other filter, and only this list applies it: a node the
-    // control centre has taken over keeps its id and stays runnable by name,
-    // it just has no second copy on the row. See IslandAction.onRow.
-    readonly property var rows:
-        root.currentNode.nodes.filter(action => action.shown && action.onRow)
-
-    readonly property bool atRoot:
-        IslandService.actionsPath.length === 0
-            && IslandService.recordingView === ""
 
     // ---- performing ------------------------------------------------------
 
-    // Activate a node, whatever kind it is: a submenu opens, everything else
-    // runs. One entry point, because the row, the keyboard, the launcher and
-    // the IPC must not each decide what a click means.
+    // Activate a node, whatever kind it is: a group expands in the control
+    // centre, everything else runs. One entry point, because a strip, the
+    // keyboard, the launcher and the IPC must not each decide what a click
+    // means.
     //
     // `interact()` happens here, once. Every handler in the old ActionsView
     // called it by hand, and forgetting it was a silent bug — the island would
@@ -153,7 +92,7 @@ Singleton {
         IslandService.interact();
 
         if (action.kind === "submenu") {
-            IslandService.enterActions(action.actionId);
+            IslandService.openActions(action.actionId);
             return;
         }
 
@@ -240,12 +179,13 @@ Singleton {
         // expensive before: it needed a service to expose it first.
         function run(actionId: string): bool { return root.run(actionId); }
 
-        // Open the island on a submenu: `ipc call actions open capture.video`
+        // Open the control centre with a group expanded:
+        // `ipc call actions open capture.video`
         function open(actionId: string): void {
-            IslandService.openActionsView(String(actionId ?? ""));
+            IslandService.openActions(String(actionId ?? ""));
         }
 
-        function close(): void { IslandService.resetActions(); }
+        function close(): void { ControlService.closeGroup(); }
 
         // Every runnable id, one per line — what a keybind author needs.
         function list(): string {
@@ -254,9 +194,13 @@ Singleton {
 
         function state(): string {
             return JSON.stringify({
-                path: IslandService.actionsPath,
-                current: root.currentNode.actionId,
-                rows: root.rows.map(action => action.actionId),
+                // Which group the control centre has expanded, and what that
+                // strip is drawing. "" is "none open", which is the resting
+                // state now that there is no row standing open behind
+                // everything.
+                group: ControlService.group,
+                rows: root.groupNodes(ControlService.group)
+                    .map(action => action.actionId),
                 unready: root.actions
                     .filter(action => !action.ready)
                     .map(action => action.actionId)

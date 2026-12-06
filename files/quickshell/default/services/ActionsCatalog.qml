@@ -8,9 +8,9 @@ import "../config"
 // Every action the shell offers, as one tree.
 //
 // **This is the file you edit to add an action.** A node here shows up in the
-// island's actions row, in the launcher's actions mode and on the `actions` IPC
-// at once, because all three read this tree rather than listing actions of
-// their own. Nothing else in the shell names an individual action.
+// control centre, in the launcher's actions mode and on the `actions` IPC at
+// once, because all three read this tree rather than listing actions of their
+// own. Nothing else in the shell names an individual action.
 //
 // It used to be three dozen hand-written buttons in ActionsView, each repeating
 // `IslandService.interact()`, each submenu a `Row` with a `visible:` gate, and
@@ -25,9 +25,9 @@ import "../config"
 //  1. **No state.** A node describes an action and calls a service. The state a
 //     toggle reads belongs to the service that owns the thing being toggled
 //     (R-E1), so reloading this file loses nothing.
-//  2. **No navigation.** Descending into a submenu, calling `interact()`, and
-//     remembering where you are belong to ActionsService and the row that draws
-//     it. A node does not know it is on screen.
+//  2. **No navigation.** Expanding a group, calling `interact()`, and
+//     remembering what is open belong to ActionsService and ControlService. A
+//     node does not know it is on screen.
 //  3. **Say when something cannot work.** `ready: false` draws an action dim
 //     and swallows its click. A button that looks live and silently does
 //     nothing is the thing this whole change set is against, and most of what
@@ -194,6 +194,10 @@ Singleton {
                 // else, and not a lit video glyph.
                 IslandAction {
                     actionId: "capture.video.record"
+                    // The Screen recording tile is this button, so the strip of
+                    // options behind that tile must not draw a second copy of
+                    // it — see IslandAction.onRow.
+                    onRow: false
                     icon: "video"
                     activeIcon: "square"
                     accentColor: Config.dangerColor
@@ -279,6 +283,7 @@ Singleton {
 
             IslandAction {
                 actionId: "capture.picker"
+                onRow: false
                 icon: "pipette"
                 label: "Colour picker"
                 hint: "Pick a colour to the clipboard"
@@ -338,6 +343,7 @@ Singleton {
         // which the session holds open.
         IslandAction {
             actionId: "speech"
+            onRow: false
             icon: "speech"
             activeIcon: "square"
             label: "Speech to text"
@@ -410,25 +416,17 @@ Singleton {
 
         // ---- quick toggles ------------------------------------------------
         //
-        // These live in the control centre now, as tiles in its paged grid —
-        // one control per piece of state, in the place a person goes looking
-        // for a setting. So every one of them carries `onRow: false`: the node
-        // stays, keeps its id, and stays runnable from the launcher's actions
-        // mode or `actions run <id>`, but the island's row no longer draws a
-        // second copy of a control the grid already has.
+        // These live in the control centre, as tiles in its paged grid — one
+        // control per piece of state, in the place a person goes looking for a
+        // setting. So every one of them carries `onRow: false`: the node stays,
+        // keeps its id, and stays runnable from the launcher's actions mode or
+        // `actions run <id>`, but nothing in the panel draws a second copy of a
+        // control the grid already has.
         //
-        // What is left on the row is what a *grid of settings* is the wrong
-        // shape for: the theme submenu, which is a choice of three rather than
-        // a thing that is on or off. Everything else here is a tile.
-
-        // Still earns its place with one thing after it: everything before it
-        // is something the shell *does* once, and everything after it is a
-        // setting. That is the same split it always marked — the settings side
-        // is simply one entry long now that the rest are tiles.
-        IslandAction {
-            actionId: "toggles.divider"
-            kind: "separator"
-        }
+        // The island's actions row is gone entirely now, and so is the view it
+        // lived on: the actions are tiles too, and the only nodes still *drawn*
+        // from this tree are the groups a tile expands — the Power group under
+        // the header, the screenshot modes, a recording's options.
 
         // Dim: the flag is real state with its own IPC, but nothing applies it
         // to a device yet. Doing so means naming Hyprland input devices
@@ -514,6 +512,7 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.light"
+                onRow: false
                 kind: "toggle"
                 icon: "sun"
                 label: "Light theme"
@@ -524,6 +523,7 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.dim"
+                onRow: false
                 kind: "toggle"
                 icon: "sun-dim"
                 label: "Dim theme"
@@ -534,6 +534,7 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.dark"
+                onRow: false
                 kind: "toggle"
                 icon: "moon"
                 label: "Dark theme"

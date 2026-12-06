@@ -26,10 +26,14 @@ QtObject {
     // launcher row carries, so renaming one is a user-visible change rather
     // than a refactor.
     //
-    // **It has to mirror the node's place in the tree.** The island derives its
-    // navigation path by splitting this on dots (ActionsService.ancestors), so
-    // a node under "capture" is "capture.something" or the route back out of it
-    // is wrong. That convention is what replaced a hand-written parent map.
+    // **It mirrors the node's place in the tree**, so a node under "capture" is
+    // "capture.something". The island used to *depend* on that — it derived the
+    // actions view's navigation path by splitting the id on dots, which is what
+    // replaced a hand-written parent map — and now nothing navigates the tree
+    // at all: a group is addressed by its own id and expanded in place. The
+    // convention stays because a group's id is the readable name of the thing a
+    // tile expands, and because the launcher lists children under their
+    // parent's label.
     required property string actionId
 
     // What the action is called. The launcher row's title, and the tooltip
@@ -86,19 +90,24 @@ QtObject {
     // Whether the action appears at all.
     property bool shown: true
 
-    // Whether the action appears on the island's *actions row*.
+    // Whether anything *draws* this node where its group is drawn.
     //
-    // A third kind of absence, and the one the quick toggles needed. `shown`
+    // A third kind of absence, and the one the control centre needed. `shown`
     // takes a node out of everything, including the launcher's actions mode and
     // the `actions` IPC; `ready` leaves it visible but dim. Neither says "this
-    // control lives somewhere better now" — which is true of every toggle the
-    // control centre took over: it has a tile there, and a second copy on the
-    // row would be two controls for one piece of state.
+    // control lives somewhere better now" — which is true of every toggle and
+    // every action the control centre took over: each has a tile there, and a
+    // second copy in a strip would be two controls for one piece of state.
+    //
+    // It was named for the island's actions row, which is where those second
+    // copies used to appear. That row and its view are gone; the flag now reads
+    // "the panel draws this one some other way", and the two places that honour
+    // it are ControlView's group strips.
     //
     // So the node stays in the catalogue, keeps its id, and stays runnable by
-    // name from a keybind, a script or the launcher. Only ActionsService.rows
-    // reads this; `flatten` deliberately ignores it, which is what keeps the
-    // launcher's list complete.
+    // name from a keybind, a script or the launcher. `ActionsService.flatten`
+    // deliberately ignores it, which is what keeps the launcher's list
+    // complete.
     property bool onRow: true
 
     // Tooltip text; "" falls back to `label`. A separate property because

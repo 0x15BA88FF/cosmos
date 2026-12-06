@@ -7,7 +7,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-import "../actions"
 import "../../common"
 import "../../../config"
 import "../../../services"
@@ -19,18 +18,26 @@ import "../../../services"
 // through the island's back gesture — and panel-shaped while it is up.
 //
 // One vertical stack at a fixed content width: a power button in the corner,
-// then every quick toggle the shell has as a 2-column grid three rows tall that
-// pages sideways, then the brightness, volume and microphone sliders.
+// then a 2-column grid of tiles four rows tall that pages sideways, then the
+// brightness, volume and microphone sliders.
 //
-// The grid is where the island's quick toggles live now. They used to be a row
-// of bare circles in the actions view, which could say a glyph was lit and
-// nothing else; a tile says what the control is called and what it is doing —
-// which SSID, which power profile, how warm the night light is, why Tailscale
-// cannot be clicked. The actions view kept what a grid of settings is the wrong
-// shape for: screenshots, recordings, the colour picker, speech, the theme
-// choice. Their catalogue nodes are still there and still runnable by name;
-// they simply carry `onRow: false`, so the row does not draw a second copy of a
-// control the grid already has.
+// **This is the only place the shell's quick settings and its actions live.**
+// Both used to be rows of bare circles — the toggles here, the actions in a
+// cycle view of their own two scrolls away — and a circle can say a glyph is
+// lit and nothing else. A tile says what the control is called and what it is
+// doing: which SSID, which power profile, how warm the night light is, why
+// Tailscale cannot be clicked, which mode a recording will use, whether one is
+// running. That is the whole argument for the grid, and it holds for an action
+// exactly as well as for a setting — which is why the actions view is gone
+// rather than moved.
+//
+// An action with options behind it — the screenshot modes, a recording's mode,
+// timer and microphone, an audio recording's pause — wears a chevron and
+// expands them as a strip under the grid (see groupStrip). Nothing in this file
+// names a command: a tile calls the service that owns the state, or runs the
+// catalogue node by id. The catalogue is still the one place an action is
+// described, and still feeds the launcher's actions mode and the `actions` IPC
+// unchanged.
 //
 // Only the grid pages. The header and the sliders stay where they are, which
 // is why the wheel handler is scoped to the grid's own bounds — a wheel over
@@ -134,7 +141,7 @@ Item {
     // bindings — and there is no model to measure. It is asserted here so the
     // page arithmetic and the markup have one place to disagree loudly rather
     // than silently.
-    readonly property int toggleCount: 13
+    readonly property int toggleCount: 19
 
     readonly property int perPage: 2 * Config.controlToggleRows
 
@@ -305,28 +312,88 @@ Item {
         return -1;
     }
 
+    // Paging the grid to the tile whose options have just been expanded.
+    //
+    // A group can be opened from outside this panel — the capture indicator in
+    // the island's default view, `actions open capture.video` — and the strip
+    // would then appear under a page its owning tile is not on, reading as a
+    // strip that belongs to nothing. The tiles declare which group they own, so
+    // the answer comes from the markup rather than from a second list of slot
+    // numbers kept in step with it by hand.
+    readonly property string openGroup: ControlService.group
+
+    onOpenGroupChanged: root.revealGroupOwner()
+
+    function revealGroupOwner(): void {
+        const slot = root.slotForGroup(root.openGroup);
+        if (slot < 0)
+            return;
+
+        ControlService.setTogglePage(root.slotPage(slot), root.maxPage);
+    }
+
+    function slotForGroup(actionId: string): int {
+        if (String(actionId ?? "") === "")
+            return -1;
+
+        for (let i = 0; i < pages.children.length; i++) {
+            if (pages.children[i].group === actionId)
+                return i;
+        }
+
+        return -1;
+    }
+
     // Where the strip currently sits. The island watches this to keep the
     // selection ring mapped to its tile while the page slides underneath it:
     // mapToItem() is not reactive, so a target that moves needs something to
     // tell the ring to re-read it (see IslandModule.layoutTick).
     readonly property real pageOffset: pages.x
 
-    // ---- the power actions -----------------------------------------------
-    //
-    // The catalogue's Power group, read rather than restated: the same six
-    // nodes the actions view draws, with the same press-and-hold on the four
-    // that throw away unsaved work and the same `ready` on the lock that needs
-    // hyprlock. `shown` is honoured here as the row itself would.
-    //
-    // `onRow` is deliberately *not* filtered on. It says "the control centre
-    // has taken this over", which is exactly where we are — filtering on it
-    // here would hide a node from the very surface it was moved to.
-    readonly property var powerActions: {
-        const group = ActionsService.node("power");
-        if (group === null)
-            return [];
+    // ---- the capture actions' state, as a tile reads it -------------------
 
-        return group.nodes.filter(action => action.shown);
+    readonly property string videoModeName: {
+        if (RecorderService.videoMode === "fullscreen")
+            return "Fullscreen";
+        if (RecorderService.videoMode === "window")
+            return "Window";
+        return "Region";
+    }
+
+    // Every status line here is sized against what a tile actually has room
+    // for: 89px of text, or 68px on the three with a chevron level with the
+    // status line. Measured with FontMetrics at the sizes the tile draws —
+    // "Region, window or screen" came to 141px and would have elided to
+    // "Region, wi…", which says less than nothing.
+    readonly property string screenshotStatus: {
+        if (!ToolsService.has("grim"))
+            return "Unavailable";
+        if (RecorderService.screenshotDelay > 0)
+            return "Timer " + RecorderService.screenshotDelay + "s";
+        return "Pick a mode";
+    }
+
+    readonly property string videoStatus: {
+        if (!ToolsService.has("wf-recorder"))
+            return "Unavailable";
+        if (RecorderService.screenRecording)
+            return "Recording";
+
+        // The mode only. "Fullscreen · mic" is 86px against this tile's 68,
+        // and the microphone is a lit toggle in the view the chevron opens —
+        // which is where it was set and the one place it can be read without
+        // guessing.
+        return root.videoModeName;
+    }
+
+    readonly property string audioStatus: {
+        if (!ToolsService.has("pw-record"))
+            return "Unavailable";
+        if (RecorderService.audioPaused)
+            return "Paused";
+        if (RecorderService.audioRecording)
+            return "Recording";
+        return "Off";
     }
 
     // ---- the power-profile tile ------------------------------------------
@@ -368,11 +435,29 @@ Item {
     readonly property real sectionGap:
         root.sliderCount > 0 ? Config.controlSectionGap : 0
 
-    implicitWidth: Config.controlWidth
-    implicitHeight: Config.controlHeaderHeight + Config.controlHeaderGap
-        + power.targetHeight
+    // ---- the panel's two levels ------------------------------------------
+    //
+    // The first is the panel itself: header, grid, sliders. The second is one
+    // group of actions as a surface of its own (ControlGroupView) — entering
+    // one replaces the first rather than expanding inside it, which is what
+    // makes a group look like somewhere you went rather than a drawer that
+    // opened.
+    //
+    // Both are always in the scene and they cross-fade, sliding a little in
+    // the direction of travel: the panel leaves to the left and the group
+    // arrives from the right, the way a drill-down reads everywhere. The pill's
+    // own height eases to whichever is showing, so the island morphs around
+    // them (R-C2) — which is why this is a *step* function of state and never
+    // a readback of either layer's animated geometry (DI-004, DI-020).
+    readonly property bool detailOpen: ControlService.groupOpen
+
+    readonly property real panelHeight:
+        Config.controlHeaderHeight + Config.controlHeaderGap
         + root.togglesHeight + root.sectionGap
         + root.slidersHeight + root.menuHeight
+
+    implicitWidth: Config.controlWidth
+    implicitHeight: root.detailOpen ? groupView.implicitHeight : root.panelHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
@@ -380,11 +465,14 @@ Item {
     // What the keyboard ring will find in here, as one value that changes
     // whenever the set does.
     //
-    // Two moving parts. The device lists: expanding one adds its rows to the
+    // Three moving parts. The device lists: expanding one adds its rows to the
     // middle of the ring, collapsing it takes them away, and a device
     // appearing or disappearing rebuilds the Repeater — which *destroys* the
     // row items the ring is holding references to. The power row: it expands
-    // six action buttons into the panel and collapses them out again.
+    // six action buttons into the panel and collapses them out again. And an
+    // action's options, which do the same thing under the grid — and swap one
+    // group's buttons for another's when a second tile is opened, destroying
+    // the first group's items in the process.
     //
     // The toggle grid is deliberately *not* in here, and that is the whole
     // gain of the ring walking every tile rather than only the page showing:
@@ -396,8 +484,8 @@ Item {
     // MenuView's rows, because a ring target that is neither null nor alive
     // draws a zero-size box with a NaN radius.
     readonly property var ringContents:
-        [ControlService.menu, ControlService.powerOpen]
-            .concat(outputs.rows, inputs.rows)
+        [ControlService.menu, root.detailOpen]
+            .concat(outputs.rows, inputs.rows, groupView.ringContents)
 
     // ---- which device list is open --------------------------------------
     //
@@ -524,23 +612,23 @@ Item {
         ControlService.picked();
     }
 
-    // The currently expanded list, or null. Used by the outside-click test
-    // below; the rest of the view reads the two `*MenuOpen` flags.
-    readonly property var openList: root.outputMenuOpen ? outputs
-        : root.inputMenuOpen ? inputs : null
-
-    // Whether a point in this view's coordinates is inside the open list.
+    // Whether a point in this view's coordinates is inside the device list
+    // that is expanded. A tap that is not counts as an outside click and
+    // closes it.
     //
     // Measured imperatively at tap time rather than bound, because
     // `mapToItem()` is not reactive (agent guide §6 pitfall 8) — which is
     // exactly right here: the only moment the answer matters is the moment a
     // tap arrives, and then it is current.
-    function insideOpenList(point): bool {
-        const list = root.openList;
-        if (!list)
-            return false;
+    function insideOpenInline(point): bool {
+        const list = root.outputMenuOpen ? outputs
+            : root.inputMenuOpen ? inputs : null;
 
-        const area = list.mapToItem(root, 0, 0, list.width, list.height);
+        return list !== null && root.insideItem(point, list);
+    }
+
+    function insideItem(point, item): bool {
+        const area = item.mapToItem(root, 0, 0, item.width, item.height);
         return point.x >= area.x && point.x <= area.x + area.width
             && point.y >= area.y && point.y <= area.y + area.height;
     }
@@ -550,7 +638,7 @@ Item {
     // pill, which dismisses the island (DI-036). Same guard StatusView,
     // LauncherView and MenuView use.
     //
-    // It is also this surface's "outside click" for an open device list. A
+    // It is also this surface's "outside click" for whatever it has expanded. A
     // `TapHandler` takes a passive grab and so fires *alongside* whatever is
     // above it, which is what makes that work at all: a click on a slider both
     // works the slider and dismisses a list belonging to the other one, where
@@ -574,21 +662,41 @@ Item {
         onTapped: point => {
             IslandService.interact();
 
-            if (point && root.insideOpenList(point.position))
+            // The second level fills the panel, so there is no "outside" in
+            // here to click: leaving a group is Escape, Backspace or a right
+            // click on the backdrop, like leaving any other island surface.
+            if (root.detailOpen)
                 return;
 
-            ControlService.closeMenu();
+            if (point && root.insideOpenInline(point.position))
+                return;
+
+            ControlService.closeInline();
         }
     }
 
     Column {
         id: stack
 
-        anchors.left: parent.left
-        anchors.right: parent.right
         anchors.top: parent.top
 
+        width: parent.width
         spacing: root.sectionGap
+
+        // The first level, sliding out to the left as a group takes over.
+        // Anchored top-only on purpose: `x` is animated, and a left/right
+        // anchor would pin it.
+        opacity: root.detailOpen ? 0 : 1
+        x: root.detailOpen ? -Config.controlLevelSlide : 0
+        visible: stack.opacity > 0.001
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+
+        Behavior on x {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
 
         // The power button and the grid are one group, so the gap between
         // them is the tile gap rather than the section gap: the button is not
@@ -672,59 +780,17 @@ Item {
 
                     icon: "power"
                     iconSize: Config.controlHeaderGlyphSize
-                    buttonColor: ControlService.powerOpen
+                    buttonColor: ControlService.group === "power"
                         ? Qt.alpha(Config.dangerColor, 0.45)
                         : Qt.alpha(Config.foregroundColor, 0.15)
                     hoverColor: Qt.alpha(Config.dangerColor, 0.45)
 
-                    onClicked: ControlService.togglePower()
+                    // The catalogue's Power group, opened as its own view like
+                    // any other group — the one piece of chrome in this panel
+                    // that is a way *in* rather than a control.
+                    onClicked: ControlService.toggleGroup("power")
 
-                    Tooltip {
-                        text: ControlService.powerOpen ? "Hide power actions" : "Power"
-                    }
-                }
-            }
-
-            // The power actions, in the panel. Collapses to exactly zero and
-            // leaves the scene with it, the same contract ControlDeviceList
-            // has — and animated on the same duration and easing as the pill's
-            // own height, so the grid below pushes down at precisely the rate
-            // the panel grows rather than chasing it (DI-004, DI-020).
-            Item {
-                id: power
-
-                anchors.left: parent.left
-                anchors.right: parent.right
-
-                readonly property real targetHeight:
-                    ControlService.powerOpen ? Config.controlPowerOpenHeight : 0
-
-                height: power.targetHeight
-                clip: true
-
-                // Out of the input path and out of the keyboard ring once
-                // collapsed. `visible` rather than `enabled`, for the reason
-                // the whole panel uses it: a disabled MouseArea is not
-                // reliably out of the input path (DI-008) and the ring walks
-                // on `visible`.
-                visible: power.height > 0.001
-
-                Behavior on height {
-                    NumberAnimation {
-                        duration: Config.durationStandard
-                        easing.type: Config.easingStandard
-                    }
-                }
-
-                ActionRow {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-
-                    height: Config.controlPowerRowHeight
-
-                    // Read off the catalogue, not listed again. A power action
-                    // added there appears here with nothing changed.
-                    actions: root.powerActions
+                    Tooltip { text: "Power" }
                 }
             }
 
@@ -979,6 +1045,169 @@ Item {
                         onActivated: GamingModeService.toggle()
                     }
 
+                    // ---- the actions ---------------------------------------
+                    //
+                    // The island had a view of its own for these: one row of
+                    // bare circles, reached by scrolling past the workspaces.
+                    // They are tiles now, in the panel a person already opens
+                    // to change something — because every one of them has a
+                    // state or a choice worth naming and a circle could only
+                    // be lit or not, which is the same argument that moved the
+                    // quick toggles here, applied to the other half of the
+                    // catalogue.
+                    //
+                    // The ones with options behind them say so with a chevron
+                    // and expand a strip under the grid (see groupStrip); the
+                    // rest simply do their thing. Nothing here names a
+                    // command: a tile either calls the service that owns the
+                    // state or runs the catalogue node by id.
+
+                    // A choice of three, cycled, exactly like the power mode
+                    // tile above — and for the same reason it stopped being a
+                    // submenu: a status line can name which of the three is on,
+                    // which is the one thing a row of three circles could not
+                    // do without being three circles.
+                    ControlToggle {
+                        x: root.slotX(11); y: root.slotY(11)
+                        width: toggles.cellWidth
+
+                        icon: ThemeService.current !== null
+                            ? ThemeService.current.icon : "sun-moon"
+                        label: "Theme"
+                        status: ThemeService.themeName
+
+                        // Lit for a light theme rather than for "a theme is
+                        // set", which is always true: dark is the island's own
+                        // resting look, so the circle says "this machine is not
+                        // wearing it".
+                        active: !ThemeService.dark
+
+                        onActivated: ThemeService.nextTheme()
+                    }
+
+                    // A screenshot is a choice of three one-shots plus a timer,
+                    // so this tile is the way *into* them rather than a button
+                    // that takes one: there is no mode here to default to, and
+                    // inventing one would have the tile and the catalogue
+                    // disagreeing about what a screenshot is.
+                    ControlToggle {
+                        x: root.slotX(12); y: root.slotY(12)
+                        width: toggles.cellWidth
+
+                        // The group whose options this tile owns, declared here
+                        // so the panel can find the tile from the group as
+                        // well as the group from the tile (see
+                        // revealGroupOwner).
+                        property string group: "capture.screenshot"
+
+                        icon: "camera"
+                        label: "Screenshot"
+                        status: root.screenshotStatus
+                        interactive: ToolsService.has("grim")
+
+                        hasMore: true
+                        expanded: ControlService.group === group
+
+                        onActivated: ControlService.toggleGroup(group)
+                        onOptions: ControlService.toggleGroup(group)
+                    }
+
+                    // The recording, where the tile *is* the start/stop: that
+                    // is the thing you reach for, and the mode, the timer, the
+                    // microphone and the webcam are settings behind it. A
+                    // running recording is a red square on a lit circle, which
+                    // is what a stop button looks like everywhere else.
+                    ControlToggle {
+                        x: root.slotX(13); y: root.slotY(13)
+                        width: toggles.cellWidth
+
+                        // The group whose options this tile owns, declared here
+                        // so the panel can find the tile from the group as
+                        // well as the group from the tile (see
+                        // revealGroupOwner).
+                        property string group: "capture.video"
+
+                        icon: RecorderService.screenRecording ? "square" : "video"
+                        label: "Record screen"
+                        status: root.videoStatus
+                        active: RecorderService.screenRecording
+                        activeColor: Config.dangerColor
+                        interactive: ToolsService.has("wf-recorder")
+
+                        hasMore: true
+                        expanded: ControlService.group === group
+
+                        onActivated: RecorderService.toggleVideo()
+                        onOptions: ControlService.toggleGroup(group)
+                    }
+
+                    // Audio on its own, because it records the default input
+                    // and not the screen — and its options strip is where
+                    // pausing lives, which a screen recording has no equivalent
+                    // of.
+                    ControlToggle {
+                        x: root.slotX(14); y: root.slotY(14)
+                        width: toggles.cellWidth
+
+                        // The group whose options this tile owns, declared here
+                        // so the panel can find the tile from the group as
+                        // well as the group from the tile (see
+                        // revealGroupOwner).
+                        property string group: "audio"
+
+                        icon: RecorderService.audioRecording ? "square" : "mic"
+                        label: "Record audio"
+                        status: root.audioStatus
+                        active: RecorderService.audioRecording
+                        activeColor: Config.dangerColor
+                        interactive: ToolsService.has("pw-record")
+
+                        hasMore: true
+                        expanded: ControlService.group === group
+
+                        onActivated: {
+                            if (RecorderService.audioRecording)
+                                RecorderService.stopAudio();
+                            else
+                                RecorderService.startAudio();
+                        }
+
+                        onOptions: ControlService.toggleGroup(group)
+                    }
+
+                    // One thing, once. Run by id rather than by repeating the
+                    // command here, which is the catalogue's whole point: the
+                    // hyprpicker invocation is written down in exactly one
+                    // place.
+                    ControlToggle {
+                        x: root.slotX(15); y: root.slotY(15)
+                        width: toggles.cellWidth
+
+                        icon: "pipette"
+                        label: "Colour picker"
+                        status: ToolsService.has("hyprpicker")
+                            ? "To clipboard" : "Not installed"
+                        interactive: ToolsService.has("hyprpicker")
+
+                        onActivated: ActionsService.run("capture.picker")
+                    }
+
+                    // Dictation holds the island open on its own view while it
+                    // runs, so the tile is a start/stop like the recordings —
+                    // and that view is the one place a transcript can appear.
+                    ControlToggle {
+                        x: root.slotX(16); y: root.slotY(16)
+                        width: toggles.cellWidth
+
+                        icon: IslandService.heldOpen ? "square" : "speech"
+                        label: "Speech to text"
+                        status: IslandService.heldOpen
+                            ? "Listening…" : "Dictate text"
+                        active: IslandService.heldOpen
+
+                        onActivated: ActionsService.run("speech")
+                    }
+
                     // The two input placeholders, last because they are the
                     // only tiles here that cannot do anything yet — which is
                     // also why they are worth a tile at all. On the actions row
@@ -991,7 +1220,7 @@ Item {
                     // own IPC, so these start working the moment something
                     // consumes them.
                     ControlToggle {
-                        x: root.slotX(11); y: root.slotY(11)
+                        x: root.slotX(17); y: root.slotY(17)
                         width: toggles.cellWidth
 
                         icon: "touchpad"
@@ -1004,7 +1233,7 @@ Item {
                     }
 
                     ControlToggle {
-                        x: root.slotX(12); y: root.slotY(12)
+                        x: root.slotX(18); y: root.slotY(18)
                         width: toggles.cellWidth
 
                         icon: "monitor"
@@ -1316,5 +1545,30 @@ Item {
         if (level < 2 / 3)
             return "sun-medium";
         return "sun";
+    }
+
+    // ---- the second level ------------------------------------------------
+    //
+    // One group of actions, arriving from the right as the panel leaves to the
+    // left. It is in the scene with no group open (at zero opacity, taking no
+    // input and contributing no height), rather than loaded and unloaded
+    // around the panel: the pill's height has to be able to ease *to* it, and
+    // a surface that does not exist yet has no height to ease to (R-C2).
+    ControlGroupView {
+        id: groupView
+
+        anchors.top: parent.top
+
+        opacity: root.detailOpen ? 1 : 0
+        x: root.detailOpen ? 0 : Config.controlLevelSlide
+        visible: groupView.opacity > 0.001
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+
+        Behavior on x {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
     }
 }

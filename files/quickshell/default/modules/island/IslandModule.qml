@@ -31,21 +31,21 @@ PanelWindow {
     readonly property real activeSlotHeight: Math.max(
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
-        actionsSlot.targetHeight, speechSlot.targetHeight,
+        speechSlot.targetHeight,
         launcherSlot.targetHeight, menuSlot.targetHeight,
         controlSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
-        actionsSlot.targetWidth, speechSlot.targetWidth,
+        speechSlot.targetWidth,
         launcherSlot.targetWidth, menuSlot.targetWidth,
         controlSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
-        actionsSlot.targetHorizontalPadding, speechSlot.targetHorizontalPadding,
+        speechSlot.targetHorizontalPadding,
         launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
         controlSlot.targetHorizontalPadding)
 
@@ -496,11 +496,6 @@ PanelWindow {
         case "status": return statusView;
         case "workspaces": return workspacesView;
         case "applications": return applicationsView;
-        // "video"/"audio" are actions submenus while a recording runs
-        case "actions":
-        case "video":
-        case "audio":
-            return actionsView;
         case "speech": return speechView;
         // An icon's menu: the ring walks its rows, which are plain
         // MouseAreas like the icons the menu was opened from
@@ -545,15 +540,6 @@ PanelWindow {
     // main row). Focus memory is kept per key so back-navigation into a parent
     // context resumes that context's own remembered button
     function keyboardContext(): string {
-        if (view === "actions") {
-            const path = IslandService.actionsPath;
-            return "actions"
-                + (path.length > 0 ? ":" + path[path.length - 1] : "");
-        }
-        // The recording submenus stand in for the actions view while a
-        // session runs, so they key their own context
-        if (view === "video" || view === "audio")
-            return view;
         // Each level of a menu is its own list, so each keys its own
         // context and stepping back out of a submenu returns to the entry it
         // was entered from rather than to the top of the parent menu
@@ -561,11 +547,12 @@ PanelWindow {
             return "menu:" + IslandService.menuKind
                 + ":" + IslandService.menuPath.length;
         // Expanding a device list adds rows to the middle of the control
-        // centre's ring, so each state is its own list and keys its own
-        // context — closing the list then returns the ring to the slider it
-        // was opened from rather than to the top of the panel
+        // centre's ring and expanding an action's options adds a strip under
+        // its grid, so each state is its own list and keys its own context —
+        // closing either then returns the ring to the control it was opened
+        // from rather than to the top of the panel
         if (view === "control")
-            return "control:" + ControlService.menu;
+            return "control:" + ControlService.menu + ":" + ControlService.group;
         return view;
     }
 
@@ -1220,8 +1207,9 @@ PanelWindow {
             }
 
             cancelSelectionPress();
-            // A control centre device list is the one thing Escape dismisses
-            // instead of closing the island.
+            // An expansion inside the control centre — a device list under a
+            // slider, an action's options under the grid — is the one thing
+            // Escape dismisses instead of closing the island.
             //
             // Escape is otherwise a close, immediately and from any depth —
             // two keys that both walked the stack, one closing at the bottom
@@ -1230,19 +1218,19 @@ PanelWindow {
             // key you reached for. That rule stands; this is a deliberate
             // exception to it, and it is narrow on purpose.
             //
-            // The reason it has to be one: an inline device list is a *menu*,
+            // The reason it has to be one: an inline expansion is a *menu*,
             // and Escape dismissing the menu you just opened — without taking
             // the panel behind it — is what the key means wherever a menu
-            // exists. The list is also not an island surface. It is content
-            // inside one, so "any depth" never described it; losing the whole
-            // panel to a key that was reaching for the list would be the
-            // surprise here, not the exception.
+            // exists. Neither is an island surface. They are content inside
+            // one, so "any depth" never described them; losing the whole panel
+            // to a key that was reaching for the list would be the surprise
+            // here, not the exception.
             //
             // Backspace reaches the same place through IslandService.back(),
-            // so the two keys that mean "leave this" agree about where the
-            // list sits in the stack.
-            if (IslandService.controlOpen && ControlService.menuOpen) {
-                ControlService.closeMenu();
+            // so the two keys that mean "leave this" agree about where an
+            // expansion sits in the stack.
+            if (IslandService.controlOpen && ControlService.inlineOpen) {
+                ControlService.closeInline();
                 IslandService.interact();
                 break;
             }
@@ -1881,7 +1869,7 @@ PanelWindow {
                 default: defaultSlot.distance, status: statusSlot.distance,
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
-                actions: actionsSlot.distance, speech: speechSlot.distance,
+                speech: speechSlot.distance,
                 launcher: launcherSlot.distance, menu: menuSlot.distance,
                 control: controlSlot.distance
             },
@@ -1889,7 +1877,7 @@ PanelWindow {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
-                actions: actionsSlot.shown, speech: speechSlot.shown,
+                speech: speechSlot.shown,
                 launcher: launcherSlot.shown, menu: menuSlot.shown,
                 control: controlSlot.shown
             },
@@ -2041,20 +2029,6 @@ PanelWindow {
             });
         }
 
-        function onActionsPathChanged() {
-            // Let the row rebuild first, otherwise the walk still sees the
-            // level that was open: the actions row is a Repeater over the
-            // catalogue now, so a path change destroys one set of buttons and
-            // builds another rather than flipping `visible` on rows that were
-            // all already there.
-            selectionSettle.restart();
-
-            Qt.callLater(function() {
-                if (island.keyboardActive)
-                    island.refreshSelection(true);
-            });
-        }
-
         // Opening or closing an icon's menu swaps the whole target list (the
         // icon row for the menu's rows, or back), and walking into a submenu
         // replaces those rows with another set. Both are a reset: the ring has
@@ -2141,6 +2115,19 @@ PanelWindow {
         function onRingContentsChanged() {
             if (island.keyboardActive)
                 island.refreshSelection(false);
+
+            selectionSettle.restart();
+        }
+
+        // The panel changed level: a group of actions took the surface, or gave
+        // it back. That is a different *list*, not a changed one, so the ring
+        // starts at the new level's first target rather than holding an index
+        // into the one that just slid away — and `refreshSelection(true)`
+        // resumes this level's remembered focus if it has been here before
+        // (keyboardContext keys the group).
+        function onDetailOpenChanged() {
+            if (island.keyboardActive)
+                island.refreshSelection(true);
 
             selectionSettle.restart();
         }
@@ -2394,11 +2381,7 @@ PanelWindow {
         // Which service view this slot holds, e.g. "workspaces"
         required property string viewName
 
-        // The actions view hosts the recording submenus, so its slot is
-        // active while the island is on "video"/"audio"
         readonly property bool active: IslandService.view === viewName
-            || (viewName === "actions"
-                && (IslandService.view === "video" || IslandService.view === "audio"))
 
         // ---- the two axes, made explicit -------------------------------
         //
@@ -2437,9 +2420,7 @@ PanelWindow {
             || IslandService.menuOpen
             || IslandService.controlOpen
             || (IslandService.peeked === ""
-                && (IslandService.statusOpen
-                    || IslandService.heldOpen
-                    || IslandService.recordingView !== ""))
+                && (IslandService.statusOpen || IslandService.heldOpen))
 
         // Signed conveyor distance, in cycle steps, for slots that are
         // actually riding the conveyor: 0 for the active view, up to
@@ -2870,17 +2851,6 @@ PanelWindow {
 
                 ApplicationsView {
                     id: applicationsView
-                    anchors.centerIn: parent
-                }
-            }
-
-            ViewSlot {
-                id: actionsSlot
-                viewName: "actions"
-                implicitWidth: actionsView.implicitWidth
-
-                ActionsView {
-                    id: actionsView
                     anchors.centerIn: parent
                 }
             }

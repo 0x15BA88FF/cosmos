@@ -105,13 +105,14 @@ files/quickshell/default/
     │   ├── IslandDebug.qml    read-only runtime introspection over IPC. See §9
     │   ├── OverlayLayer.qml   the one tooltip bubble, above the panel and outside its clip
     │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
-    │   │                      ActionsView, MediaView, SpeechView, AgentView (commented out),
+    │   │                      MediaView, SpeechView, AgentView (commented out),
     │   │                      LauncherView + LauncherRow (the omni launcher),
     │   │                      MenuView (an icon's menu: a tray item's DBus
     │   │                      menu, or a pinned app's desktop actions),
     │   │                      ControlView + ControlToggle / ControlSlider /
-    │   │                      ControlDeviceList (the control centre)
-    │   └── indicators/        the five compact widgets inside DefaultView
+    │   │                      ControlDeviceList / ControlGroupView
+    │   │                      (the control centre, both its levels)
+    │   └── indicators/        the six compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
     │   ├── AlertStack.qml     arrangement + alert IPC (dismiss/clear/list)
@@ -364,8 +365,7 @@ the pill.
 | `statusOpen` | the status overlay is up |
 | `mediaExpanded` | the pill is morphed into the media card |
 | `heldOpen` | a speech session is holding the island open on the speech view |
-| `recordingView` | `"video"`/`"audio"` while a recording runs; defaults the whole island there |
-| `actionsSub` | which actions submenu is open; `""` is the main row |
+| `ControlService.group` | which group of actions the control centre has opened as its second level |
 | `trayOpen` | the applications view is showing the tray instead of pins |
 | `menuKind` | which menu the pill is showing: `"tray"`, `"app"`, or `""` for none |
 | `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
@@ -377,7 +377,7 @@ the pill.
 
 ```
 launcherOpen ("launcher")  >  menuOpen ("menu")  >  controlOpen ("control")  >  peeked
-  >  statusOpen ("status")  >  recordingView  >  heldOpen ("speech")  >  views[viewIndex]
+  >  statusOpen ("status")  >  heldOpen ("speech")  >  views[viewIndex]
 ```
 
 The launcher, an icon's menu and the control centre are the three surfaces that outrank a peek, and
@@ -385,7 +385,10 @@ for the same reason: the user is typing into one, clicking down the second and d
 the third, so an arriving notification must not swap the surface out mid-gesture. `peek()` drops a
 peek taken while any of them is up rather than letting it surface later.
 
-`views` is `["default", "workspaces", "applications", "actions"]`.
+`views` is `["default", "applications", "workspaces"]` — three views of *status*, i.e. what the
+machine is doing. Everything you can do *to* it is one surface away, in the control centre. There
+used to be a fourth, `"actions"`, and a `recordingView` that parked the whole island on a recording's
+submenu while one ran; both are gone — see §"The control centre".
 
 **Two further booleans override the pill's content entirely and are *not* in that chain:**
 `mediaExpanded` and `NotificationService.panelOpen`. (`NotificationService.toastActive` used to be
@@ -997,23 +1000,55 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
   reachable only by right-clicking an icon, and what an application published is invisible from
   outside.
 
-### The control centre is a surface with an inline menu, not a popup
+### The control centre is the only home for settings *and* actions, on two levels
 
-Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: quick
-settings, as one vertical stack at a fixed content width (`Config.controlWidth`). Page dots and a
-power button in the header, then **every quick toggle the shell has** as a 2-column grid three rows
-tall that **pages sideways**, then the brightness, volume and microphone sliders — the last two
-**each with one round toggle beside it**, output mute and mic mute. It is an overlay view like the
-launcher and an icon's menu, and panel-shaped for the same reason.
+Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: one
+vertical stack at a fixed content width (`Config.controlWidth`). Page dots and a power button in the
+header, then **everything the shell can set or do** as a 2-column grid four rows tall that **pages
+sideways**, then the brightness, volume and microphone sliders — the last two **each with one round
+toggle beside it**, output mute and mic mute. It is an overlay view like the launcher and an icon's
+menu, and panel-shaped for the same reason.
 
-**The grid is where the quick toggles live, not the actions view.** Thirteen tiles over three pages:
-Wi-Fi, Bluetooth, hotspot, airplane, do not disturb, night light / always awake, power mode,
-Tailscale, Kanata, gaming mode, touchpad / screen input. They used to be a row of bare circles in
-`ActionsView`, which could say a glyph was lit and nothing else; a tile says what the control is
-called *and what it is doing* — which SSID, which power profile, how warm the night light is, which
-of four reasons Tailscale cannot be clicked, and for the two input placeholders that nothing is
-applying the flag yet. That is the whole gain, and it is why a bare "Off" on a tile where something
-more specific is available is a wasted line.
+**The island's actions view is gone, and this is where it went.** It was the fourth cycle view: one
+row of 24px circles, reached by scrolling past the workspaces, with submenus that swapped the row's
+contents in place. Everything it offered is here now — nineteen tiles over three pages, and a second
+level for the groups:
+
+| | |
+|---|---|
+| Wi-Fi, Bluetooth, hotspot, airplane, DND, night light, always awake, power mode | page 1 |
+| Tailscale, Kanata, gaming mode, theme, screenshot, record screen, record audio, colour picker | page 2 |
+| speech to text, touchpad, screen input | page 3 |
+
+**A tile is the island's one control vocabulary, and it suits an action as well as a setting.** That
+is the whole argument for the merge. A circle can say a glyph is lit and nothing else; a tile says
+what the control is called *and what it is doing* — which SSID, which power profile, how warm the
+night light is, which of four reasons Tailscale cannot be clicked, which mode a recording will use,
+whether one is running, which theme is on, that nothing is applying the touchpad flag yet. A bare
+"Off" where something more specific is available is a wasted line.
+
+**A group of actions opens as its own view** (`ControlGroupView`), not as a strip inside the panel.
+The Power group from the header button, the screenshot modes and the recording options from their
+tiles' chevrons: the grid and sliders slide out to the left, the group arrives from the right at its
+own height, and the pill morphs around it. A strip of circles under the grid was built first and was
+the wrong answer twice over — it reproduced the row the merge set out to delete, and four to six
+actions with names, hints and settings are a *list*, which wants the surface. Rows carry the glyph in
+a circle, the action's name, the line the catalogue writes under it, and on the right whatever the
+action is *set to*: a tick for an active toggle, the value for a cycle, a chevron for a nested group.
+- **Destructive rows confirm by being held**, as they did as circles — but the progress sweeps across
+  the row in the danger accent instead of filling a ring around a 24px button, because that is the
+  shape a 40px row has. Same 900ms, same drain on early release, and the same
+  `beginHold`/`endHold`/`held` contract `HoldToConfirmButton` uses, which is what makes Enter held on
+  one of those rows confirm exactly as the pointer does.
+- **Leaving a group is the island's own back**, not a button in the view: Escape, Backspace, or a
+  right click on the dim backdrop. No surface in this island carries a back button (§"Clicks, scroll,
+  gestures"), and a group is not an exception to that.
+- **The two levels cross-fade and slide `Config.controlLevelSlide` (24px)**, which is a hint about
+  direction rather than a journey: the view conveyor moves a whole panel width because those views
+  are *beside* each other, and these two are one *inside* the other.
+- **Both levels stay in the scene.** The group layer sits at zero opacity with no group open, rather
+  than being loaded and unloaded around the panel: the pill's height eases *to* the incoming level,
+  and a surface that does not exist yet has no height to ease to (R-C2).
 
 - **Paging is horizontal, and that is forced by the indicator.** The position readout is a row of
   dots, so the motion has to be along the axis the dots are: a grid that slid upwards under a row of
@@ -1056,41 +1091,55 @@ more specific is available is a wasted line.
   keyboard. Tiles use `onActivated:`, not `onClicked:` — the two mute `ToggleButton`s beside the
   sliders are plain `clicked`, and they are the next thing to convert if a dead one is ever
   keyboard-reachable in a way that matters.
-- **The power actions open inside the panel**, not by taking the island to the actions view. The
-  header button expands `ActionsService.node("power").nodes` through the same `ActionRow` the actions
-  view uses — which that file was already written for ("any other surface that wants a strip of
-  actions"). Nothing is copied: the same six nodes, the same `ready` on the lock that needs hyprlock,
-  and the same press-and-hold on the four that throw away unsaved work, because `ActionButton` is
-  what implements the hold and it comes with them. Verified: lock and suspend are plain buttons, and
-  logout, hibernate, reboot and shut down are `HoldToConfirmButton`s.
-- **The section collapses to exactly zero and leaves the scene with it**, the same contract
-  `ControlDeviceList` has, animated on the same duration and easing as the pill's own height so the
-  grid below pushes down at the rate the panel grows rather than chasing it (DI-004, DI-020).
-  `ControlService.powerOpen` is a separate flag from `menu` rather than a fourth value of it: the
-  power row and a device list sit in different places and can honestly be open at once, where two
-  device lists cannot.
+- **The power actions are a group like any other.** The header button calls
+  `ControlService.toggleGroup("power")` and the catalogue's own six nodes open as the second level,
+  with the same `ready` on the lock that needs hyprlock and the same press-and-hold on the four that
+  throw away unsaved work. There is no `powerOpen` flag any more: one piece of state
+  (`ControlService.group`) says which group the panel has open, which is what makes "only one at a
+  time" true by construction.
+- **Opening a group closes a device list and vice versa.** They are different kinds of thing — a list
+  expands *inside* the panel, a group *replaces* it — but a list under a grid that is sliding out has
+  nowhere to be, and the panel's height is a step function of both.
 - **The power button is smaller than a tile's circle** (`controlHeaderButtonSize` 28 against
   `controlTileIconSize` 34). The header is chrome, not a row of controls — at the tile size the
   button read as a fifth toggle that had escaped the grid.
-- **What is left on the actions row** is what a grid of settings is the wrong shape for: screenshots,
-  recordings, the colour picker, speech, and the theme submenu — a choice of three rather than a
-  thing that is on or off. The power profile *did* convert, because a tile has a status line to name
-  the current mode, which is the thing the row could not do and why it needed a submenu there.
-- **The catalogue nodes stayed.** A moved toggle carries `IslandAction.onRow: false`: the node keeps
-  its id, stays in the launcher's actions mode and stays runnable by `actions run <id>`, but the
-  island's row no longer draws a second copy of a control the grid already has. That is a third kind
-  of absence, distinct from `shown` (gone from everything) and `ready` (there but dim) — only
-  `ActionsService.rows` applies it, and `flatten` deliberately ignores it so the launcher's list
-  stays complete. `powerActions` does not filter on it either: it would hide a node from the very
-  surface it was moved to.
+- **Which tile does what, and what it opens.** A tile either acts or opens its group, never both
+  ambiguously: Screenshot opens its group (there are three shots and no mode to default to), Record
+  screen and Record audio *start and stop* on click and open their options on the chevron (that is
+  the thing you reach for, and the mode is a setting behind it), Theme cycles light → dim → dark the
+  way the power profile tile cycles its three, and Colour picker and Speech to text simply run. The
+  three with a chevron declare `property string group` — which is also how the panel finds the tile
+  *from* the group, so opening one from outside (the capture indicator, `actions open`) pages the grid
+  to the tile it belongs to.
+- **The catalogue nodes stayed.** Everything the panel took over carries `IslandAction.onRow: false`:
+  the node keeps its id, stays in the launcher's actions mode and stays runnable by
+  `actions run <id>`, but nothing in the panel draws a second copy of a control it already has. That
+  is a third kind of absence, distinct from `shown` (gone from everything) and `ready` (there but
+  dim). `ActionsService.groupNodes` applies it; `flatten` deliberately ignores it, so the launcher's
+  list stays complete — 34 actions, all still runnable by name.
+- **A status line is sized against the tile, measured not guessed.** A tile has 89px for text, or
+  68px on the three whose chevron sits level with the status line. "Region, window or screen" came to
+  141px at 11px and would have elided to "Region, wi…", which says less than nothing; "Screen
+  recording" came to 102px at 12px, so the labels are "Record screen" and "Record audio". Measure
+  with `FontMetrics.advanceWidth` before writing a label into this grid.
+- **The chevron is level with the status line, not with the tile.** The label is the control's
+  identity and must not elide; the status is secondary and already elides by design, so it is the
+  half that can afford the glyph.
 - **Night light left the brightness slider** when it got a tile. Two controls for one bool, and the
   tile is the better of them: it can say the warm temperature and whether `hyprsunset` is installed,
   where a bare circle could only be lit or not.
-- **`openActionsView` releases the overlays that outrank the conveyor** (`controlOpen`, `statusOpen`,
-  `mediaExpanded`). Without that the path and the view index were set correctly and the panel on
-  screen did not change — which is how `ipc call actions open <id>` behaved whenever an overlay was
-  up. The flag is cleared outright rather than through `closeControl()`, which would `hide()` the
-  island when the control centre is what put it there.
+- **`IslandService.openActions(id)` is all that is left of the actions view's navigation.** It opens
+  the control centre (which claims the spawn surface, commits the island and takes the pill off
+  whatever else held it) and expands the group named by `id`. The view had a *path* through the
+  catalogue, one level per submenu entered, with its own enter/leave/reset and a place in the back
+  stack; a panel with one group open needs none of that. `ActionsService.ancestors`/`pathTo` went with
+  it, and so did the `parentSub` history they replaced.
+- **A running recording is an indicator, not a hijacked island.** `recordingView` used to park the
+  whole island on the recording's submenu, which is how the stop stayed reachable and also meant a
+  recording took the island away from whatever you had it on. `CaptureIndicator` appears in the
+  default view's compact row while something records — a red dot that breathes, still while paused —
+  and clicking it opens the panel on the group that stops it. It is the one indicator in that row
+  that comes and goes, and it takes its width back when it does.
 
 **Each control carries its own surface, and nothing groups them.** A dim capsule behind a tile, the
 track behind a slider — but no card around the grid and none around the sliders. A box around
@@ -1217,9 +1266,10 @@ the stack's spacing already says which controls belong together.
   Wi-Fi needs none of this: NetworkManager owns rfkill itself.
 - IPC: `island openControl|closeControl|toggleControl` drives the surface; `network
   hotspot|toggleHotspot|state` drives and reports the hotspot (and which interface it resolved);
-  `control menu|toggleMenu|closeMenu|scrollToggles|page|power|togglePower|state` drives the inline
-  lists, the toggle grid's page (`scrollToggles <delta> <maxPage>` relative, `page <i> <maxPage>`
-  absolute) and the power row; `control hardware` reports which controls are
+  `control menu|toggleMenu|closeMenu|group|toggleGroup|closeGroup|scrollToggles|page|state` drives
+  the inline device lists, the group the panel has open as its second level (`group power`,
+  `group capture.video`) and the toggle grid's page (`scrollToggles <delta> <maxPage>` relative,
+  `page <i> <maxPage>` absolute); `control hardware` reports which controls are
   being offered and why, since each flag comes from a different subsystem (sysfs, pipewire,
   NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
@@ -1244,8 +1294,10 @@ the island's `Exclusive` keyboard focus suppresses pointer delivery (DI-005).
   a buffer resync"). Preserve them; if you change the code they describe, update the comment in the
   same edit. **If a comment explains a workaround you are removing, say so in the commit.**
 - **State lives in `services/` singletons**, views render it. `WorkspacesView` is the model to
-  follow: *"Workspace data lives in WorkspacesService; this view only renders it."*
-  (`ActionsView` violates this — DI-016.)
+  follow: *"Workspace data lives in WorkspacesService; this view only renders it."* (`ActionsView`
+  was the counter-example this line used to name; it is gone, and the state it held had already been
+  moved to `RecorderService`/`TogglesService` by DI-016 — which is what made deleting the view a
+  deletion rather than a migration.)
 - **All shared constants go in `config/Config.qml`.** No magic numbers for colours, gaps, radii or
   shared durations.
 - `readonly property` for anything derived; plain `property` only for genuinely mutable state.

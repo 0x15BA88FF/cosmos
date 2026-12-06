@@ -12,11 +12,13 @@ import QtQuick
 // renders it and owns none of it, because a view can be unloaded and a
 // session must not be (DI-016).
 //
-// There is exactly one piece of session state here: which slider has its
-// device list expanded underneath it. It lives in a service rather than in the
-// view because "only one may be open" is a rule about the panel, not about
-// either slider — a flag per slider would let the two disagree, and the
-// invariant would have to be re-asserted by whichever one changed last.
+// Three pieces of session state: which slider has its device list expanded,
+// which group of actions the panel has opened as its second level, and which
+// page the grid is on. Each lives in a service rather than in the view because
+// the rules about them are rules about *the panel* — "only one of these may be
+// open" is not a property of either slider, and a flag per control would let
+// two of them disagree, with the invariant re-asserted by whichever one changed
+// last.
 Singleton {
     id: root
 
@@ -36,15 +38,63 @@ Singleton {
     // showing closes it, so a second right-click on the same slider is a
     // toggle.
     function toggleMenu(kind: string): void {
-        root.menu = root.menu === kind ? "" : kind;
+        root.openMenu(root.menu === kind ? "" : kind);
     }
 
     function openMenu(kind: string): void {
         root.menu = kind;
+
+        // One inline expansion at a time — see `group`
+        if (kind !== "")
+            root.group = "";
     }
 
     function closeMenu(): void {
         root.menu = "";
+    }
+
+    // ---- the group of actions the panel has opened ------------------------
+    //
+    // The catalogue node whose actions the panel is showing *instead of* its
+    // grid and sliders, "" for none: `power` from the header button,
+    // `capture.screenshot` from the Screenshot tile, `capture.video` from the
+    // Screen recording one. ControlGroupView draws it; the panel's two levels
+    // cross-fade between it and the first (see ControlView.detailOpen).
+    //
+    // A second property rather than a fourth value of `menu` because they are
+    // different *kinds* of thing — a device list is an expansion inside the
+    // panel, a group replaces it — and a caller only ever asks about one of
+    // them. But **only one may be open**: opening either closes the other,
+    // because a device list under a grid that is sliding out has nowhere to be,
+    // and because the panel's height is a step function of this state.
+    property string group: ""
+
+    readonly property bool groupOpen: root.group !== ""
+
+    // Whether the panel has anything open inside it at all. What the back
+    // stack and Escape ask, so neither has to know which of the two it is.
+    readonly property bool inlineOpen: root.menuOpen || root.groupOpen
+
+    function openGroup(actionId: string): void {
+        root.group = actionId;
+
+        if (actionId !== "")
+            root.menu = "";
+    }
+
+    function toggleGroup(actionId: string): void {
+        root.openGroup(root.group === actionId ? "" : actionId);
+    }
+
+    function closeGroup(): void {
+        root.group = "";
+    }
+
+    // Close whichever expansion is open. One call, so Escape and back() cannot
+    // disagree about what "leave this" means inside the panel.
+    function closeInline(): void {
+        root.menu = "";
+        root.group = "";
     }
 
     // ---- the toggle grid's page -----------------------------------------
@@ -79,23 +129,6 @@ Singleton {
     function setTogglePage(page: int, maxPage: int): void {
         const limit = Math.max(0, maxPage);
         root.togglePage = Math.max(0, Math.min(page, limit));
-    }
-
-    // ---- the power actions ----------------------------------------------
-    //
-    // Whether the power row is expanded under the header. The third thing that
-    // can be open inside this panel, and a separate flag from `menu` rather
-    // than a fourth value of it: a device list and the power row sit in
-    // different places and can honestly be open at once, where two device
-    // lists cannot.
-    property bool powerOpen: false
-
-    function togglePower(): void {
-        root.powerOpen = !root.powerOpen;
-    }
-
-    function closePower(): void {
-        root.powerOpen = false;
     }
 
     // ---- picking a device ------------------------------------------------
@@ -134,8 +167,7 @@ Singleton {
     function reset(): void {
         pickClose.stop();
         root.togglePage = 0;
-        root.powerOpen = false;
-        root.menu = "";
+        root.closeInline();
     }
 
     // Control-centre IPC. The surface is otherwise only reachable by clicking
@@ -149,14 +181,19 @@ Singleton {
 
         function menu(kind: string): void {
             const value = String(kind).toLowerCase();
-            root.menu = value === "output" || value === "input" ? value : "";
+            root.openMenu(value === "output" || value === "input" ? value : "");
         }
 
         function toggleMenu(kind: string): void { root.toggleMenu(String(kind)); }
         function closeMenu(): void { root.closeMenu(); }
 
-        function power(open: bool): void { root.powerOpen = open; }
-        function togglePower(): void { root.togglePower(); }
+        // quickshell ipc call control group capture.screenshot
+        function group(actionId: string): void { root.openGroup(String(actionId)); }
+        function toggleGroup(actionId: string): void { root.toggleGroup(String(actionId)); }
+        function closeGroup(): void { root.closeGroup(); }
+
+        // The power actions are a group like any other now:
+        //   quickshell ipc call control group power
 
         // quickshell ipc call control scrollToggles 1 2
         function scrollToggles(delta: int, maxPage: int): void {
@@ -171,8 +208,8 @@ Singleton {
         function state(): string {
             return JSON.stringify({
                 menu: root.menu,
-                togglePage: root.togglePage,
-                powerOpen: root.powerOpen
+                group: root.group,
+                togglePage: root.togglePage
             });
         }
 

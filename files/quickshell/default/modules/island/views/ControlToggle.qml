@@ -38,12 +38,13 @@ Item {
     // and that is worth distinguishing from a radio simply being on.
     property color activeColor: Config.foregroundColor
 
-    // ---- the tile's two signals ------------------------------------------
+    // ---- the tile's signals ----------------------------------------------
     //
-    // `clicked` is the input *event*: the MouseArea below reports one, and the
-    // keyboard ring makes one by calling it on this root (which is what
-    // IslandModule.primaryAction does with a target carrying the signal).
-    // `activated` is the *action*, and the caller handles that one.
+    // `clicked` and `rightClicked` are the input *events*: the MouseArea below
+    // reports them, and the keyboard ring makes them by calling them on this
+    // root (`primaryAction` and `secondaryAction` in IslandModule, which is
+    // what gives every tile Shift+Enter for free). `activated` and `options`
+    // are the *actions*, and the caller handles those.
     //
     // They are separate because a tile with no hardware behind it has to
     // swallow a keyboard activation the same way its hidden MouseArea already
@@ -57,6 +58,14 @@ Item {
     signal clicked()
     signal activated()
 
+    // The tile's second action, if it has one: the strip of options behind it
+    // (`hasMore`), or pausing what it started. Right click, and Shift+Enter
+    // from the keyboard — the same pair that opens a slider's device list, so
+    // "there is more behind this control" is one gesture everywhere in the
+    // panel.
+    signal rightClicked()
+    signal options()
+
     onClicked: {
         if (!root.interactive)
             return;
@@ -65,7 +74,26 @@ Item {
         root.activated();
     }
 
+    onRightClicked: {
+        if (!root.interactive)
+            return;
+
+        IslandService.interact();
+        root.options();
+    }
+
     implicitHeight: Config.controlTileHeight
+
+    // Whether there is a strip of options behind the tile. Draws a chevron at
+    // its trailing edge — the same glyph a menu row with a submenu wears, for
+    // the same reason — and turns it down while that strip is open, so the tile
+    // says both "there is more here" and "it is showing".
+    property bool hasMore: false
+
+    // Whether this tile's options are the ones currently expanded under the
+    // grid. The tile holds its hover tint while they are, so the strip reads as
+    // belonging to it rather than floating under the whole grid.
+    property bool expanded: false
 
     // Whether the tile can be acted on. False when the hardware is absent —
     // the tile stays, because it holds the grid's shape and is the clearest
@@ -145,7 +173,51 @@ Item {
         }
     }
 
+    // The "there is more behind this" chevron, in the capsule's trailing end.
+    //
+    // Pointing right while the options are closed and down while they are
+    // open, which is a disclosure arrow's own vocabulary — and the same glyph
+    // the icon menu puts on a row with a submenu, rotated the same way. The
+    // source svg points left, so 180 is right and 270 is down.
+    //
+    // Level with the *status* line rather than with the tile, and the status
+    // line is the only thing it narrows. The label is the control's identity
+    // and must not elide: measured at 12px, "Record screen" is 85 of the 89
+    // pixels a tile has for text, so a centred chevron would have cost it four
+    // characters. The status line is secondary, it already elides by design,
+    // and the shortest useful thing it says here ("Recording", "Fullscreen")
+    // is 55 — so it is the half of the tile that can afford the glyph.
+    //
+    // The offset is derived rather than tuned: the status line's centre sits
+    // half a label-line plus half the spacing below the text column's centre,
+    // and the column is centred in the tile.
+    Icon {
+        id: chevron
+
+        anchors.right: parent.right
+        anchors.rightMargin: Config.controlTileInset
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: (tileLabel.height + tileText.spacing) / 2
+
+        visible: root.hasMore
+        name: "tray-chevron"
+        size: Config.controlTileChevronSize
+        rotation: root.expanded ? 270 : 180
+        color: Config.foregroundColor
+        opacity: root.expanded ? 0.9 : 0.45
+
+        Behavior on rotation {
+            NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard }
+        }
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
+        }
+    }
+
     Column {
+        id: tileText
+
         anchors.left: circle.right
         anchors.leftMargin: Config.controlTileTextGap
         anchors.right: parent.right
@@ -157,6 +229,8 @@ Item {
         spacing: 1
 
         Text {
+            id: tileLabel
+
             width: parent.width
 
             text: root.label
@@ -166,7 +240,10 @@ Item {
         }
 
         Text {
-            width: parent.width
+            // Narrowed by the chevron, which is level with this line — see the
+            // note on it above
+            width: parent.width - (root.hasMore
+                ? chevron.width + Config.controlTileTextGap : 0)
 
             // One line, always. A status that wrapped would change the tile's
             // height and so the panel's, which is a layout moving because a
@@ -196,12 +273,19 @@ Item {
 
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        acceptedButtons: Qt.LeftButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-        // Straight to the tile's own `clicked`, which is where the interactive
+        // Straight to the tile's own signals, which is where the interactive
         // test and `interact()` live — so a pointer click and the keyboard
-        // ring's activation run exactly the same path
-        onClicked: root.clicked()
+        // ring's activation run exactly the same path. The ring calls
+        // `clicked()` with no argument, which is why the button is read off the
+        // event rather than from a separate handler.
+        onClicked: mouse => {
+            if (mouse && mouse.button === Qt.RightButton)
+                root.rightClicked();
+            else
+                root.clicked();
+        }
     }
 
     // The tile's own surface, behind everything. Declared after the MouseArea
@@ -227,8 +311,11 @@ Item {
 
         z: -1
         radius: height / 2
+        // A tile whose options are expanded holds the hover step, so the strip
+        // under the grid reads as belonging to it
         color: area.pressed ? Qt.alpha(Config.foregroundColor, 0.16)
-             : area.containsMouse ? Qt.alpha(Config.foregroundColor, 0.12)
+             : area.containsMouse || root.expanded
+                ? Qt.alpha(Config.foregroundColor, 0.12)
              : Qt.alpha(Config.foregroundColor, 0.07)
 
         Behavior on color {
