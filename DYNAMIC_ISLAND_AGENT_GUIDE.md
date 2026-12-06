@@ -111,8 +111,11 @@ files/quickshell/default/
     │   │                      menu, or a pinned app's desktop actions),
     │   │                      ControlView + ControlToggle / ControlSlider /
     │   │                      ControlDeviceList / ControlGroupView
-    │   │                      (the control centre, both its levels)
-    │   └── indicators/        the six compact widgets inside DefaultView
+    │   │                      (the control centre, both its levels),
+    │   │                      ClockView + ClockCalendar / ClockPomodoro /
+    │   │                      ClockTimer / ClockWorld / ClockAlarms /
+    │   │                      ClockTasks (the clock panel's six views)
+    │   └── indicators/        the seven compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
     │   ├── AlertStack.qml     arrangement + alert IPC (dismiss/clear/list)
@@ -371,18 +374,21 @@ the pill.
 | `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
 | `menuPath` | submenu trail inside a tray menu, as `QsMenuHandle`s; `[]` is its root |
 | `controlOpen` | the control centre (quick settings) owns the pill |
+| `clockOpen` | the clock panel (calendar, pomodoro, timer, world clocks, alarms, tasks) owns the pill |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
 **The derived view** — one string resolving a priority chain (`IslandService.view`):
 
 ```
-launcherOpen ("launcher")  >  menuOpen ("menu")  >  controlOpen ("control")  >  peeked
-  >  statusOpen ("status")  >  heldOpen ("speech")  >  views[viewIndex]
+launcherOpen ("launcher")  >  menuOpen ("menu")  >  controlOpen ("control")
+  >  clockOpen ("clock")  >  peeked  >  statusOpen ("status")  >  heldOpen ("speech")
+  >  views[viewIndex]
 ```
 
-The launcher, an icon's menu and the control centre are the three surfaces that outrank a peek, and
-for the same reason: the user is typing into one, clicking down the second and dragging a slider in
-the third, so an arriving notification must not swap the surface out mid-gesture. `peek()` drops a
+The launcher, an icon's menu, the control centre and the clock panel are the four surfaces that
+outrank a peek, and for the same reason: the user is typing into one, clicking down the second,
+dragging a slider in the third and scrolling between views in the fourth, so an arriving
+notification must not swap the surface out mid-gesture. `peek()` drops a
 peek taken while any of them is up rather than letting it surface later.
 
 `views` is `["default", "applications", "workspaces"]` — three views of *status*, i.e. what the
@@ -609,6 +615,12 @@ one-visible-surface invariant above. If a control stops responding, check that i
   to the real one and stops the revert timer. Without it, committing an island that a workspace
   switch had peeked open left `peekOpened` set and the peek's own timer hid it a second later
   (DI-028).
+- **An overlay surface must be in `ViewSlot.overlayActive`, or it only *looks* like it owns the
+  pill.** That list is what tells a cycle slot to stop being shown; a surface missing from it is
+  drawn *over* the default view while that view keeps rendering and keeps taking clicks. Reported
+  and fixed for the clock panel, and it is the cheapest possible mistake to make when adding an
+  overlay — the one-visible-surface invariant is asserted on `visible` and nothing else (R-A1), so
+  nothing complains.
 - **A surface that owns the pill owns its background and its scrolling.** `hoverCatcher`'s gesture
   `MouseArea` sits below the pill and handles the island's *empty space* — a click dismisses, a
   wheel cycles. Both return early while `notificationOpen`, because the notification centre's
@@ -1274,6 +1286,104 @@ the stack's spacing already says which controls belong together.
   NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
   whether a restore put back what it should have.
+
+### The clock panel is six views with one height, and the services behind it keep running
+
+Clicking the clock in the default view morphs the pill into `ClockView`: a calendar, a pomodoro, a
+timer, world clocks, alarms and a task list, **one at a time**, with a slim column of dots on the
+trailing edge saying which. An overlay like the launcher, an icon's menu and the control centre —
+out of the scroll cycle, entered deliberately, left through the island's back gesture.
+
+**Every view is exactly `Config.clockPageHeight` tall, and that is the panel's one hard rule.** The
+pill morphs once on the way in and once on the way out and never in between, so a view that wants
+more room than it has scrolls or elides inside itself. The calendar is what decides that height
+(six rows, always — see below), and every other page is laid out to fit it.
+
+- **The pager is a strip of pages placed by arithmetic**, slid vertically, clipped to the panel —
+  the same mechanism the island's own view cycle uses one level up. *Not* a `Column`: a positioner
+  skips children that are not visible, so hiding the off-screen pages stacked the visible one at
+  y 0 and everything past page one drew nothing (`islandDebug ring` reported the timer page's
+  controls at y −444). A fixed layout has nothing to negotiate and cannot decline to run.
+- **One view per gesture.** The wheel goes through `WheelStepper` at the page-sized threshold, so a
+  touchpad swipe pages once and snaps instead of running the whole pager. It consumes the event,
+  which it must: the island's own handler sits below the pill and reads anything it is left as a
+  view cycle (DI-036).
+- **A page with a list of its own publishes `takeWheel(wheel)`**, and `ClockView.listScroll` asks
+  the current page before accumulating a page turn — so the list scrolls while it has somewhere to
+  go and hands the gesture back at either end. The pager knows nothing about lists; a page with one
+  does not reimplement paging. Tasks, world clocks and the alarms list all use it.
+- **Up/Down page the panel**, which is what they already mean on the island's own views one level
+  up; Tab and Left/Right walk the current view's controls through the ring, and the per-view focus
+  memory (`keyboardContext` keys the page) returns the ring to the control it was on. Escape closes.
+- **The dots are ring targets and click targets.** The current one is a capsule rather than a bigger
+  circle: a dot that grows moves its neighbours, and one that lengthens does not.
+- **`ClockPanelService` holds the page, the calendar's month and the alarms form's mode**, because
+  the panel is a view and a view can be unloaded (DI-016). A fresh open lands on whatever is
+  *running* — a pomodoro, then a timer — and on the calendar otherwise.
+
+**Nothing in the panel counts ticks.** Every running thing stores the wall-clock instant it ends at
+and subtracts (`remaining = endAt - Date.now()`), with a single-shot timer armed at that instant
+that re-checks the clock when it fires and re-arms if it was early. So lag, a busy shell and a
+suspend change nothing about the answer, and the per-second pulse is only a repaint. That pulse is
+*asked for* by whoever is counting and handed straight back (`ClockService.wantSeconds`, counted
+rather than flagged), so with the panel closed and nothing running the shell has one 5s tick and no
+second hand at all.
+
+- **The calendar is always six rows**, whatever the month needs: February on a Monday fits in four
+  and a 31-day month on a Sunday needs six, so a grid that sized itself would change the panel's
+  height as you paged through the year. Weeks start Monday (written down, not asked of the locale,
+  so the weekday letters and the day arithmetic cannot disagree). The shown month is `today` plus an
+  *offset*, never a stored date — which is what keeps it correct in a shell that has been running
+  past midnight and past the end of a month. `ClockService.todayKey` is a string so that forty-two
+  cells re-evaluate when the day changes rather than twelve times a minute.
+- **The pomodoro is a sequence, and the sequence is the technique's**: a finished focus session
+  credits a marker and starts the break *immediately* (a break you have to press play for is a break
+  you skip), while a finished break stops and waits, because going back to work is a decision.
+  Every fourth focus leads to the long break; completing it closes the cycle. A *skipped* session is
+  not credited and the phase it lands on waits — and `nextPhase` needs `credited > 0`, because zero
+  is divisible by four and skipping the first session of the day handed out a long break.
+- **The timer** has presets that set *and* start (a preset is the whole gesture), and `resume()` is
+  separate from `start()` on purpose: resuming through `start()` redefines the length, which made the
+  ring snap back to empty every time it was unpaused.
+- **World clocks resolve IANA zones to UTC offsets with one process an hour**, because the QML
+  engine has no `Intl` — measured: `typeof Intl` is `undefined`, `toLocaleString`'s `timeZone`
+  option is ignored, and `Qt.formatDateTime` only formats local time. The probe takes the first of
+  `$TZDIR`, `/etc/zoneinfo`, `/usr/share/zoneinfo` that exists: on this machine TZDIR is unset and
+  the database is `/etc/zoneinfo`, so `TZ=Asia/Tokyo date` answered `+0000` for every city until it
+  did. A city's time is then `now + (itsOffset - ours)` and formatting the shifted instant costs
+  nothing.
+- **Alarms compare against the wall clock** and ring anything due between the last check and now, so
+  a machine that slept through 07:30 rings on resume (`Config.alarmCatchUpMinutes` bounds how late
+  is still worth it). The checked moment is not persisted — a machine that was *off* did not miss an
+  alarm — and `lastFired` is a minute key, which is the whole of "never twice in the same minute".
+  It survives the on/off switch both ways, because clearing it on enable let a toggle inside the
+  ringing minute ring again.
+- **Tasks and alarms persist to `Config.cosmosStateDir`** (~/.local/state/cosmos), a *fixed* path and
+  not `Quickshell.stateDir`, which is hashed per config path: running this shell by path instead of
+  by name would hand it a different, empty list. Never the config directory, which is a live-edited
+  Nix checkout. Both parse on the file's own `loaded` signal — `FileView.reload()` is asynchronous,
+  so parsing straight after it reads the copy already in hand, one call behind, every time. A
+  missing file is the ordinary first run; a corrupt one starts empty and says so once; every field
+  is validated, so one bad row cannot take the list with it.
+- **A text field inside the panel counts as the island holding the keyboard**
+  (`IslandModule.keyboardActive` reads `clockView.inputFocused` alongside the launcher's). Reading
+  only its own key handler, the island would conclude it had lost the keyboard while you typed and
+  start asserting Exclusive focus, which costs the pointer client-wide. The task input waits to be
+  clicked — the page is reached by scrolling, and grabbing the keyboard would swallow the Down that
+  got you there — while the alarm form takes focus when it opens, because opening it is deliberate.
+- **`SessionIndicator` is the collapsed island's answer to "is anything happening?"**: a ringing
+  alarm (a pulsing bell) outranks a pomodoro, which outranks a timer, and it takes no width when
+  none of them is. Clicking it opens the panel on the view that owns what it is showing.
+- **Three alerts, at the priorities the events deserve.** A finished timer and a ringing alarm are
+  critical — you asked to be interrupted at a moment — while a pomodoro phase change is normal,
+  because it is a rhythm you are expecting. Each sends a desktop notification through
+  `NotifyService` (`notify-send`, with libnotify in the shell's own packages), and each has an
+  `alert-*` IPC so the card can be seen without waiting for the event.
+- IPC: `clock open|close|toggle|page|view|next|previous|month|alarmForm|state` drives the panel,
+  `timer`, `pomodoro`, `alarm`, `tasks` and `worldclock` drive their services, and the probes worth
+  knowing are `alarm rewind <minutes>` (pretend the last check was that long ago, which is how the
+  catch-up path is exercised without suspending the machine), `timer finish`, `pomodoro finish` and
+  `alarm test`.
 
 ### Backdrop
 
