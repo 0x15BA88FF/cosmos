@@ -354,19 +354,14 @@ Singleton {
             }
         }
 
-        // Dim: there is no picker. Wallpaper.qml reads one path from Config, so
-        // changing it means a picker surface and somewhere mutable to write the
-        // choice — neither of which exists, and F3 says a linked file is
-        // read-only.
-        IslandAction {
-            actionId: "wallpaper"
-            icon: "image"
-            label: "Wallpaper"
-            ready: false
-        }
-
+        // The power profile. Off the row, where its tile in the control centre
+        // is now the way to it — but kept here, because the three profiles are
+        // still what the launcher's actions mode and `actions run
+        // performance.balanced` address, and the tile reads and writes the same
+        // TogglesService either way.
         IslandAction {
             actionId: "performance"
+            onRow: false
             kind: "submenu"
             icon: "zap"
             label: "Performance mode"
@@ -414,7 +409,22 @@ Singleton {
         }
 
         // ---- quick toggles ------------------------------------------------
+        //
+        // These live in the control centre now, as tiles in its paged grid —
+        // one control per piece of state, in the place a person goes looking
+        // for a setting. So every one of them carries `onRow: false`: the node
+        // stays, keeps its id, and stays runnable from the launcher's actions
+        // mode or `actions run <id>`, but the island's row no longer draws a
+        // second copy of a control the grid already has.
+        //
+        // What is left on the row is what a *grid of settings* is the wrong
+        // shape for: the theme submenu, which is a choice of three rather than
+        // a thing that is on or off. Everything else here is a tile.
 
+        // Still earns its place with one thing after it: everything before it
+        // is something the shell *does* once, and everything after it is a
+        // setting. That is the same split it always marked — the settings side
+        // is simply one entry long now that the rest are tiles.
         IslandAction {
             actionId: "toggles.divider"
             kind: "separator"
@@ -426,6 +436,7 @@ Singleton {
         // per-machine.
         IslandAction {
             actionId: "screen-input"
+            onRow: false
             kind: "toggle"
             icon: "monitor"
             label: "Screen input"
@@ -437,6 +448,7 @@ Singleton {
 
         IslandAction {
             actionId: "touchpad"
+            onRow: false
             kind: "toggle"
             icon: "touchpad"
             label: "Touchpad"
@@ -448,6 +460,7 @@ Singleton {
 
         IslandAction {
             actionId: "dnd"
+            onRow: false
             kind: "toggle"
             icon: "moon"
             label: "Do not disturb"
@@ -459,6 +472,7 @@ Singleton {
 
         IslandAction {
             actionId: "night-light"
+            onRow: false
             kind: "toggle"
             icon: "sunset"
             label: "Night light"
@@ -472,6 +486,7 @@ Singleton {
 
         IslandAction {
             actionId: "always-awake"
+            onRow: false
             kind: "toggle"
             icon: "coffee"
             label: "Always awake"
@@ -534,8 +549,9 @@ Singleton {
         // carrying the traffic.
         IslandAction {
             actionId: "tailscale"
+            onRow: false
             kind: "toggle"
-            icon: "globe"
+            icon: "tailscale"
             label: "Tailscale"
             hint: "Connect to the tailnet"
             active: TailscaleService.connected
@@ -573,6 +589,7 @@ Singleton {
 
         IslandAction {
             actionId: "kanata"
+            onRow: false
             kind: "toggle"
             icon: "keyboard"
             label: "Kanata"
@@ -587,6 +604,7 @@ Singleton {
         // click here.
         IslandAction {
             actionId: "gaming"
+            onRow: false
             kind: "toggle"
             icon: "gamepad"
             label: "Gaming mode"

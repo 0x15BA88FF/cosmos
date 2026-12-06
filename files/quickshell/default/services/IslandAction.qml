@@ -86,6 +86,21 @@ QtObject {
     // Whether the action appears at all.
     property bool shown: true
 
+    // Whether the action appears on the island's *actions row*.
+    //
+    // A third kind of absence, and the one the quick toggles needed. `shown`
+    // takes a node out of everything, including the launcher's actions mode and
+    // the `actions` IPC; `ready` leaves it visible but dim. Neither says "this
+    // control lives somewhere better now" — which is true of every toggle the
+    // control centre took over: it has a tile there, and a second copy on the
+    // row would be two controls for one piece of state.
+    //
+    // So the node stays in the catalogue, keeps its id, and stays runnable by
+    // name from a keybind, a script or the launcher. Only ActionsService.rows
+    // reads this; `flatten` deliberately ignores it, which is what keeps the
+    // launcher's list complete.
+    property bool onRow: true
+
     // Tooltip text; "" falls back to `label`. A separate property because
     // several tooltips name the state rather than the action ("Performance
     // mode: Balanced"), and that has to stay a binding.

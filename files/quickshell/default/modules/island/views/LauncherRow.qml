@@ -3,6 +3,7 @@
 // creation-context lookup.
 pragma ComponentBehavior: Bound
 
+import Quickshell.Widgets
 import QtQuick
 
 import "../../common"
@@ -31,6 +32,11 @@ Rectangle {
 
     readonly property bool selected: LauncherService.selectedIndex === root.rowIndex
 
+    // Whether this row carries a button for its second action. Read in two
+    // places — the button itself, and the slot the label stops short of — so
+    // the two cannot disagree about whether the space is reserved.
+    readonly property bool hasSecondary: String(root.item.secondaryIcon ?? "") !== ""
+
     height: Config.launcherRowHeight
     radius: Config.launcherRowRadius
 
@@ -51,7 +57,14 @@ Rectangle {
         id: content
 
         anchors.left: parent.left
-        anchors.right: badge.visible ? badge.left : parent.right
+        // The badge and the secondary button share one slot on the right, and
+        // no row kind wants both. The space is reserved by `hasSecondary`
+        // rather than by the button's own `visible`, so the label does not
+        // re-elide when the button appears on selection — an invisible item
+        // still occupies its anchors.
+        anchors.right: badge.visible ? badge.left
+            : root.hasSecondary ? secondary.left
+            : parent.right
         anchors.leftMargin: Config.launcherRowInset
         anchors.rightMargin: Config.launcherRowGap
         anchors.verticalCenter: parent.verticalCenter
@@ -105,6 +118,48 @@ Rectangle {
                 font.pixelSize: 18
             }
 
+            // A clipboard image clip, drawn as itself. The whole point of the
+            // clipboard mode is recognising what you copied, and a screenshot
+            // is not recognisable from the line of metadata clipcat prints for
+            // it.
+            //
+            // ClippingRectangle rather than a rounded Rectangle with `clip`,
+            // because Qt's clip is a rectangle and would square the corners
+            // straight back off — same reason the notification preview uses
+            // one. The frame appears only once the image is decoded, so a file
+            // clipcat has since collected does not leave a hole: the glyph
+            // below stays up instead.
+            //
+            // Left instantiated on every row, unlike the secondary button
+            // below: an Image with an empty source loads nothing and says
+            // nothing, and an invisible ClippingRectangle costs no render
+            // pass. It is Icon that complains about being handed no name,
+            // which is why that one needs a Loader and this one does not.
+            ClippingRectangle {
+                id: thumbnail
+
+                anchors.fill: parent
+                radius: Config.launcherThumbnailRadius
+                visible: preview.status === Image.Ready
+                color: Qt.alpha(Config.foregroundColor, 0.06)
+
+                Image {
+                    id: preview
+
+                    anchors.fill: parent
+                    source: root.item.image ?? ""
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    // Decoded at roughly the size it is drawn rather than the
+                    // size it was copied at: these are screenshots, and eight
+                    // of them at full resolution is a lot of pixmap for a slot
+                    // this small. Three times over, so the crop still has
+                    // pixels to spare on the short edge of a wide image.
+                    sourceSize.width: Config.launcherIconSize * 3
+                    sourceSize.height: Config.launcherIconSize * 3
+                }
+            }
+
             // The glyph fallback, and the mode list's own icons. Covers every
             // row that names an icon and has no artwork of its own: modes,
             // shell commands, calculator readouts, and windows whose class
@@ -120,7 +175,8 @@ Rectangle {
             // for this reason; measured, see the probe in the commit message.
             Icon {
                 anchors.centerIn: parent
-                visible: !artwork.active && root.item.kind !== "emoji"
+                visible: !artwork.active && !thumbnail.visible
+                    && root.item.kind !== "emoji"
                     && String(root.item.icon ?? "") !== ""
                 name: root.item.icon ?? ""
                 size: 18
@@ -209,7 +265,7 @@ Rectangle {
         onPositionChanged: LauncherService.select(root.rowIndex)
 
         // Right click takes the row's second action, mirroring Shift+Enter —
-        // in shell mode, running the command in a terminal
+        // running a shell command in a terminal, dropping a clipboard clip
         onClicked: mouse => {
             IslandService.interact();
 
@@ -217,6 +273,62 @@ Rectangle {
                 LauncherService.activateSecondary(root.rowIndex);
             else
                 LauncherService.activate(root.rowIndex);
+        }
+    }
+
+    // The row's own button for its second action, on the rows that name one:
+    // copying an emoji rather than typing it, dropping a clipboard clip.
+    // Declared after the row's MouseArea so it is the one that gets the click
+    // — later siblings are on top.
+    //
+    // Shown on the *selected* row rather than the hovered one. The button
+    // tracks hover itself, and a MouseArea's hover is single-winner, so a
+    // hover-gated button would take the hover that was keeping it visible the
+    // moment the cursor reached it, and flicker. Pointing at a row selects it
+    // anyway, so this is the same affordance without that — and it also hands
+    // the keyboard's selected row the button that Shift+Enter presses.
+    //
+    // It sits in the badge's slot, which the rows that have one leave empty.
+    //
+    // A Loader rather than a `visible:`-gated IconButton, and `active` rather
+    // than `visible` is what gates it: Icon resolves its path whether or not
+    // it is visible, so a button sitting unused on every app and mode row
+    // asked the icon set for ".svg" and logged the failed read on every
+    // rebuild — forty-three of them for one pass through the modes. The
+    // Loader keeps its own width while empty, which is what lets the label
+    // above still stop short of the slot.
+    Loader {
+        id: secondary
+
+        anchors.right: parent.right
+        anchors.rightMargin: Config.launcherRowInset
+        anchors.verticalCenter: parent.verticalCenter
+
+        width: Config.launcherBadgeSize
+        height: Config.launcherBadgeSize
+
+        active: root.hasSecondary
+        visible: root.hasSecondary && root.selected
+
+        sourceComponent: Component {
+            IconButton {
+                anchors.fill: parent
+
+                icon: String(root.item.secondaryIcon ?? "")
+                iconSize: 13
+                buttonColor: Qt.alpha(Config.foregroundColor, 0.16)
+                // The one place a launcher row is not monochrome, and only for
+                // the buttons that throw something away: a destructive button
+                // should not look like the one beside it that merely copies.
+                hoverColor: root.item.secondaryDestroys === true
+                    ? Qt.alpha(Config.dangerColor, 0.45)
+                    : Qt.alpha(Config.foregroundColor, 0.3)
+
+                onClicked: {
+                    IslandService.interact();
+                    LauncherService.activateSecondary(root.rowIndex);
+                }
+            }
         }
     }
 }

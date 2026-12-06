@@ -3,3 +3,14 @@ max_history = 5000
 
 [desktop_notification]
 enable = false
+
+[watcher]
+# Keep one-character clips.
+#
+# clipcat's default is 1 and the test is `length > min`, so a single character
+# never reached the history at all — which is most of what the launcher's emoji
+# mode copies, since nearly every emoji is one character. The symptom was a
+# copied emoji that pasted fine (wl-copy holds the selection) and then could not
+# be found again. Measured against a second clipcatd on a throwaway socket: 0
+# captures `😀` and `Z`, 1 drops both.
+filter_text_min_length = 0

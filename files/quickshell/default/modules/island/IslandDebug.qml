@@ -34,6 +34,7 @@ Scope {
     // debug probe adds no bindings at all to the thing it observes.
     property var describeState: null
     property var describeSurfaces: null
+    property var describeRing: null
 
     IpcHandler {
         target: "islandDebug"
@@ -48,6 +49,21 @@ Scope {
         // input path at any time.
         function surfaces(): string {
             return JSON.stringify(root.describeSurfaces ? root.describeSurfaces() : {});
+        }
+
+        // The keyboard ring of the surface currently showing: every target the
+        // walk finds, in order, with its geometry in the panel's own
+        // coordinates and the opt-ins it declares.
+        //
+        // A *fresh* walk rather than a readback of `keyboardItems`, which is
+        // only refreshed while the island actually holds the keyboard — so
+        // this answers "what would the arrows find here?" without the probe
+        // needing to take focus away from whatever the user is typing in. And
+        // it is the geometry the directional move reads (IslandModule's
+        // moveSpatial maps every target into the pill), so "why did Right go
+        // there?" is answerable from outside.
+        function ring(): string {
+            return JSON.stringify(root.describeRing ? root.describeRing() : {});
         }
 
         // Every item whose mapped bounds contain the given window-space point,

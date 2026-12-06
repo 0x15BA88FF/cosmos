@@ -586,6 +586,18 @@ one-visible-surface invariant above. If a control stops responding, check that i
   QML's `WheelEvent` does not expose the device, so that heuristic is the only discriminator
   available. `islandDebug geom`'s `.scroll.lastWheel` shows the last event and which device it was
   attributed to.
+- **Anything that scrolls by whole units measures travel, never events** —
+  `modules/common/WheelStepper.qml`. One wheel event *is* one notch, so acting per event is right
+  for a wheel and useless on a touchpad, where a swipe is dozens of small `pixelDelta`s: one gesture
+  paged the control centre's grid to its far end, ran an icon's menu past its last row, and took a
+  slider from silent to full. The stepper accumulates the deltas and emits one step per
+  `Config.scrollStepPixels` of travel (`scrollPageStepPixels` for a page-sized move), rounds what
+  the gesture ends on so a flick is still one step, and forgets the remainder after
+  `Config.scrollSettleDelay` so the next swipe does not start part-way. A wheel notch is one unit by
+  definition, so wheel behaviour is unchanged. Declare it inside the wheel `MouseArea`, hand it the
+  event (`onWheel: wheel => stepper.take(wheel)`) and act in `onStepped`. The island's own view
+  cycle is the one scroller that does not use it: it coalesces a whole gesture into *one* action
+  through `IslandService.cycleScroll`, because one flick must never cross two views.
 - **A deliberate interaction commits the island.** `IslandService.interact()` calls
   `commitFromPointer()`, and every control's click handler and the scroll gesture already route
   through `interact()` — so "use it and it stays" needs no per-control wiring. If you add a control,
@@ -701,15 +713,86 @@ rides the conveyor, so it must be clipped along with it.
 `collectKeyboardItems()` walks the active surface depth-first; anything exposing a `clicked` or
 `held` function is a target, and its children are then skipped so a button's inner `MouseArea` is not
 collected twice. Opt out of the walk with `property bool keyboardSkip: true` (the media card's seek
-track does, and so does the tray menu's wheel catcher). Left/Right move, Up/Down cycle views,
+track does, so does the tray menu's wheel catcher, and so does the toggle grid's). Left/Right move,
+Up/Down cycle views,
 Enter/Space activate on *release* (so a held key can become a long press at 650ms),
 Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape backs out one level or closes. Focus is
 remembered per context in `focusMemory`, keyed by view (or `"actions:<sub>"`, or
 `"menu:<kind>:<depth>"`), and dropped when the island closes.
 
-**Up/Down move the ring instead of cycling in an icon's menu** — the one ring surface that is a
-vertical list. Nothing is lost by taking the keys there: cycling is already inert while any surface
-owns the pill (`IslandService.cycle()` returns on `morphOpen`).
+**Up/Down move the ring instead of cycling in an icon's menu and the control centre** — the ring
+surfaces that are vertical lists. Nothing is lost by taking the keys there: cycling is already inert
+while any surface owns the pill (`IslandService.cycle()` returns on `morphOpen`).
+
+**Right-click's keyboard parity is four keys, and every secondary action in the island answers to
+them**: Shift+Enter, Shift+Space, the context-menu key, and Shift+F10 for keyboards without one.
+They reach `secondaryAction()`, which calls `rightClicked()` on the target if it has one — so a
+control with a right-click gesture gets the keyboard for free by declaring that signal
+(`IconButton`, `ToggleButton`, the pin and tray slots, `ControlSlider`'s device list). The launcher
+is the exception that has to repeat them, because its text field owns the keyboard and never reaches
+`handleKey` — it has all of them except Shift+Space, where Space types.
+
+**Everything a target or a view can declare to the ring**, all duck-typed, in keeping with how the
+ring discovers its targets at all:
+
+| Declaration | On | Means |
+|---|---|---|
+| `keyboardSkip: true` | target | not a target, skip the subtree |
+| `keyboardRadius` | target | the corner the ring should trace |
+| `keyboardAdjust(direction)` | target | a continuous control: the arrows move its value *once engaged* |
+| `keyboardScroll(direction)` | target | at the edge of a windowed list: scroll the window instead of handing the move on |
+| `keyboardSpatial: true` | view root | the arrows mean directions on screen, resolved geometrically |
+| `keyboardPageStep(item, dir)` | view root | a sideways move with nothing in its row: page, and answer with the tile that arrives |
+| `keyboardReveal(item)` / `keyboardRetarget(item)` | view root | bring a target into view / answer which target now stands where one stood |
+
+**Arrow keys mean directions on screen, not steps through the collection** — on a surface that says
+`keyboardSpatial`. The control centre is the only one: its tiles are a 2-column grid, so walking it
+in written order sent Down from the first tile to the second, *the one to its right*, and Right from
+there back to the left of the row below. `IslandModule.moveSpatial()` instead maps every ring target
+into the pill and takes the nearest one lying in the direction pressed, in two passes:
+
+1. targets that also **overlap the source on the other axis** — same row sideways, same column
+   vertically. The overlap test is what keeps Right on a top-row tile from leaving the grid for the
+   power button in the corner: it is to the right, but it is not in that row.
+2. vertical moves only, if the first pass found nothing: the nearest in that direction with the
+   overlap requirement dropped, so Up from the bottom-left tile still reaches the power button.
+   Deliberately not done sideways — the nearest thing right of the grid's bottom row is a mute
+   toggle two rows down, and jumping there is the jank this removes. A sideways move with nothing in
+   its row asks `keyboardPageStep()` instead.
+
+An edge holds still rather than wrapping; Tab still walks everything in order. **Paging the grid
+from the keyboard is not a special case anywhere**: off-page tiles are in the ring and this reads
+their mapped positions, so the tile to the right of the last column really *is* the next page's
+first column, one page-width away — and `revealSelection()` then pages the grid to show what the
+ring selected. `keyboardPageStep()` only covers the rows a short last page does not have (thirteen
+tiles over three pages of six), which is what makes Right past the last column turn the page from
+any row. Verified against `islandDebug ring` with each page showing, rather than by pressing keys.
+
+**A continuous control is stepped into with Enter, not landed on.** A target exposing
+`keyboardAdjust(direction)` takes all four arrows — but only while `island.engaged`, i.e. while it
+is both the selection and the item Enter was last pressed on. Enter steps in, Enter or Escape steps
+out, a second action (Shift/Ctrl+Enter) hands the keys back, and any ring move disengages by
+construction (`engaged` requires `engagedItem === selectedItem`). An engaged control wears a heavier
+ring, which is the only sign the mode has; `islandDebug geom`'s `.keyboard.engaged` is the other way
+to read it. Claiming the arrows on selection instead was a trap: all four were gone, so there was no
+key left to move on with and **Tab was the only way out of the panel**. Nothing is lost by giving
+Enter to the mode — a slider's `clicked` ignores the ring's activation on purpose, so Enter on one
+did nothing before.
+
+**A windowed list scrolls under the ring rather than ending it.** An icon's menu and a device list
+only create items for the rows on screen, so the ring had nothing to walk onto past the window's
+edge and wrapped back to the top — which looks exactly like a list that ends there, and left a
+seventh audio device or a tenth menu entry with no keyboard route at all. A row at the edge answers
+`keyboardScroll(direction)` by scrolling its window one row and reporting `true`; the selection
+stays put and the next row arrives under it. A window already at its end returns `false` and the
+ring moves on, which at the bottom of a device list is on to the next slider.
+
+**A paging view follows the ring, not the other way round.** The control centre's grid keeps all
+thirteen tiles in the ring and `keyboardReveal()` pages to whichever one the ring reaches
+(§"The control centre"). `keyboardRetarget()` is the same contract in reverse, for when the view's
+content moves by itself — a wheel paging the grid under a selected tile answers with the tile now
+standing in that cell, so the ring never ends up on something clipped out of sight that Enter would
+still activate.
 
 **The ring's corner comes from the target when the target declares one.** A target exposing
 `property real keyboardRadius` gets a ring of `keyboardRadius + 3` — the ring is the target's bounds
@@ -784,13 +867,18 @@ so the modifier never feels dead.
 
 | Mode | Prefix | Rows | Enter | Backed by |
 |---|---|---|---|---|
-| Apps | `/` | desktop entries, prefix matches first | launch | `DesktopEntries` |
-| Actions | `>` | — **not implemented** | — | — |
+| Apps | `Space` | desktop entries, prefix matches first | launch | `DesktopEntries` |
+| Actions | `/` | action catalogue, flat and searchable | run | `ActionsService` |
 | Calculator | `=` | one row: the result, or what is wrong | copy the result | `CalculatorService` |
-| Emoji | `:` | name and group matches | copy the glyph | `EmojiService` |
-| Shell | `$` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
-| Windows | `@` | open windows, most-recently-focused first | focus | `WindowsService` |
+| Emoji | `.` | name and keyword matches | copy the glyph | `EmojiService` |
+| Shell | `\` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
+| Windows | `]` | open windows, most-recently-focused first | focus | `WindowsService` |
 | Clipboard | `;` | clipcat history, newest first | promote the clip | `ClipboardService` |
+| Wallpaper | `,` | images, one scrolling strip | set the wallpaper | `WallpaperService` |
+
+Each prefix is also the key half of a Hyprland bind — `Super+Space`, `Super+/`, `Super+=`,
+`Super+.`, `Super+\`, `Super+]`, `Super+;`, `Super+,` — so the same key that enters a mode from
+the text field opens it directly from the desktop.
 
 Three things about these worth knowing before changing them:
 
@@ -894,7 +982,11 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
   the id itself, made presentable.
 - Long menus **scroll a window of `Config.menuMaxRows`** rather than growing the pill into a
   panel, on the same reasoning as the launcher's row cap — and only the rows on screen exist, which
-  is what keeps the ring walking exactly what the user can see.
+  is what keeps the ring walking exactly what the user can see. The keyboard reaches past the window
+  because the row at its edge answers `keyboardScroll()` and scrolls it (§"Keyboard ring"); the edge
+  test asks `reachableBeyond()` rather than comparing indices, because a separator and a greyed-out
+  entry are rows that are not ring targets, so the last row and the last reachable row are regularly
+  different rows.
 - **Redundant separators are dropped** (adjacent, leading, trailing). Measured: blueman publishes
   two in a row and one at the end, i.e. two of the nine visible rows spent on dividers.
 - An empty list is **normally a tray menu that has not arrived yet** (`AboutToShow` is a DBus round
@@ -908,15 +1000,97 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
 ### The control centre is a surface with an inline menu, not a popup
 
 Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: quick
-settings, as one vertical stack at a fixed content width (`Config.controlWidth`). A 2x2 grid of
-toggles — **Wi-Fi, Bluetooth, hotspot, airplane** — then the brightness, volume and microphone
-sliders, **each with one round toggle beside it**: night light, output mute, mic mute. It is an
-overlay view like the launcher and an icon's menu, and panel-shaped for the same reason.
+settings, as one vertical stack at a fixed content width (`Config.controlWidth`). Page dots and a
+power button in the header, then **every quick toggle the shell has** as a 2-column grid three rows
+tall that **pages sideways**, then the brightness, volume and microphone sliders — the last two
+**each with one round toggle beside it**, output mute and mic mute. It is an overlay view like the
+launcher and an icon's menu, and panel-shaped for the same reason.
 
-The grid is the *connectivity* set, which is why mic mute is not in it: it is the same device as
-the slider it now sits beside, and "is the mic on, and how hot" is one question read in one place.
-That freed the fourth cell for the hotspot, which belonged with the other radios and had nowhere to
-live.
+**The grid is where the quick toggles live, not the actions view.** Thirteen tiles over three pages:
+Wi-Fi, Bluetooth, hotspot, airplane, do not disturb, night light / always awake, power mode,
+Tailscale, Kanata, gaming mode, touchpad / screen input. They used to be a row of bare circles in
+`ActionsView`, which could say a glyph was lit and nothing else; a tile says what the control is
+called *and what it is doing* — which SSID, which power profile, how warm the night light is, which
+of four reasons Tailscale cannot be clicked, and for the two input placeholders that nothing is
+applying the flag yet. That is the whole gain, and it is why a bare "Off" on a tile where something
+more specific is available is a wasted line.
+
+- **Paging is horizontal, and that is forced by the indicator.** The position readout is a row of
+  dots, so the motion has to be along the axis the dots are: a grid that slid upwards under a row of
+  dots left the dots describing an axis nothing moved on. One wheel notch is one whole page, which
+  is what gives the dots something to count — a notch per row read as a scroll with nowhere to stop.
+  A touchpad has no notches, so a page there is `Config.scrollPageStepPixels` of travel through
+  `WheelStepper`, and a horizontal two-finger swipe pages too (`horizontal: true`) because that is
+  the gesture the motion looks like.
+- **The page is the state, not a row offset** (`ControlService.togglePage`). With a tile count that
+  is not a multiple of the page size the last page is clamped short, so two different pages would
+  round to the same row offset and the dots would stop matching. Keeping the page and deriving the
+  position means the indicator and the scroll agree by construction. It lives in the service because
+  a view can be unloaded and a session must not be (DI-016) — paging to Tailscale and then opening a
+  device list must not snap back to page one.
+- **Tiles are placed by arithmetic from a slot number**, not wrapped in per-row or per-page
+  containers: a slot's page, column and row are `slot / 6`, `slot % 2` and so on. Adding a toggle is
+  appending one tile with the next number and bumping `toggleCount`.
+- **Off-page tiles stay in the scene, and the keyboard ring walks all thirteen of them.** They used
+  to be `visible: false` a page at a time — one flag taking them out of the pointer's reach and the
+  ring's together, on DI-008's reasoning — and the cost was that the ring could only ever reach the
+  six tiles on screen: seven settings had no keyboard route at all, and the only way to the
+  Tailscale tile was to scroll the grid with a pointer. The pointer cannot reach them anyway for a
+  reason that is geometry rather than a flag: a page is a whole `pageStride` (the panel's width plus
+  the gap) from the next, so an off-page tile sits entirely outside the panel and so outside the
+  window's input mask, which is the pill and the hover strip — the compositor never delivers a point
+  over one to this window. The grid's `clip` is the second line of defence and keeps them out of the
+  frame. So the ring walks the lot and **the page follows the ring** (`keyboardReveal`), paging is a
+  view of the grid rather than a gate on it, and `ringContents` no longer mentions the page at all:
+  paging stops rebuilding the ring mid-gesture. `keyboardRetarget` closes the loop the other way for
+  a page turned by wheel or IPC under a selected tile, and `pageOffset` is what bumps `layoutTick`
+  so the ring stays mapped to its tile for the length of the slide.
+- **A tile with no hardware behind it swallows its activation; it is not skipped by the ring.**
+  `ControlToggle` splits the two: `clicked` is the input event — the `MouseArea` reports one, and
+  the ring makes one by calling it on the tile root — and `activated` is the action, which
+  `onClicked` only emits while `interactive`. One place for the rule, so the pointer and the
+  keyboard cannot disagree. Skipping those tiles instead was tried first and was wrong: with the two
+  input placeholders out of the walk, the grid's **last page held nothing reachable**, so the
+  keyboard could page once and no further. A tile is also the one control here that can say *why* it
+  cannot be used ("No backend yet", "Not logged in"), which is worth being able to read with the
+  keyboard. Tiles use `onActivated:`, not `onClicked:` — the two mute `ToggleButton`s beside the
+  sliders are plain `clicked`, and they are the next thing to convert if a dead one is ever
+  keyboard-reachable in a way that matters.
+- **The power actions open inside the panel**, not by taking the island to the actions view. The
+  header button expands `ActionsService.node("power").nodes` through the same `ActionRow` the actions
+  view uses — which that file was already written for ("any other surface that wants a strip of
+  actions"). Nothing is copied: the same six nodes, the same `ready` on the lock that needs hyprlock,
+  and the same press-and-hold on the four that throw away unsaved work, because `ActionButton` is
+  what implements the hold and it comes with them. Verified: lock and suspend are plain buttons, and
+  logout, hibernate, reboot and shut down are `HoldToConfirmButton`s.
+- **The section collapses to exactly zero and leaves the scene with it**, the same contract
+  `ControlDeviceList` has, animated on the same duration and easing as the pill's own height so the
+  grid below pushes down at the rate the panel grows rather than chasing it (DI-004, DI-020).
+  `ControlService.powerOpen` is a separate flag from `menu` rather than a fourth value of it: the
+  power row and a device list sit in different places and can honestly be open at once, where two
+  device lists cannot.
+- **The power button is smaller than a tile's circle** (`controlHeaderButtonSize` 28 against
+  `controlTileIconSize` 34). The header is chrome, not a row of controls — at the tile size the
+  button read as a fifth toggle that had escaped the grid.
+- **What is left on the actions row** is what a grid of settings is the wrong shape for: screenshots,
+  recordings, the colour picker, speech, and the theme submenu — a choice of three rather than a
+  thing that is on or off. The power profile *did* convert, because a tile has a status line to name
+  the current mode, which is the thing the row could not do and why it needed a submenu there.
+- **The catalogue nodes stayed.** A moved toggle carries `IslandAction.onRow: false`: the node keeps
+  its id, stays in the launcher's actions mode and stays runnable by `actions run <id>`, but the
+  island's row no longer draws a second copy of a control the grid already has. That is a third kind
+  of absence, distinct from `shown` (gone from everything) and `ready` (there but dim) — only
+  `ActionsService.rows` applies it, and `flatten` deliberately ignores it so the launcher's list
+  stays complete. `powerActions` does not filter on it either: it would hide a node from the very
+  surface it was moved to.
+- **Night light left the brightness slider** when it got a tile. Two controls for one bool, and the
+  tile is the better of them: it can say the warm temperature and whether `hyprsunset` is installed,
+  where a bare circle could only be lit or not.
+- **`openActionsView` releases the overlays that outrank the conveyor** (`controlOpen`, `statusOpen`,
+  `mediaExpanded`). Without that the path and the view index were set correctly and the panel on
+  screen did not change — which is how `ipc call actions open <id>` behaved whenever an overlay was
+  up. The flag is cleared outright rather than through `closeControl()`, which would `hide()` the
+  island when the control centre is what put it there.
 
 **Each control carries its own surface, and nothing groups them.** A dim capsule behind a tile, the
 track behind a slider — but no card around the grid and none around the sliders. A box around
@@ -986,12 +1160,18 @@ the stack's spacing already says which controls belong together.
   visibly on the row that was clicked. The timer lives in the service, not the view: a view can be
   unloaded and a pending close must not be, and `reset()` stops it so a pick made just before the
   panel closed cannot fire into the next time it opens.
-- **Arrow keys move a focused slider instead of the ring.** A ring target exposing
+- **Arrow keys move an *engaged* slider instead of the ring.** A ring target exposing
   `keyboardAdjust(direction)` is a continuous control, and `IslandModule.adjustSelection()` offers
-  it the key before navigation gets it. Declaring the function is the whole opt-in, in keeping with
-  how the ring already discovers targets. **Tab / Shift+Tab** then move the ring, since all four
-  arrows are taken — free to use, because the only other surface that wants Tab is the launcher,
-  whose text field never reaches `handleKey`.
+  it the key before navigation gets it — but only after Enter has stepped into it, and Enter or
+  Escape steps back out (§"Keyboard ring"). Taking the arrows on selection instead stranded the ring
+  on the first slider, which is what made Tab the only way to the mic slider or back to the grid.
+  **Tab / Shift+Tab** still move the ring whatever is selected, including out of an engaged slider —
+  free to use, because the only other surface that wants Tab is the launcher, whose text field never
+  reaches `handleKey`.
+- **A device list is reachable past its sixth row from the keyboard.** The row at the window's edge
+  answers `keyboardScroll()` and scrolls `ControlDeviceList.offset` by one, and `scrollBy()` returns
+  whether it moved so the ring can tell "scrolled" from "already at the end" — at the end it hands
+  the move on to the next slider, which is where the ring should go.
 - **Escape dismisses an open device list rather than closing the island.** This is the one
   exception to "Escape closes, immediately and from any depth", and it is narrow on purpose: a list
   is a *menu*, Escape dismissing the menu you just opened is what the key means wherever menus
@@ -1021,11 +1201,11 @@ the stack's spacing already says which controls belong together.
   blocks autoconnect, so turning the hotspot off would leave the machine off Wi-Fi until something
   reconnected it by hand. The connection to bring down is looked up as whichever one is active on
   the AP-mode device, not assumed to be called "Hotspot" — that is only nmcli's default name.
-- **Night light beside brightness has no backend yet.** `TogglesService.nightLight` is a bare bool
-  (so is `darkTheme`); nothing in this config runs wlsunset, gammastep or hyprsunset, so the toggle
-  changes shell state and the alert that watches it, and nothing else. It is wired anyway because
-  the actions view already surfaces it and `sunset` is already its glyph — one meaning, one icon.
-  Give it a backend before trusting it.
+- **Night light is a tile now, not a button beside brightness.** It runs hyprsunset for real —
+  `TogglesService` holds a `Process` whose `running` follows the flag, gated on the binary being
+  installed, and `onExited` drops the flag so the control cannot claim a warmth nothing is applying.
+  The tile is what made the side toggle redundant: it can say the temperature and say "Unavailable"
+  when hyprsunset is missing, where a bare circle could only be lit or not.
 - **The radios are native writes, with one fallback that had to be measured.**
   `Networking.wifiEnabled` and `BluetoothAdapter.enabled` are both writable, so neither needs
   `nmcli` or `bluetoothctl`. But BlueZ cannot power an adapter that rfkill is holding down —
@@ -1037,9 +1217,11 @@ the stack's spacing already says which controls belong together.
   Wi-Fi needs none of this: NetworkManager owns rfkill itself.
 - IPC: `island openControl|closeControl|toggleControl` drives the surface; `network
   hotspot|toggleHotspot|state` drives and reports the hotspot (and which interface it resolved);
-  `control menu|toggleMenu|closeMenu|state` drives the inline lists; `control hardware` reports which
-  controls are being offered and why, since each flag comes from a different subsystem (sysfs,
-  pipewire, NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
+  `control menu|toggleMenu|closeMenu|scrollToggles|page|power|togglePower|state` drives the inline
+  lists, the toggle grid's page (`scrollToggles <delta> <maxPage>` relative, `page <i> <maxPage>`
+  absolute) and the power row; `control hardware` reports which controls are
+  being offered and why, since each flag comes from a different subsystem (sysfs, pipewire,
+  NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
   whether a restore put back what it should have.
 
@@ -1351,12 +1533,22 @@ quickshell -c default ipc call islandDebug geom
 quickshell -c default ipc call islandDebug surfaces
 quickshell -c default ipc call islandDebug scene 320 26
 quickshell -c default ipc call islandDebug bounds someObjectName
+quickshell -c default ipc call islandDebug ring
 ```
+
+`ring` is the keyboard walk of whatever surface is showing: every target in order, its geometry in
+the *panel's* coordinates, the opt-ins it declares, and which one is selected. It is a fresh walk
+rather than a readback of `keyboardItems`, which is only refreshed while the island actually holds
+the keyboard — so the ring can be measured without the probe taking focus off whatever the user is
+typing in, which is the only way to check keyboard navigation at all in a headless session (sway
+with no input devices never grants keyboard focus, so `handleKey` is unreachable there). It reports
+the same geometry `moveSpatial` reads, so "why did Right go there?" is answerable by re-running the
+scoring against this output instead of by pressing keys and watching.
 
 ### Things to know before you trust a measurement
 
-- **`IslandDebug` takes its payload as functions, not bound object literals.** `describeState` and
-  `describeSurfaces` are arrow functions `IslandModule` supplies, called on demand. A bound literal
+- **`IslandDebug` takes its payload as functions, not bound object literals.** `describeState`,
+  `describeSurfaces` and `describeRing` are functions `IslandModule` supplies, called on demand. A bound literal
   over that many live properties closed a binding loop through the island's layout, and the warning
   then sat in the log hiding real errors (DI-035). A debug probe must add no bindings to the thing
   it observes.
@@ -1416,7 +1608,8 @@ quickshell -c default ipc call islandDebug bounds someObjectName
 the compact status indicator — is testable from a script, mirroring `expandMedia`/`collapseMedia`.
 
 `quickshell -c default ipc call launcher <fn>`: `toggle` (base view — what tapping Super calls),
-`toggleApps` (Super+Space), `open`, `close` (back one level), `finish` (the exit an activation
+`toggleApps` (Apps, kept for scripts), `toggleMode <name>` (what the per-mode Super+prefix binds
+call), `open`, `close` (back one level), `finish` (the exit an activation
 takes), `mode <name>`, and `state`, which returns the launcher's mode, query, selection, row count,
 window offset and whether its field actually holds focus. `state` is the fastest answer to "why is
 the launcher not taking my keystrokes", and `close` vs `finish` is how the two exits are told apart

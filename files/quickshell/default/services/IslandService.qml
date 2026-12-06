@@ -831,11 +831,32 @@ Singleton {
         root.actionsPath = [];
     }
 
-    // Open the island on the actions view, at a submenu. The IPC's way in, and
-    // the shape a keybind onto one group of actions wants: `ipc call actions
-    // open capture.video`.
+    // Open the island on the actions view, at a submenu. The IPC's way in, the
+    // shape a keybind onto one group of actions wants (`ipc call actions open
+    // capture.video`), and what the control centre's power button calls to
+    // reach the Power group rather than carrying a second copy of it.
     function openActionsView(actionId) {
         root.claimSpawn("actions");
+
+        // One surface owns the pill, and the actions view is a *conveyor* view
+        // — it only appears once the overlays that outrank it have let go (see
+        // `view`). Releasing them is therefore part of opening it, not
+        // something the caller should have to remember: without this the path
+        // and the view index were set correctly and the panel on screen did not
+        // change, which is how `actions open` behaved while the control centre
+        // was up.
+        //
+        // The flag is cleared outright rather than through closeControl(),
+        // which would `hide()` the island when the control centre is what put
+        // it on screen. This is the other half of that function — the path that
+        // hands the pill back to the conveyor and lets the overlay cross-fade
+        // out as itself.
+        if (root.controlOpen)
+            ControlService.reset();
+
+        root.controlOpen = false;
+        root.statusOpen = false;
+        root.mediaExpanded = false;
 
         const at = root.views.indexOf("actions");
         if (at >= 0)

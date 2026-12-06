@@ -38,14 +38,40 @@ Item {
     // and that is worth distinguishing from a radio simply being on.
     property color activeColor: Config.foregroundColor
 
+    // ---- the tile's two signals ------------------------------------------
+    //
+    // `clicked` is the input *event*: the MouseArea below reports one, and the
+    // keyboard ring makes one by calling it on this root (which is what
+    // IslandModule.primaryAction does with a target carrying the signal).
+    // `activated` is the *action*, and the caller handles that one.
+    //
+    // They are separate because a tile with no hardware behind it has to
+    // swallow a keyboard activation the same way its hidden MouseArea already
+    // swallows a pointer click — and swallowing is the right answer rather
+    // than opting the tile out of the ring, which was the first attempt: both
+    // input placeholders live on the grid's last page, so with them skipped
+    // that page held nothing reachable and the keyboard could page once and no
+    // further. A tile is also the one control in this panel that can *say* why
+    // it cannot be used ("No backend yet", "Unavailable", "Not logged in"),
+    // which is worth being able to read with the keyboard.
     signal clicked()
+    signal activated()
+
+    onClicked: {
+        if (!root.interactive)
+            return;
+
+        IslandService.interact();
+        root.activated();
+    }
 
     implicitHeight: Config.controlTileHeight
 
     // Whether the tile can be acted on. False when the hardware is absent —
     // the tile stays, because it holds the grid's shape and is the clearest
-    // place to say that a radio is missing, but it stops being something the
-    // pointer or the keyboard can aim at.
+    // place to say that a radio is missing, but nothing it is given does
+    // anything: the pointer cannot reach it at all, and the keyboard reaches
+    // it and is swallowed (see the signals above).
     property bool interactive: true
 
     // The whole tile is the keyboard target, not the circle inside it: this
@@ -172,13 +198,10 @@ Item {
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton
 
-        // Takes no argument: the keyboard ring activates a MouseArea target by
-        // calling clicked(null), and the tile does the same thing whichever
-        // input reached it
-        onClicked: {
-            IslandService.interact();
-            root.clicked();
-        }
+        // Straight to the tile's own `clicked`, which is where the interactive
+        // test and `interact()` live — so a pointer click and the keyboard
+        // ring's activation run exactly the same path
+        onClicked: root.clicked()
     }
 
     // The tile's own surface, behind everything. Declared after the MouseArea

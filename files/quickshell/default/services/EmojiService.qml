@@ -155,6 +155,82 @@ Singleton {
         return out;
     }
 
+    // ---- typing ---------------------------------------------------------
+    //
+    // Put it in the text you were writing, which is what picking an emoji is
+    // nearly always for. The clipboard route costs two more keystrokes and
+    // throws away whatever was on the clipboard — often the thing you were
+    // about to paste — so typing is the primary action here and copying is the
+    // second one, rather than the other way round.
+    //
+    // `wtype` sends the characters to whatever the compositor has focused, and
+    // while the launcher is up that is the island: it holds the keyboard on
+    // its layer surface (IslandModule.wantsExclusiveFocus). So the typing has
+    // to wait for the surface to let go and for focus to land back on the
+    // window underneath — which is what `-s` is, a sleep wtype takes itself
+    // after connecting, so the wait does not need a timer on this side.
+    //
+    // A Process rather than `Quickshell.execDetached`, which this used first.
+    // Detached, a wtype that could not do its job said so to nobody: there is
+    // no exit code and no stderr to read, so "the emoji did not appear" was
+    // indistinguishable from "wtype was never run" from "the compositor
+    // refused the virtual keyboard". Nothing is gained by detaching — the
+    // island hiding does not end this process, only the surface goes away
+    // while the shell stays — so the failure is kept where it can be read.
+    //
+    // What came back is published for the island's `launcher state` IPC, which
+    // is the only way to see it: by the time wtype runs, the surface that
+    // could have shown an error is gone.
+    property string lastTyped: ""
+
+    // -1 until wtype has exited at least once this session
+    property int lastTypeExit: -1
+
+    property string lastTypeError: ""
+
+    function type(emoji) {
+        const value = String(emoji ?? "");
+        if (value === "")
+            return;
+
+        // A second pick before the first has finished: one Process holds one
+        // command, and restarting it would drop the emoji already on its way.
+        // Let the first finish — it is a quarter of a second — rather than
+        // queueing, which would mean holding a list to serve a case that needs
+        // two picks inside 250ms.
+        if (typist.running)
+            return;
+
+        root.lastTyped = value;
+        root.lastTypeExit = -1;
+        root.lastTypeError = "";
+
+        // Set rather than bound: a binding on `lastTyped` is read when the
+        // process starts, and starting it on the same line as the write is
+        // exactly the ordering a binding does not promise.
+        //
+        // `--` so the text is text and not a flag. No emoji starts with a
+        // dash, but the next thing typed through here might.
+        typist.command = ["wtype", "-s", String(Config.typeFocusDelay),
+                          "--", value];
+        typist.running = true;
+    }
+
+    Process {
+        id: typist
+
+        stderr: StdioCollector {
+            onStreamFinished: root.lastTypeError = String(text || "").trim()
+        }
+
+        // Both parameters declared even though only the first is read, as
+        // KanataService does: naming only `exitCode` leaves exitStatus's type
+        // unresolved and qmllint says so
+        onExited: function (exitCode, exitStatus) {
+            root.lastTypeExit = exitCode;
+        }
+    }
+
     function copy(emoji) {
         ClipboardService.copy(emoji);
     }

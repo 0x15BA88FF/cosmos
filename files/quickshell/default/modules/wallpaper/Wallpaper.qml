@@ -3,6 +3,7 @@ import Quickshell.Wayland
 import QtQuick
 
 import "../../config"
+import "../../services"
 
 PanelWindow {
   anchors { top: true; bottom: true; left: true; right: true }
@@ -35,15 +36,15 @@ PanelWindow {
       incoming.source = source;
     }
 
-    // watch Config.wallpaperPath through a local property so the change
+    // watch the chosen wallpaper through a local property so the change
     // signal fires here
-    property string watchedSource: Config.wallpaperPath
+    property string watchedSource: WallpaperService.effective
     onWatchedSourceChanged: show(watchedSource)
 
     Image {
       id: imageA
       anchors.fill: parent
-      source: Config.wallpaperPath
+      source: WallpaperService.effective
       fillMode: Image.PreserveAspectCrop
       cache: true
       asynchronous: true

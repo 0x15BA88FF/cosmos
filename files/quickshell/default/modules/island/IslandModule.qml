@@ -391,6 +391,23 @@ PanelWindow {
     property bool selectionModifierFired: false
     readonly property int longPressDelay: 650
 
+    // The continuous control the keyboard has stepped into, if any.
+    //
+    // A slider takes all four arrow keys while it is engaged, which is what an
+    // arrow key means on a slider — and is exactly why it cannot simply take
+    // them the moment the ring lands on it: the arrows are then the only keys
+    // left to leave with, and they do not leave. Enter steps in, Enter or
+    // Escape steps out, and the ring is free in between.
+    //
+    // Held as the item rather than as a flag, and `engaged` requires it to
+    // still *be* the selection: any move of the ring therefore disengages by
+    // construction, and an item destroyed under it (a device list collapsing)
+    // cannot leave the arrows pointed at something that is gone.
+    property var engagedItem: null
+
+    readonly property bool engaged: island.engagedItem !== null
+        && island.engagedItem === island.selectedItem
+
     readonly property var selectedItem:
         selectedIndex >= 0 && selectedIndex < keyboardItems.length
             ? keyboardItems[selectedIndex] : null
@@ -615,8 +632,32 @@ PanelWindow {
         layoutTick++;
 
         rememberFocus();
+
+        // A resumed or re-seated selection can be on a page the view is not
+        // showing (focus memory outlives a page change, and the control
+        // centre's ring is its whole grid), so the view gets the same chance
+        // to bring it into view that a deliberate move gets
+        revealSelection();
     }
 
+    // Move the ring to a target that has already been chosen, with the
+    // bookkeeping every move needs: the press in flight is cancelled (which
+    // also disengages a continuous control), the ring re-maps, the focus is
+    // remembered for this context, and the view gets to bring the new target
+    // into view.
+    function selectTarget(at) {
+        cancelSelectionPress();
+
+        selectedIndex = at;
+        layoutTick++;
+
+        rememberFocus();
+        revealSelection();
+    }
+
+    // Step the ring in collection order. What Tab does everywhere, and what
+    // the arrows do on every surface that is a single row or a single column
+    // (see moveDirection for the one that is neither).
     function moveSelection(delta) {
         cancelSelectionPress();
 
@@ -627,34 +668,284 @@ PanelWindow {
         if (count === 0)
             return;
 
-        selectedIndex = ((selectedIndex + delta) % count + count) % count;
-        layoutTick++;
+        selectTarget(((selectedIndex + delta) % count + count) % count);
+    }
 
-        rememberFocus();
+    // Whether a target is a continuous control: one exposing
+    // `keyboardAdjust(direction)`, which today means the control centre's
+    // three sliders. Declaring the function is the whole opt-in, in keeping
+    // with how the ring already discovers its targets (a `clicked` or `held`
+    // function makes an item a target at all).
+    function canEngage(item) {
+        return item !== null && typeof item.keyboardAdjust === "function";
     }
 
     // Offer an arrow key to the selected target as a *value change* rather
     // than as navigation, and report whether it took it.
     //
-    // A target exposing `keyboardAdjust(direction)` is a continuous control —
-    // the control centre's sliders are the only ones today — and for those the
-    // arrow keys mean "move the value", which is what they mean on a slider
-    // everywhere else. `direction` is +1 for up/right and -1 for down/left;
-    // the control decides what one step is, so the keyboard and the wheel
-    // cannot disagree about it (see ControlSlider.step).
+    // For a continuous control the arrow keys mean "move the value", which is
+    // what they mean on a slider everywhere else. `direction` is +1 for
+    // up/right and -1 for down/left; the control decides what one step is, so
+    // the keyboard and the wheel cannot disagree about it (see
+    // ControlSlider.step).
     //
-    // Declaring the function is the whole opt-in, in keeping with how the ring
-    // already discovers its targets (a `clicked` or `held` function makes an
-    // item a target at all). Nothing else is affected: every other target
-    // simply does not have it, and the arrows keep moving the ring.
+    // But only while the control is *engaged*. A slider that claimed the
+    // arrows the moment the ring landed on it was a trap: all four arrows were
+    // gone, so there was no key left to move on with and Tab was the only way
+    // out of the panel — reaching the mic slider past the volume one meant
+    // discovering that. So a slider is stepped into with Enter, and the ring
+    // moves freely until then. Nothing else is affected: every other target
+    // has no `keyboardAdjust` and never engages.
     function adjustSelection(direction) {
-        const item = selectedItem;
-        if (!item || typeof item.keyboardAdjust !== "function")
+        if (!island.engaged)
             return false;
 
         IslandService.interact();
-        item.keyboardAdjust(direction);
+        island.engagedItem.keyboardAdjust(direction);
         return true;
+    }
+
+    // Step into or out of the selected continuous control, and report whether
+    // there was one to step into. Enter does both, which is what makes the
+    // mode discoverable: the key that activates everything else in the ring is
+    // the key that hands a slider the arrows and the key that takes them back.
+    function toggleEngagement() {
+        if (island.engaged) {
+            island.engagedItem = null;
+            return true;
+        }
+
+        if (!canEngage(selectedItem))
+            return false;
+
+        island.engagedItem = selectedItem;
+        IslandService.interact();
+        return true;
+    }
+
+    // Offer the move to the selected target as a *scroll of its own list*.
+    //
+    // A windowed list — an icon's menu, a device list — only has items for the
+    // rows on screen, so the ring has nothing to walk onto past the window's
+    // edge and the move wrapped around to the top instead. A row at that edge
+    // exposes `keyboardScroll(direction)` and scrolls the window by one, which
+    // keeps the selection where it is and brings the next row under it. A row
+    // that is not at an edge, or a window already at its end, declines and the
+    // ring moves normally.
+    function scrollSelection(direction) {
+        const item = selectedItem;
+        if (!item || typeof item.keyboardScroll !== "function")
+            return false;
+
+        if (item.keyboardScroll(direction) !== true)
+            return false;
+
+        IslandService.interact();
+        return true;
+    }
+
+    // ---- directional navigation -------------------------------------------
+    //
+    // On a surface laid out in two dimensions an arrow key means a direction
+    // *on screen*, not a step along the order the targets happen to be written
+    // in. The control centre is the one such surface: its tiles are a 2-column
+    // grid, so walking it in collection order made Down from the first tile
+    // land on the second — the tile to its *right* — and Right from that one
+    // land back on the left of the row below. Which is the jank.
+    //
+    // So the move is resolved geometrically, in the pill's own coordinates
+    // (the frame the selection ring already compares targets in), in two
+    // passes:
+    //
+    //  1. Targets lying in the direction pressed *and* overlapping the source
+    //     on the other axis — the same row for a sideways move, the same
+    //     column for a vertical one — nearest first. The overlap test is what
+    //     keeps Right on a top-row tile from leaving the grid for the power
+    //     button in the corner: it is to the right, but it is not in that row.
+    //  2. Vertical moves only, and only when the first pass found nothing: the
+    //     nearest target in that direction with the overlap requirement
+    //     dropped, so Up from the bottom-left tile still reaches the power
+    //     button. Deliberately *not* done sideways — the nearest thing to the
+    //     right of the grid's bottom row is a mute toggle two rows below, and
+    //     jumping there is exactly the jank being removed. A sideways move
+    //     with nothing in its row asks the view to page instead.
+    //
+    // Off-page tiles are in the ring (see ControlView) and this reads their
+    // mapped positions, so the next page really is one page-width to the
+    // right: Right from the last column finds the first column of the page
+    // over, and the grid pages itself through revealSelection() to show what
+    // the ring selected. Paging from the keyboard is not a special case
+    // anywhere — it is what "to the right" means when the grid is a strip.
+    //
+    // Opt-in per surface, because this is wrong for a vertical list: an icon's
+    // menu is in collection order by construction, and its Up/Down also have
+    // to drive the window it scrolls.
+    function spatialSurface() {
+        const view = activeViewRoot();
+        return view !== null && view.keyboardSpatial === true;
+    }
+
+    // A target's centre and edges in the pill's coordinates. Imperative
+    // because mapToItem() is not reactive, which is right here: the only
+    // moment the geometry matters is the moment the key arrives.
+    function targetBox(item) {
+        const p = item.mapToItem(pill, 0, 0);
+
+        return {
+            cx: p.x + item.width / 2,
+            cy: p.y + item.height / 2,
+            x1: p.x, y1: p.y,
+            x2: p.x + item.width, y2: p.y + item.height
+        };
+    }
+
+    function moveSpatial(dx, dy) {
+        const from = selectedItem;
+        if (!from || from.width <= 0)
+            return false;
+
+        const a = targetBox(from);
+
+        let inLine = -1;
+        let inLineScore = Infinity;
+        let loose = -1;
+        let looseScore = Infinity;
+
+        for (let i = 0; i < keyboardItems.length; i++) {
+            const item = keyboardItems[i];
+            if (!item || item === from || item.width <= 0)
+                continue;
+
+            const b = targetBox(item);
+
+            // How far it is *that* way, and how far off to the side. A target
+            // level with the source (a mute toggle beside its slider, for a
+            // vertical move) scores zero along and is not in the direction
+            // pressed at all.
+            const along = (b.cx - a.cx) * dx + (b.cy - a.cy) * dy;
+            if (along <= 1)
+                continue;
+
+            const across = Math.abs((b.cx - a.cx) * dy)
+                + Math.abs((b.cy - a.cy) * dx);
+
+            // A pixel of slack at each edge, so two rows that merely touch do
+            // not count as overlapping
+            const overlaps = dx !== 0
+                ? b.y1 < a.y2 - 1 && a.y1 < b.y2 - 1
+                : b.x1 < a.x2 - 1 && a.x1 < b.x2 - 1;
+
+            if (overlaps) {
+                const score = along + across / 2;
+                if (score < inLineScore) {
+                    inLineScore = score;
+                    inLine = i;
+                }
+            } else if (dy !== 0) {
+                // Sideways distance weighted heavily: this pass is for
+                // reaching the one control that is up there, not for finding
+                // something across the panel that happens to be closer.
+                const score = along + across * 3;
+                if (score < looseScore) {
+                    looseScore = score;
+                    loose = i;
+                }
+            }
+        }
+
+        const at = inLine >= 0 ? inLine : loose;
+        if (at < 0)
+            return false;
+
+        selectTarget(at);
+        return true;
+    }
+
+    // Sideways with nothing in this row: the surface may page itself. The
+    // control centre's grid answers with the tile that comes into view on the
+    // other side, which is what makes Right past the last column turn the page
+    // from *any* row — the last page can be short, and row three of page three
+    // does not exist.
+    function pageDirection(direction) {
+        const view = activeViewRoot();
+        if (!view || typeof view.keyboardPageStep !== "function")
+            return false;
+
+        const next = view.keyboardPageStep(selectedItem, direction);
+        if (!next)
+            return false;
+
+        const at = keyboardItems.indexOf(next);
+        if (at < 0)
+            return false;
+
+        selectTarget(at);
+        return true;
+    }
+
+    // One arrow key, resolved in the order the surfaces expect it: +1 is right
+    // and +1 is down, and exactly one of the two is ever non-zero.
+    function moveDirection(dx, dy) {
+        // A row at the edge of a windowed list scrolls its own window rather
+        // than handing the move on. Vertical only — that is the axis the
+        // window scrolls on, and a sideways key means nothing to a list row.
+        if (dy !== 0 && scrollSelection(dy > 0 ? 1 : -1))
+            return;
+
+        if (spatialSurface()) {
+            if (moveSpatial(dx, dy))
+                return;
+
+            if (dx !== 0 && pageDirection(dx > 0 ? 1 : -1))
+                return;
+
+            // A 2D surface with nothing in that direction holds still. It is
+            // an edge, and the ring wrapping round to the far side of the
+            // panel is how collection order made the arrows unreadable in the
+            // first place. Tab still walks everything, in order.
+            return;
+        }
+
+        moveSelection(dx + dy > 0 ? 1 : -1);
+    }
+
+    // Keep the ring and a view that scrolls under it in step, in both
+    // directions. Duck-typed on the active view root, the same way every other
+    // keyboard opt-in in here is; a view declaring neither is unaffected.
+    //
+    // The ring moved: ask the view to bring the target into view. The control
+    // centre's grid pages to the tile the ring reached, which is what makes
+    // all thirteen of its tiles reachable from the keyboard while only six are
+    // on screen.
+    function revealSelection() {
+        const view = activeViewRoot();
+        if (!view || typeof view.keyboardReveal !== "function")
+            return;
+
+        view.keyboardReveal(selectedItem);
+    }
+
+    // The view moved: its content paged or scrolled under the ring, so the
+    // selected target may now be out of sight while Enter still activates it.
+    // The view answers with the target standing where that one stood, or null
+    // to leave the ring alone.
+    function retargetSelection() {
+        if (!keyboardActive)
+            return;
+
+        const view = activeViewRoot();
+        if (!view || typeof view.keyboardRetarget !== "function")
+            return;
+
+        const next = view.keyboardRetarget(selectedItem);
+        if (!next)
+            return;
+
+        const at = keyboardItems.indexOf(next);
+        if (at < 0 || at === selectedIndex)
+            return;
+
+        selectTarget(at);
     }
 
     // Hold-to-confirm buttons expose beginHold/endHold instead of acting on
@@ -693,6 +984,12 @@ PanelWindow {
         if (!item)
             return;
 
+        // A second action hands the keyboard to whatever it opened — the mic
+        // slider's second action *is* "open the input list" — so a slider that
+        // was engaged gives the arrow keys back here. Without this, walking
+        // into the list the user just opened would move the level instead.
+        engagedItem = null;
+
         IslandService.interact();
         if (typeof item.rightClicked === "function")
             item.rightClicked();
@@ -704,6 +1001,10 @@ PanelWindow {
     function middleAction(item) {
         if (!item)
             return;
+
+        // Same reasoning as secondaryAction: a modifier action is the end of
+        // whatever mode the plain keys were in
+        engagedItem = null;
 
         IslandService.interact();
         if (typeof item.middleClicked === "function")
@@ -739,6 +1040,11 @@ PanelWindow {
         selectionKeyDown = false;
         selectionLongFired = false;
         selectionModifierFired = false;
+
+        // `engaged` already requires the engaged item to be the selection, so
+        // a ring move disengages whether or not this runs; dropping the
+        // reference as well keeps a dead item from being held alive by it
+        engagedItem = null;
     }
 
     function beginSelectionPress() {
@@ -799,40 +1105,45 @@ PanelWindow {
         switch (event.key) {
         case Qt.Key_Left:
             if (!adjustSelection(-1))
-                moveSelection(-1);
+                moveDirection(-1, 0);
             break;
         case Qt.Key_Right:
             if (!adjustSelection(1))
-                moveSelection(1);
+                moveDirection(1, 0);
             break;
-        // Tab moves the ring while a continuous control holds the arrow keys.
+        // Tab moves the ring whatever is selected, including out of a slider
+        // that is holding the arrow keys.
         //
-        // The control centre's sliders take all four arrows (see
-        // adjustSelection), which leaves nothing to step between its controls
-        // with — so Tab does it there, which is the key that means exactly
+        // An engaged continuous control takes all four arrows (see
+        // adjustSelection), which leaves nothing to step between the panel's
+        // controls with — so Tab does it, which is the key that means exactly
         // that everywhere else. It is free to take: the only other surface
         // that wants Tab is the launcher, whose text field holds focus and so
-        // never reaches this handler at all.
+        // never reaches this handler at all. It was the *only* way out of a
+        // slider before Enter became the way into one, which is the trap that
+        // fixed.
         case Qt.Key_Tab:
             moveSelection(1);
             break;
         case Qt.Key_Backtab:
             moveSelection(-1);
             break;
-        // Up/Down cycle views, except on the ring surfaces that are vertical
-        // lists: an icon's menu, and the control centre. There they are the
-        // list. Nothing is lost by taking them — a surface that owns the pill
-        // makes cycling inert anyway (IslandService.cycle() returns on
-        // morphOpen), so these keys were already dead while either was up.
+        // Up/Down cycle views, except on the two ring surfaces that have a
+        // vertical axis of their own: an icon's menu, where they are the list,
+        // and the control centre, where they are a direction on the panel (see
+        // moveDirection). Nothing is lost by taking them — a surface that owns
+        // the pill makes cycling inert anyway (IslandService.cycle() returns
+        // on morphOpen), so these keys were already dead while either was up.
         //
-        // A focused slider claims them first, before either reading: on a
+        // An *engaged* slider claims them first, before either reading: on a
         // continuous control an arrow key means "move the value", which is
-        // what it means on a slider everywhere else.
+        // what it means on a slider everywhere else. Merely selected is not
+        // enough — see adjustSelection for why that was a trap.
         case Qt.Key_Up:
             if (adjustSelection(1))
                 break;
             if (IslandService.menuOpen || IslandService.controlOpen)
-                moveSelection(-1);
+                moveDirection(0, -1);
             else
                 IslandService.cycleUp();
             break;
@@ -840,7 +1151,7 @@ PanelWindow {
             if (adjustSelection(-1))
                 break;
             if (IslandService.menuOpen || IslandService.controlOpen)
-                moveSelection(1);
+                moveDirection(0, 1);
             else
                 IslandService.cycle();
             break;
@@ -856,6 +1167,18 @@ PanelWindow {
                 } else if (event.modifiers & Qt.ControlModifier) {
                     selectionModifierFired = true;
                     middleAction(selectedItem);
+                } else if (toggleEngagement()) {
+                    // A continuous control: Enter stepped into it (or back
+                    // out), and the arrow keys are now its own. Nothing is
+                    // lost by taking the key — a slider's `clicked` ignores
+                    // the ring's activation on purpose, because Enter must not
+                    // jump the value to wherever the pointer happens to be
+                    // sitting, so Enter on one did nothing at all before this.
+                    //
+                    // The release is consumed with it, through the same flag a
+                    // modifier press uses: it must not also fire the primary
+                    // action.
+                    selectionModifierFired = true;
                 } else {
                     beginSelectionPress();
                 }
@@ -883,6 +1206,19 @@ PanelWindow {
                 IslandService.hide();
             break;
         case Qt.Key_Escape:
+            // Stepping back out of a slider is the one thing Escape does
+            // before anything else. An engaged control has the arrow keys, so
+            // it is a mode the user is in, and the key that leaves a mode must
+            // leave that one too — Enter is the other way out, and taking the
+            // whole island away instead would be a surprise on the key you
+            // reach for to get *out of the slider*. It is also free: Escape
+            // did nothing here that this now defers by one press.
+            if (island.engaged) {
+                island.engagedItem = null;
+                IslandService.interact();
+                break;
+            }
+
             cancelSelectionPress();
             // A control centre device list is the one thing Escape dismisses
             // instead of closing the island.
@@ -1135,8 +1471,23 @@ PanelWindow {
 
         // Tap Super: the base view, which lists the modes
         function toggle(): void { IslandService.toggleLauncher(""); }
-        // Super+Space: straight into Apps
+        // Apps directly, for scripts; the Super+Space bind uses toggleMode
         function toggleApps(): void { IslandService.toggleLauncher("apps"); }
+
+        // What the per-mode Super+<prefix> binds call. The same mode again
+        // closes the launcher; a different one replaces the mode showing
+        // instead of closing and reopening.
+        function toggleMode(name: string): void {
+            const id = LauncherService.modeById(name) !== null ? name : "";
+
+            if (id !== "" && IslandService.launcherOpen
+                    && LauncherService.mode === id) {
+                IslandService.closeLauncher();
+                return;
+            }
+
+            IslandService.openLauncher(id, true);
+        }
 
         function open(): void { IslandService.openLauncher("", true); }
         // Back one level: a previous mode, else the island, else off screen
@@ -1146,12 +1497,28 @@ PanelWindow {
         // the same reason openStatus/closeStatus exist.
         function finish(): void { IslandService.finishLauncher(); }
 
-        // Open directly into a named mode, for scripting and for a future
-        // bind per mode. An unknown name falls back to the base view.
+        // Open directly into a named mode without toggling, for scripting.
+        // An unknown name falls back to the base view.
         function mode(name: string): void {
             IslandService.openLauncher(
                 LauncherService.modeById(name) !== null ? name : "", true);
         }
+
+        // Take the selected row's action, as Enter and Shift+Enter do.
+        // Exposed for the same reason `finish` is: it is the only way to drive
+        // a row from a script, and the actions that leave the shell entirely —
+        // typing an emoji through wtype, promoting a clip — cannot be observed
+        // any other way.
+        function activate(): void { LauncherService.activate(); }
+        function activateSecondary(): void { LauncherService.activateSecondary(); }
+
+        // Move the selection, so a script can reach a row other than the first
+        function select(index: int): void { LauncherService.select(index); }
+
+        // Type into the field without a keyboard. Goes through the same
+        // setQuery the TextInput calls, so the prefixes still work — `query
+        // "=1+1"` enters the calculator exactly as typing it would.
+        function query(text: string): void { LauncherService.setQuery(text); }
 
         function state(): string {
             return JSON.stringify({
@@ -1168,10 +1535,23 @@ PanelWindow {
                 emojiLoaded: EmojiService.loaded,
                 emojiCount: EmojiService.entries.length,
                 emojiUnavailable: EmojiService.unavailable,
+                // What came of the last emoji typed. There is nowhere else to
+                // look: wtype runs after the launcher has closed, so the
+                // surface that could have reported the failure is gone by
+                // then. -1 means nothing has been typed yet this session.
+                emojiTyped: EmojiService.lastTyped,
+                emojiTypeExit: EmojiService.lastTypeExit,
+                emojiTypeError: EmojiService.lastTypeError,
                 pathExecutables: CommandService.executables.length,
                 windowRows: WindowsService.windows.length,
                 clipHistory: ClipboardService.history.length,
                 clipUnavailable: ClipboardService.unavailable,
+                // The image index behind the clipboard thumbnails, which has
+                // no other way of being seen: it is a file clipcat owns, read
+                // in a format this does not control, so "did it parse and how
+                // much of it" is the first question when a thumbnail is missing
+                clipIndexReadable: ClipboardService.indexReadable,
+                clipImages: Object.keys(ClipboardService.images).length,
                 inputFocused: launcherView.inputFocused,
                 keyboardActive: island.keyboardActive
             });
@@ -1323,6 +1703,44 @@ PanelWindow {
     IslandDebug {
         sceneRoot: island.contentItem
 
+        // Walks the live surface rather than reading `keyboardItems` back, so
+        // the answer does not depend on the island holding the keyboard at the
+        // time — see the note on `ring()` in IslandDebug.
+        describeRing: function() {
+            const items = [];
+            const viewRoot = island.activeViewRoot();
+
+            if (viewRoot)
+                island.collectKeyboardItems(viewRoot, items);
+
+            const out = [];
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                const p = item.mapToItem(pill, 0, 0);
+
+                out.push({
+                    i: i,
+                    kind: String(item).split("(")[0].split("_QML")[0],
+                    x: Math.round(p.x), y: Math.round(p.y),
+                    w: Math.round(item.width), h: Math.round(item.height),
+                    label: item.label !== undefined ? String(item.label) : "",
+                    // The ring's own opt-ins, so a target that is in the walk
+                    // but behaves oddly can be told from one that opted out
+                    adjust: typeof item.keyboardAdjust === "function",
+                    scrolls: typeof item.keyboardScroll === "function",
+                    selected: item === island.selectedItem
+                });
+            }
+
+            return {
+                view: IslandService.view,
+                spatial: viewRoot !== null && viewRoot.keyboardSpatial === true,
+                selected: island.selectedIndex,
+                engaged: island.engaged,
+                targets: out
+            };
+        }
+
         describeState: () => ({
             view: IslandService.view,
             shown: IslandService.shown,
@@ -1379,6 +1797,11 @@ PanelWindow {
                 active: island.keyboardActive,
                 selected: island.selectedIndex,
                 targets: island.keyboardItems.length,
+                // Whether the arrow keys are moving the ring or a value. A
+                // mode with one visible sign (a heavier ring) and no other
+                // way to observe it is a mode a probe cannot verify.
+                engaged: island.engaged,
+                engageable: island.canEngage(island.selectedItem),
                 // Which item inside the island holds Qt focus. The two are
                 // mutually exclusive, and telling them apart is the whole
                 // question when the launcher appears to be dropping keys
@@ -1720,6 +2143,24 @@ PanelWindow {
                 island.refreshSelection(false);
 
             selectionSettle.restart();
+        }
+
+        // The grid paged under the ring — by wheel, by IPC, by anything that
+        // is not the ring itself moving. The selected tile may be a page away
+        // now, clipped out of sight while Enter still activated it, so the
+        // view is asked which tile stands where that one stood.
+        function onTogglePageChanged() {
+            island.retargetSelection();
+        }
+
+        // The strip slides over durationStandard, so the ring has to re-map
+        // to its tile every frame of it: mapToItem() is not reactive, and
+        // without this the ring would sit where the tile was until something
+        // else bumped the tick. Same mechanism as the pill's own width and
+        // height changes above.
+        function onPageOffsetChanged() {
+            if (island.keyboardActive)
+                island.layoutTick++;
         }
     }
 
@@ -2645,9 +3086,29 @@ PanelWindow {
             }
 
             radius: ringRadius
-            color: Qt.alpha(Config.foregroundColor, 0.08)
-            border.width: 1.5
-            border.color: Qt.alpha(Config.foregroundColor, 0.8)
+
+            // An engaged continuous control wears a heavier ring: it has the
+            // arrow keys, and a mode with no outward sign is a mode the user
+            // cannot tell they are in — they would press Down expecting the
+            // next control and watch a level move instead. The ring is the one
+            // thing on screen that already says where the keystrokes are
+            // going, so it is what says *how* they are going there, as more of
+            // the same signal rather than a second one.
+            color: island.engaged
+                ? Qt.alpha(Config.foregroundColor, 0.16)
+                : Qt.alpha(Config.foregroundColor, 0.08)
+            border.width: island.engaged ? 2.5 : 1.5
+            border.color: island.engaged
+                ? Config.foregroundColor
+                : Qt.alpha(Config.foregroundColor, 0.8)
+
+            Behavior on border.width {
+                NumberAnimation {
+                    duration: Config.durationInstant
+                    easing.type: Config.easingStandard
+                }
+            }
+
             z: 10
         }
     }

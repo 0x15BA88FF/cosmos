@@ -39,3 +39,5 @@ singleton TailscaleService 1.0 TailscaleService.qml
 singleton ActionsCatalog 1.0 ActionsCatalog.qml
 singleton ActionsService 1.0 ActionsService.qml
 IslandAction 1.0 IslandAction.qml
+singleton HistoryService 1.0 HistoryService.qml
+singleton WallpaperService 1.0 WallpaperService.qml

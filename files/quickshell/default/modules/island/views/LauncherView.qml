@@ -47,68 +47,54 @@ Item {
 
     readonly property int visibleCount: LauncherService.visibleResults.length
 
+    // Whether this mode lays its results out as a grid rather than a list. The
+    // service decides it, by publishing a column count — see its note on why
+    // the grid is a layout and not a second kind of result.
+    readonly property bool grid: LauncherService.columns > 1
+
+    // Derived rather than fixed, so a grid fills the launcher's width exactly
+    // however many columns it has. Height follows the mode's aspect: square
+    // for emoji, 16:9 for wallpapers.
+    readonly property real cellWidth: root.width / LauncherService.columns
+    readonly property real cellHeight: root.cellWidth / LauncherService.cellAspect
+
     // One row's worth of message stands in for an empty list, so entering a
     // mode that has nothing to show still looks like the launcher rather than
     // collapsing to a bare input
     readonly property bool showEmpty: LauncherService.count === 0
 
+    // How many lines of results are on screen: rows in a list, grid lines in a
+    // grid, where the last one is usually part-full
+    readonly property int visibleLines:
+        Math.ceil(root.visibleCount / LauncherService.columns)
+
     readonly property real listHeight: root.showEmpty
         ? Config.launcherRowHeight
-        : root.visibleCount * Config.launcherRowHeight
-            + Math.max(0, root.visibleCount - 1) * Config.launcherRowSpacing
+        : root.grid
+            ? root.visibleLines * root.cellHeight
+            : root.visibleLines * Config.launcherRowHeight
+                + Math.max(0, root.visibleLines - 1) * Config.launcherRowSpacing
 
     // ---- width ----------------------------------------------------------
     //
-    // The island grows only as far as the content needs, which means actually
-    // measuring the content. `FontMetrics.advanceWidth` does it in a plain
-    // binding over the *visible* rows — at most Config.launcherMaxRows of
-    // them, because the list is windowed — so this stays eight string
-    // measurements per keystroke rather than one per installed application.
+    // Fixed, and the same in every mode. The view used to measure its visible
+    // rows with FontMetrics and grow between a minimum and a maximum, which
+    // made the panel's width a function of the longest row on screen: entering
+    // a mode changed it, and so did a query narrowing to a shorter app name,
+    // so the surface moved sideways while you were reading it.
     //
-    // Measuring the delegates instead would have meant reading
-    // `repeater.itemAt(i)`, which is not reactive (agent guide §6 pitfall 8)
-    // and would need a layoutTick to chase.
-    readonly property real rowChrome: Config.launcherRowInset * 2
-        + Config.launcherIconSize + Config.launcherRowGap
-
-    readonly property real rowsWidth: {
-        let widest = 0;
-        const rows = LauncherService.visibleResults;
-
-        for (let i = 0; i < rows.length; i++) {
-            const item = rows[i];
-            const text = Math.max(
-                labelMetrics.advanceWidth(String(item.label ?? "")),
-                sublabelMetrics.advanceWidth(String(item.sublabel ?? "")));
-            const badge = String(item.badge ?? "") !== ""
-                ? Config.launcherBadgeSize + Config.launcherRowGap : 0;
-
-            widest = Math.max(widest, text + badge);
-        }
-
-        return widest > 0 ? widest + root.rowChrome : 0;
-    }
-
-    // The input row wants room for the badge, a reasonable amount of query,
-    // and the count — so a launcher with no results yet is still a sensible
-    // shape rather than snapping to the minimum
-    readonly property real inputWidth:
-        Config.launcherIndicatorSize + 8
-        + labelMetrics.advanceWidth(input.displayText + "MMMM")
-        + 8 + counter.width
-
-    implicitWidth: Math.max(
-        Config.launcherMinWidth - root.horizontalPadding * 2,
-        Math.min(Config.launcherMaxWidth - root.horizontalPadding * 2,
-                 Math.max(root.rowsWidth, root.inputWidth)))
+    // Config.launcherWidth is what that measurement already came to for the
+    // mode list — the widest thing there is a mode's hint, comfortably under
+    // the old minimum — so pinning to it keeps the shape the mode list had and
+    // hands every mode the same one.
+    //
+    // Rows elide, which is what makes one width enough for a long app name.
+    implicitWidth: Config.launcherWidth - root.horizontalPadding * 2
 
     implicitHeight: Config.launcherInputHeight + Config.launcherListGap + root.listHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
-
-    FontMetrics { id: labelMetrics; font.pixelSize: 13 }
-    FontMetrics { id: sublabelMetrics; font.pixelSize: 10 }
 
     // Focus arrives with the surface. Bound rather than called once, so a
     // launcher reopened while the island is already up gets the keyboard
@@ -146,14 +132,19 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.NoButton
 
-        onWheel: wheel => {
-            const dy = wheel.pixelDelta.y !== 0
-                ? wheel.pixelDelta.y : wheel.angleDelta.y;
-            if (dy === 0)
-                return;
+        // One result per notch, or per `scrollStepPixels` of touchpad travel.
+        // Moving the selection once per wheel *event* is right for a wheel and
+        // unusable on a touchpad: one swipe is dozens of small pixel deltas,
+        // so it ran to the end of the results and the window went with it.
+        onWheel: wheel => stepper.take(wheel)
 
-            IslandService.interact();
-            LauncherService.moveSelection(dy < 0 ? 1 : -1);
+        WheelStepper {
+            id: stepper
+
+            onStepped: direction => {
+                IslandService.interact();
+                LauncherService.moveSelection(direction);
+            }
         }
     }
 
@@ -220,7 +211,7 @@ Item {
 
             anchors.left: indicator.right
             anchors.leftMargin: 8
-            anchors.right: counter.left
+            anchors.right: trailing.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
 
@@ -235,13 +226,13 @@ Item {
             // The service is the source of truth for the query, so every edit
             // is reported to it and the field then reconciled with whatever it
             // kept. That reconciliation is what makes the prefixes work: the
-            // service consumes a leading ">" and keeps the rest, and the field
+            // service consumes a leading "/" and keeps the rest, and the field
             // has to follow.
             //
             // It cannot be a `text:` binding, because typing would break it,
             // and it cannot rely on the service's change signal alone: typing
-            // ">" into an empty field leaves the query "" either side of the
-            // call, so there is no change to react to — yet the ">" still has
+            // "/" into an empty field leaves the query "" either side of the
+            // call, so there is no change to react to — yet the "/" still has
             // to come out of the field.
             onTextEdited: {
                 LauncherService.setQuery(input.text);
@@ -254,13 +245,23 @@ Item {
                 target: LauncherService
 
                 // Programmatic changes: a mode cycle, Backspace leaving a
-                // mode, the reset on open
+                // mode, the reset on open, a line put back from a mode's
+                // history.
+                //
+                // The caret goes to the end rather than wherever it was. That
+                // is what the history rows need — a past command arrives to be
+                // edited, and editing it starts at the end — and it is already
+                // right for the other three, which all shorten the field or
+                // empty it.
                 function onQueryChanged() {
-                    if (input.text !== LauncherService.query)
-                        input.text = LauncherService.query;
-                }
-            }
+                    if (input.text === LauncherService.query)
+                        return;
 
+                    input.text = LauncherService.query;
+                    input.cursorPosition = input.text.length;
+                }
+
+            }
             // Monochrome, like everything else that is not the indicator
             cursorDelegate: Rectangle {
                 width: 2
@@ -300,10 +301,11 @@ Item {
             }
         }
 
-        // How many rows there are, so a query that narrows to one result says
-        // so without the list having to be counted by eye
-        Text {
-            id: counter
+        // The input row's right-hand end: what the mode has to say about its
+        // results as a whole, and the one action that belongs to a whole mode
+        // rather than to a row.
+        Row {
+            id: trailing
 
             anchors.right: parent.right
             // Held off the edge: the view's own padding is tuned to nest the
@@ -312,38 +314,178 @@ Item {
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
 
-            visible: LauncherService.count > 0
-            text: LauncherService.count
-            font.pixelSize: 10
-            color: Qt.alpha(Config.foregroundColor, 0.4)
+            spacing: 6
+
+            // Throw away the whole clipboard history.
+            //
+            // Up here rather than in the list because it is the one control
+            // that acts on the mode instead of on a row — there is no clip it
+            // belongs to — and it only exists in the mode it means something
+            // in.
+            //
+            // Held rather than clicked, which is why it is a
+            // HoldToConfirmButton and not an IconButton: there are hundreds of
+            // clips behind it and clipcat has no undo. The shell already had
+            // the control for exactly this shape of decision, and it is
+            // already a circle.
+            HoldToConfirmButton {
+                anchors.verticalCenter: parent.verticalCenter
+
+                visible: LauncherService.mode === "clipboard"
+                    && ClipboardService.history.length > 0
+                width: 20
+                height: 20
+                icon: "trash-2"
+                iconSize: 12
+
+                onPressStarted: IslandService.interact()
+                onHeld: {
+                    IslandService.interact();
+                    ClipboardService.clear();
+                }
+            }
+
+            // Pick a wallpaper at random.
+            //
+            // Up here for the same reason the clear button is: it acts on the
+            // mode rather than on any one tile, so there is no tile it belongs
+            // to. A plain click, unlike that one — picking a wallpaper is
+            // cheap and the next click undoes it.
+            IconButton {
+                anchors.verticalCenter: parent.verticalCenter
+
+                visible: LauncherService.mode === "wallpaper"
+                    && WallpaperService.entries.length > 1
+                width: 20
+                height: 20
+                icon: "shuffle"
+                iconSize: 12
+                buttonColor: Qt.alpha(Config.foregroundColor, 0.16)
+                hoverColor: Qt.alpha(Config.foregroundColor, 0.3)
+
+                onClicked: {
+                    IslandService.interact();
+                    WallpaperService.pickRandom();
+                }
+            }
+
+            Text {
+                id: counter
+
+                anchors.verticalCenter: parent.verticalCenter
+
+                // In a grid the count is the thing you can already see and the
+                // name is the thing you cannot: nineteen hundred faces look
+                // alike at 26px, so this says which one the selection is on
+                // instead of how many there are. A fixed width there, so
+                // arrowing around the grid does not resize the field beside
+                // it on every step.
+                readonly property var picked: LauncherService.namesSelection
+                    ? (LauncherService.results[LauncherService.selectedIndex] ?? null)
+                    : null
+
+                visible: counter.text !== ""
+                text: counter.picked !== null
+                    ? String(counter.picked.label ?? "")
+                    : LauncherService.count > 0 ? String(LauncherService.count) : ""
+
+                width: LauncherService.namesSelection ? 130 : counter.implicitWidth
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+                font.pixelSize: 10
+                color: Qt.alpha(Config.foregroundColor, 0.4)
+            }
         }
     }
 
-    // ---- the list -------------------------------------------------------
-
-    Column {
+    // ---- the results ----------------------------------------------------
+    //
+    // A list or a grid, and never both: `LauncherService.columns` is what
+    // chooses, and the two share the window, the selection and the result
+    // objects. `list` is the anchor the empty state and the scroll rail hang
+    // off in either case, which is why the grid lives inside it rather than
+    // beside it.
+    Item {
         id: list
 
         anchors.top: inputRow.bottom
         anchors.topMargin: Config.launcherListGap
         anchors.left: parent.left
         anchors.right: parent.right
+        height: root.listHeight
 
-        spacing: Config.launcherRowSpacing
+        // Neither positioner is gated on `visible`, and that is load-bearing
+        // rather than an oversight: a Positioner does not lay out children it
+        // gains while it is itself invisible, and a mode change fills the
+        // model and flips the visibility in the same frame. Measured — every
+        // cell in the grid sat at (0, 0), correctly sized and stacked.
+        //
+        // Gating the *model* instead means the inactive layout has no children
+        // at all, which costs nothing: an empty positioner has no size and
+        // nothing to draw.
+        Column {
+            anchors.left: parent.left
+            anchors.right: parent.right
 
-        Repeater {
-            model: LauncherService.visibleResults
+            spacing: Config.launcherRowSpacing
 
-            LauncherRow {
-                required property var modelData
-                required property int index
+            Repeater {
+                // Built only for the layout in use, so entering a grid mode
+                // does not leave eight LauncherRows alive behind it asking the
+                // icon set for artwork they will never draw
+                model: root.grid ? [] : LauncherService.visibleResults
 
-                width: list.width
-                item: modelData
-                // The window's offset, so the row knows its place in the whole
-                // result list rather than in the eight on screen — the
-                // selection is an index into the former
-                rowIndex: LauncherService.windowStart + index
+                LauncherRow {
+                    required property var modelData
+                    required property int index
+
+                    width: list.width
+                    item: modelData
+                    // The window's offset, so the row knows its place in the
+                    // whole result list rather than in the eight on screen —
+                    // the selection is an index into the former
+                    rowIndex: LauncherService.windowStart + index
+                }
+            }
+        }
+
+        // The grid, placed by arithmetic rather than by a positioner.
+        //
+        // Both `Grid` and a Column of Rows were tried first and neither lays
+        // out here: every cell was created correctly sized and left at (0, 0),
+        // stacked — measured through islandDebug, which is the only reason it
+        // was caught, because a stack of 48 emoji looks like one emoji. The
+        // Column of Rows got the cells placed within each line and then left
+        // all six lines at y=0.
+        //
+        // A cell's place is `index % columns` across and `index / columns`
+        // down, which is all a fixed-size grid needs. There is nothing to
+        // negotiate and nothing that can decline to run, and it drops the
+        // nested Repeater the line-based version needed to carry an offset
+        // into each row.
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: parent.height
+
+            Repeater {
+                model: root.grid ? LauncherService.visibleResults : []
+
+                LauncherCell {
+                    required property var modelData
+                    required property int index
+
+                    x: (index % LauncherService.columns) * root.cellWidth
+                    y: Math.floor(index / LauncherService.columns) * root.cellHeight
+                    width: root.cellWidth
+                    height: root.cellHeight
+
+                    item: modelData
+                    // The window's offset, so the cell knows its place in the
+                    // whole result list rather than in the page on screen —
+                    // the selection is an index into the former
+                    rowIndex: LauncherService.windowStart + index
+                }
             }
         }
     }
@@ -410,8 +552,10 @@ Item {
 
     // Scroll position, when there is more than one window of results. A rail
     // rather than a scrollbar: it is never dragged, it only answers "how far
-    // down this list am I".
+    // through this am I".
     Rectangle {
+        id: rail
+
         visible: LauncherService.scrollable
 
         anchors.right: parent.right
@@ -420,13 +564,17 @@ Item {
         radius: 1
         color: Qt.alpha(Config.foregroundColor, 0.25)
 
-        readonly property real fraction: Config.launcherMaxRows / Math.max(1, LauncherService.count)
-        readonly property real progress: LauncherService.count > Config.launcherMaxRows
-            ? LauncherService.windowStart / (LauncherService.count - Config.launcherMaxRows)
+        // In units of results, not of lines, so the rail means the same thing
+        // in a grid as in a list: how far through the whole set you are
+        readonly property real fraction:
+            LauncherService.pageSize / Math.max(1, LauncherService.count)
+        readonly property real progress: LauncherService.count > LauncherService.pageSize
+            ? LauncherService.windowStart
+                / (LauncherService.count - LauncherService.pageSize)
             : 0
 
-        height: Math.max(16, root.listHeight * fraction)
-        y: list.y + (root.listHeight - height) * progress
+        height: Math.max(16, root.listHeight * rail.fraction)
+        y: list.y + (root.listHeight - rail.height) * rail.progress
 
         Behavior on y {
             NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
@@ -455,22 +603,70 @@ Item {
         case Qt.Key_Return:
         case Qt.Key_Enter:
             IslandService.interact();
-            // Shift picks the row's second action, which in shell mode runs
-            // the command in a terminal instead of detached. Everywhere else
-            // it falls through to the primary action rather than doing
-            // nothing, so the modifier never feels broken.
+            // Shift picks the row's second action: shell runs the command in a
+            // terminal instead of detached, emoji copies rather than types,
+            // clipboard drops the clip. Everywhere else it falls through to
+            // the primary action rather than doing nothing, so the modifier
+            // never feels broken.
             if (event.modifiers & Qt.ShiftModifier)
                 LauncherService.activateSecondary();
             else
                 LauncherService.activate();
             break;
 
+        // The rest of right click's keyboard parity, which the island's ring
+        // already answers to everywhere else (IslandModule.secondaryAction):
+        // the context-menu key, and Shift+F10 for the keyboards that have no
+        // such key. Shift+Space is deliberately *not* here — in a surface you
+        // are typing into, Space types.
+        case Qt.Key_Menu:
+        case Qt.Key_MenuKB:
+        case Qt.Key_MenuPB:
+            IslandService.interact();
+            LauncherService.activateSecondary();
+            break;
+
+        case Qt.Key_F10:
+            if (!(event.modifiers & Qt.ShiftModifier))
+                return;
+
+            IslandService.interact();
+            LauncherService.activateSecondary();
+            break;
+
+        // Up and Down move by a line, which in a grid is a whole row of
+        // columns — so the selection travels straight up and down the grid
+        // instead of crawling through it one cell at a time.
         case Qt.Key_Up:
+            IslandService.interact();
+            LauncherService.moveSelection(-LauncherService.columns);
+            break;
+
+        case Qt.Key_Down:
+            IslandService.interact();
+            LauncherService.moveSelection(LauncherService.columns);
+            break;
+
+        // Left and Right step one cell, in a grid only.
+        //
+        // In every list mode they must stay unhandled and fall through to the
+        // TextInput, where they move the caret — a launcher whose arrow keys
+        // cannot walk back into a typo is worse than one without grid
+        // navigation. The emoji mode gives them up on purpose: it is the one
+        // mode where a horizontal step means something on screen, and you
+        // search it by typing a word and then looking, not by editing.
+        case Qt.Key_Left:
+            if (!root.grid)
+                return;
+
             IslandService.interact();
             LauncherService.moveSelection(-1);
             break;
 
-        case Qt.Key_Down:
+        case Qt.Key_Right:
+            if (!root.grid)
+                return;
+
             IslandService.interact();
             LauncherService.moveSelection(1);
             break;

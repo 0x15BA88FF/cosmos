@@ -63,15 +63,31 @@ hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 -- into it and back, so there is no launcher window any more and nothing here
 -- needs to know that changed — the IPC target kept its name.
 --
--- Super+Space goes straight into Apps mode; tapping Super on its own opens the
--- base view, which lists the modes (Apps, Actions, Calculator, Emoji, Shell,
--- Windows). Both toggle: pressing them again while the launcher is up closes
--- it.
-hl.bind(
-	mainMod .. " + Space",
-	hl.dsp.exec_cmd("quickshell ipc call launcher toggleApps"),
-	{ description = "Shell: Launcher (apps)" }
-)
+-- One bind per mode, on the same key as the mode's prefix inside the launcher:
+-- Super+Space for Apps, Super+/ for Actions, Super+= for Calculator,
+-- Super+. for Emoji, Super+\ for Shell, Super+] for Windows,
+-- Super+; for Clipboard and Super+, for Wallpaper. Pressing the same mode's
+-- key again closes the launcher; a different one replaces the mode showing.
+--
+-- Tapping Super on its own opens the base view, which lists the modes.
+local launcherModes = {
+	{ id = "apps", key = "Space", label = "Apps" },
+	{ id = "actions", key = "slash", label = "Actions" },
+	{ id = "calculator", key = "equal", label = "Calculator" },
+	{ id = "emoji", key = "period", label = "Emoji" },
+	{ id = "shell", key = "backslash", label = "Shell" },
+	{ id = "windows", key = "bracketright", label = "Windows" },
+	{ id = "clipboard", key = "semicolon", label = "Clipboard" },
+	{ id = "wallpaper", key = "comma", label = "Wallpaper" },
+}
+
+for _, mode in ipairs(launcherModes) do
+	hl.bind(
+		mainMod .. " + " .. mode.key,
+		hl.dsp.exec_cmd("quickshell ipc call launcher toggleMode " .. mode.id),
+		{ description = "Shell: Launcher (" .. mode.label .. ")" }
+	)
+end
 
 -- Tap and release Super on its own.
 --

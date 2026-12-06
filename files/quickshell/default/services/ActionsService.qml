@@ -126,8 +126,12 @@ Singleton {
     // node hides itself — the audio row swapping start for stop and pause is
     // exactly that, and it works because nodes are QObjects whose property
     // reads a binding can track.
+    //
+    // `onRow` is the other filter, and only this list applies it: a node the
+    // control centre has taken over keeps its id and stays runnable by name,
+    // it just has no second copy on the row. See IslandAction.onRow.
     readonly property var rows:
-        root.currentNode.nodes.filter(action => action.shown)
+        root.currentNode.nodes.filter(action => action.shown && action.onRow)
 
     readonly property bool atRoot:
         IslandService.actionsPath.length === 0

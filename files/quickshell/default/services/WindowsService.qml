@@ -85,6 +85,39 @@ Singleton {
         Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + value + "\" })");
     }
 
+    // Close a window from the switcher, which is the switcher's other obvious
+    // verb: the list is already the one place every window is named, and
+    // finding something in order to get rid of it is finding it all the same.
+    //
+    // `hl.dsp.window.close` is the Lua dispatcher the keybind for Super+Q
+    // uses, given the same `window` selector `focus` takes above — with no
+    // selector it closes the *active* window, which from a launcher row would
+    // be the wrong window every time.
+    //
+    // It asks the window to close, as the keybind does. A client that wants to
+    // put up "save your work?" gets to; this is not a kill.
+    function close(address) {
+        const value = String(address ?? "");
+        if (value === "")
+            return;
+
+        Hyprland.dispatch(
+            "hl.dsp.window.close({ window = \"address:" + value + "\" })");
+
+        // The list is Hyprland's state, not ours, and it has just changed —
+        // but the close is asynchronous and the client may still be deciding.
+        // Re-read shortly, rather than dropping the row here and being wrong
+        // when a dialog keeps the window alive.
+        settle.restart();
+    }
+
+    Timer {
+        id: settle
+
+        interval: 250
+        onTriggered: root.refresh()
+    }
+
     // The desktop entry whose id or name matches a window's app class, so a
     // window row can show the application's own icon instead of a generic one.
     // Hyprland classes and desktop entry ids agree often enough to be worth

@@ -229,10 +229,13 @@ Item {
         // stays right if the pill's corner ever stops being half its height.
         property real keyboardRadius: root.height / 2
 
-        // Arrow keys reach a focused slider through here: IslandModule routes
-        // them to the selected target when it declares this, instead of moving
-        // the ring. Named for the gesture rather than for the key, because the
-        // wheel performs the same one.
+        // Arrow keys reach this slider through here: declaring the function is
+        // what tells IslandModule the control is continuous, and it then
+        // routes the arrows to the value instead of to the ring — but only
+        // once Enter has stepped *into* the slider, because a control that
+        // claimed all four arrows on selection left no key to leave it with
+        // (IslandModule.adjustSelection). Named for the gesture rather than
+        // for the key, because the wheel performs the same one.
         function keyboardAdjust(direction) {
             root.step(direction);
         }
@@ -251,10 +254,11 @@ Item {
         // this a keyboard-ring target (see IslandModule.collectKeyboardItems).
         //
         // The ring activates a target by calling clicked(null), and Enter on a
-        // slider must not jump the value to wherever the pointer happens to
-        // be sitting — so the null case is ignored on purpose. Adjusting is
-        // the arrow keys' job via keyboardAdjust above, and a slider has no
-        // second action to confirm.
+        // slider must not jump the value to wherever the pointer happens to be
+        // sitting — so the null case is ignored on purpose. That is also what
+        // made Enter free to mean "step into this control" instead: it did
+        // nothing here, and adjusting is the arrow keys' job via
+        // keyboardAdjust above.
         onClicked: mouse => {
             if (!mouse)
                 return;
@@ -278,17 +282,28 @@ Item {
             root.apply(mouse.x);
         }
 
-        onWheel: wheel => {
-            const dy = wheel.pixelDelta.y !== 0
-                ? wheel.pixelDelta.y : wheel.angleDelta.y;
-            if (dy === 0)
-                return;
+        // One step per notch, or per `scrollStepPixels` of touchpad travel.
+        // A step is 5% (Config.controlStep), so stepping once per wheel
+        // *event* took a touchpad swipe from silent to full and back — the
+        // level is a continuous value, but the wheel moves it in units and a
+        // unit has to cost the same gesture on both devices.
+        //
+        // Consumed deliberately, and it has to be: the island's own wheel
+        // handler sits below the pill and reads anything it is left as a view
+        // cycle (DI-036). `take()` consumes the event whether or not it
+        // completed a step, which is what keeps a slow swipe over a slider
+        // from cycling the island's views.
+        onWheel: wheel => stepper.take(wheel)
 
-            // Consumed deliberately, and it has to be: the island's own wheel
-            // handler sits below the pill and reads anything it is left as a
-            // view cycle (DI-036).
-            IslandService.interact();
-            root.step(dy > 0 ? 1 : -1);
+        WheelStepper {
+            id: stepper
+
+            // Up is more, matching the arrow keys: `step` takes +1 for more
+            // and the scroll direction reports +1 for *down*.
+            onStepped: direction => {
+                IslandService.interact();
+                root.step(-direction);
+            }
         }
     }
 }

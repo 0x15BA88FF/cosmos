@@ -277,12 +277,32 @@ Item {
             root.windowStart = root.maxStart;
     }
 
-    function scrollBy(delta) {
+    // Returns whether the window actually moved, which is what lets the
+    // keyboard ring tell "scrolled" from "already at the end" (see the row's
+    // `keyboardScroll`).
+    function scrollBy(delta): bool {
         const next = Math.max(0, Math.min(root.maxStart, root.windowStart + delta));
         if (next === root.windowStart)
-            return;
+            return false;
 
         root.windowStart = next;
+        return true;
+    }
+
+    // Is there a row the keyboard can reach between `index` and the window's
+    // edge, in `direction`? Not the same question as "is this the last row":
+    // a separator is not a ring target and neither is an entry the application
+    // greyed out, so the last row of the window and the last row the ring can
+    // walk onto are regularly different rows.
+    function reachableBeyond(index: int, direction: int): bool {
+        const rows = root.rows;
+
+        for (let i = index + direction; i >= 0 && i < rows.length; i += direction) {
+            if (!root.isSeparator(rows[i]) && root.rowEnabled(rows[i]))
+                return true;
+        }
+
+        return false;
     }
 
     // ---- size -----------------------------------------------------------
@@ -467,14 +487,17 @@ Item {
         // track opts out the same way
         property bool keyboardSkip: true
 
-        onWheel: wheel => {
-            const dy = wheel.pixelDelta.y !== 0
-                ? wheel.pixelDelta.y : wheel.angleDelta.y;
-            if (dy === 0)
-                return;
+        // One row per notch, or per `scrollStepPixels` of touchpad travel —
+        // scrolling once per wheel *event* ran the whole menu in one swipe.
+        onWheel: wheel => stepper.take(wheel)
 
-            IslandService.interact();
-            root.scrollBy(dy < 0 ? 1 : -1);
+        WheelStepper {
+            id: stepper
+
+            onStepped: direction => {
+                IslandService.interact();
+                root.scrollBy(direction);
+            }
         }
     }
 
@@ -572,6 +595,7 @@ Item {
                 id: slot
 
                 required property var modelData
+                required property int index
 
                 readonly property bool separator: root.isSeparator(slot.modelData)
                 readonly property bool usable:
@@ -672,6 +696,23 @@ Item {
                         // a capsule from its proportions (see
                         // IslandModule.selectionRing)
                         property real keyboardRadius: Config.menuRowRadius
+
+                        // Walking the ring off the end of the window scrolls
+                        // the window by one instead of handing the move on.
+                        //
+                        // Only the rows on screen exist as items, so without
+                        // this the keyboard could not reach the tenth entry of
+                        // a long menu at all: the ring had nothing to walk
+                        // onto and wrapped back to the first row, which looks
+                        // exactly like a list that ends there. A window
+                        // already at its end declines, and then the wrap is
+                        // the honest answer. See IslandModule.scrollSelection.
+                        function keyboardScroll(direction) {
+                            if (root.reachableBeyond(slot.index, direction))
+                                return false;
+
+                            return root.scrollBy(direction);
+                        }
 
                         // Takes no argument: the keyboard ring activates a
                         // MouseArea target by calling clicked(null), and this

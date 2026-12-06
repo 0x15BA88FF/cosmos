@@ -106,8 +106,16 @@ Item {
     // the reason for
     onOpenChanged: if (!root.open) root.offset = 0
 
-    function scrollBy(rows: int): void {
-        root.offset = Math.max(0, Math.min(root.maxOffset, root.offset + rows));
+    // Returns whether the window actually moved, which is what lets the
+    // keyboard ring tell "scrolled" from "already at the end" and hand the
+    // move on in the second case (see the row's `keyboardScroll`).
+    function scrollBy(rows: int): bool {
+        const next = Math.max(0, Math.min(root.maxOffset, root.offset + rows));
+        if (next === root.offset)
+            return false;
+
+        root.offset = next;
+        return true;
     }
 
     // Only the rows on screen exist, which is also what keeps the keyboard
@@ -142,14 +150,19 @@ Item {
             // catcher and the media card's seek track opt out the same way
             property bool keyboardSkip: true
 
-            onWheel: wheel => {
-                const dy = wheel.pixelDelta.y !== 0
-                    ? wheel.pixelDelta.y : wheel.angleDelta.y;
-                if (dy === 0)
-                    return;
+            // One row per notch, or per `scrollStepPixels` of touchpad travel.
+            // Acting once per wheel *event* is right for a wheel and useless
+            // on a touchpad, where one swipe is dozens of small pixel deltas
+            // and so ran the whole list in a single gesture.
+            onWheel: wheel => stepper.take(wheel)
 
-                IslandService.interact();
-                root.scrollBy(dy < 0 ? 1 : -1);
+            WheelStepper {
+                id: stepper
+
+                onStepped: direction => {
+                    IslandService.interact();
+                    root.scrollBy(direction);
+                }
             }
         }
 
@@ -165,6 +178,7 @@ Item {
                     id: row
 
                     required property var modelData
+                    required property int index
 
                     readonly property bool isCurrent: row.modelData === root.current
 
@@ -274,6 +288,26 @@ Item {
                         // a capsule from its proportions (see
                         // IslandModule.selectionRing)
                         property real keyboardRadius: Config.controlMenuRowRadius
+
+                        // Walking the ring off the end of the window scrolls
+                        // the window by one instead of handing the move on.
+                        //
+                        // Only the rows on screen exist as items, so without
+                        // this the keyboard could not reach a seventh device at
+                        // all — the ring had nothing to walk onto and wrapped
+                        // around to the top of the panel instead. A row that
+                        // is not at an edge, or a window already at its end,
+                        // declines and the ring moves normally (which at the
+                        // bottom of the list is on to the next slider, exactly
+                        // as it should be). See IslandModule.scrollSelection.
+                        function keyboardScroll(direction) {
+                            if (direction > 0 && row.index === root.rows.length - 1)
+                                return root.scrollBy(1);
+                            if (direction < 0 && row.index === 0)
+                                return root.scrollBy(-1);
+
+                            return false;
+                        }
 
                         // Takes no argument: the ring activates a MouseArea
                         // target by calling clicked(null), and the row does

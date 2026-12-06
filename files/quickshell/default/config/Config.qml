@@ -4,7 +4,15 @@ import Quickshell
 import QtQuick
 
 Singleton {
-  readonly property string wallpaperPath: "file://" + Quickshell.env("HOME") + "/Pictures/Wallpapers/the-architects-dream.jpg"
+  // Where the launcher's wallpaper mode looks for choices
+  readonly property string wallpaperDirectory:
+      Quickshell.env("HOME") + "/Pictures/Wallpapers"
+
+  // The wallpaper this shell comes up with before one has ever been picked.
+  // Not the answer to "which wallpaper is up" — that is
+  // WallpaperService.effective, which falls back to this.
+  readonly property string wallpaperPath:
+      "file://" + wallpaperDirectory + "/the-architects-dream.jpg"
 
   // The notch: the teaser the island shows while the cursor is on the top
   // edge, before it is opened. Hovering reveals it; clicking it opens the
@@ -92,6 +100,44 @@ Singleton {
   readonly property bool scrollInvertCycle: false
   readonly property bool scrollInvertCycleTouchpad: false
 
+  // ---- what one scroll step costs ---------------------------------------
+  //
+  // A wheel notch is a discrete event and a touchpad swipe is not: the
+  // compositor reports high-resolution scrolling as a stream of small pixel
+  // deltas, dozens of them for one finger movement. Anything that acts once
+  // per wheel event therefore behaves completely differently on the two
+  // devices — one notch paged the control centre's grid by one, and one
+  // two-finger swipe paged it to the far end and back before the fingers
+  // left the pad.
+  //
+  // So a discrete scroller measures *travel* instead of counting events:
+  // `WheelStepper` accumulates the deltas and emits one step per
+  // `scrollStepPixels` of touchpad travel (or per notch on a wheel, where a
+  // notch is already one step). These are the two sizes a step comes in.
+  //
+  // Sized against this machine's touchpad, which the compositor scales by
+  // `input:touchpad:scroll_factor = 0.7` before the shell ever sees it: one
+  // comfortable two-finger swipe is a couple of hundred pixels of travel. So
+  // a list steps a handful of rows per swipe and the grid turns a page or
+  // two, and a flick is one of either — which is what the gesture looks like
+  // it should do.
+  readonly property int scrollStepPixels: 40
+
+  // Turning a whole page of settings is a bigger move than stepping a list by
+  // one row, so it asks for more travel: the three pages of tiles must not be
+  // crossable by accident while reaching for the sliders below them.
+  readonly property int scrollPageStepPixels: 100
+
+  // How long a gesture has to go quiet before it is over. A part-finished
+  // step is then rounded rather than dropped — past half a step's travel it
+  // becomes one step, below that it is forgotten.
+  //
+  // Both halves matter. Carrying the remainder into the next gesture would
+  // make the next swipe step early, which reads as the scroll being
+  // inconsistent rather than as arithmetic; dropping it outright would make a
+  // small flick do nothing at all, which is the other way to feel broken.
+  readonly property int scrollSettleDelay: 180
+
   // The island's animation duration; its reset-on-hide timer waits for it.
   // Retained as the name the island's own transitions are written against;
   // identical to durationStandard.
@@ -157,10 +203,9 @@ Singleton {
   // dead space above the circle and pushes it off the corner's centre.
   readonly property int launcherInputHeight: launcherIndicatorSize
 
-  // A row's internals. These are shared rather than local to the row because
-  // the view measures the rows to size the island (see LauncherView.rowsWidth)
-  // and a measurement taken against different numbers than the layout uses is
-  // a measurement that is wrong.
+  // A row's internals. Here rather than local to the row because the row is
+  // not the only thing that lays out against them — the clipboard thumbnail
+  // and the remove button both sit in slots sized from these.
   readonly property int launcherRowInset: 8
   readonly property int launcherRowGap: 10
   readonly property int launcherIconSize: 24
@@ -168,17 +213,67 @@ Singleton {
   // Gap between the input row and the result list
   readonly property int launcherListGap: 6
 
-  // Width bounds. The launcher grows with its content between these, so a
-  // short mode list is narrow and a long app name widens it — but only as far
-  // as it has to. The maximum stays under IslandModule.maxWidth (640) so the
-  // layer surface's own width never has to change.
-  readonly property int launcherMinWidth: 380
-  readonly property int launcherMaxWidth: 520
+  // One fixed width, for every mode and for the mode list itself.
+  //
+  // The launcher used to grow with its content between a minimum and a
+  // maximum, which meant the panel changed shape whenever the longest row
+  // changed — entering a mode resized it, and so did a query narrowing to a
+  // shorter app name. Pinned instead to what the mode list already measured
+  // out to, so the surface a mode is entered *from* is the surface it is
+  // entered *into*, and nothing moves sideways while you type. Rows elide,
+  // which is what makes one width affordable for all of them.
+  //
+  // Stays under IslandModule.maxWidth (640) so the layer surface's own width
+  // never has to change.
+  readonly property int launcherWidth: 380
 
   // A panel corner rather than a capsule one, like the notification centre:
   // the launcher is tall enough that a capsule would read as an oval
   readonly property int launcherRadius: 20
   readonly property int launcherRowRadius: 12
+
+  // Corner on a clipboard thumbnail, drawn inside the row's icon slot. Tighter
+  // than the row's own curve for the reason the notification preview's is
+  // tighter than its card's: the nesting should read as nesting.
+  readonly property int launcherThumbnailRadius: 4
+
+  // The emoji mode's grid.
+  //
+  // Emoji are the one mode that is not a list, because an emoji *is* its own
+  // label: a name and a keyword line beside it is three lines of text to read
+  // before recognising the thing you were already looking at, and eight at a
+  // time to pick one of nineteen hundred. Cells are square and derived from
+  // the launcher's width, so the grid fills it exactly whatever the column
+  // count — eight of them over `launcherWidth` lands near 45px, which fits a
+  // 26px glyph with room to show selection around it.
+  //
+  // Six lines rather than the list's eight, because a line here is 45px and
+  // not 40: six keeps the grid inside `launcherMaxHeight`, which is the
+  // reserved window height and must not have to grow for one mode.
+  readonly property int launcherEmojiColumns: 8
+  readonly property int launcherEmojiRows: 6
+  readonly property int launcherEmojiSize: 26
+  readonly property int launcherEmojiRadius: 10
+
+  // The wallpaper mode's grid. A grid rather than a list for the reason the
+  // emoji one is: the picture *is* the label, and nobody recognises a
+  // wallpaper by its filename. At `launcherWidth` like every other mode — the
+  // launcher is one shape.
+  //
+  // Three across, nine on screen, and 16:9 because that is the shape of the
+  // thing being chosen: a square thumbnail of a wide picture is a crop, and a
+  // crop is not what ends up on screen. Three lines of 68px keeps it well
+  // inside `launcherMaxHeight`.
+  readonly property int launcherWallpaperColumns: 3
+  readonly property int launcherWallpaperRows: 3
+  readonly property real launcherWallpaperAspect: 16 / 9
+  readonly property int launcherWallpaperRadius: 10
+
+  // Breathing room between tiles. The emoji grid has none — its cells are
+  // selection beds around a glyph and gaps would read as misalignment — but a
+  // tile is a picture with an edge, and pictures that touch read as one
+  // picture.
+  readonly property int launcherTileGap: 6
 
   // The tallest the launcher can ever get, i.e. a full eight rows. The island
   // reserves this in its window height so typing — which changes the row count
@@ -256,8 +351,10 @@ Singleton {
   // The quick settings panel: a surface inside the island like the launcher
   // and an icon's menu, entered by clicking the connectivity indicator.
   //
-  // It is one vertical stack at a fixed content width — a 2x2 grid of
-  // toggles, then the brightness, volume and microphone sliders.
+  // It is one vertical stack at a fixed content width: page dots and a power
+  // button in the header, then a 2-column grid of toggle tiles three rows tall
+  // that pages sideways, then the brightness, volume and microphone sliders.
+  // Only the grid pages — the header and the sliders stay where they are.
   //
   // Each control carries its own dim surface (a capsule behind a tile, the
   // track behind a slider), and nothing groups them — which is why there are
@@ -302,6 +399,46 @@ Singleton {
   readonly property int controlTileGap: 8
   readonly property int controlTileGlyphSize: 16
   readonly property int controlTileTextGap: 9
+
+  // How many rows of tiles are on screen at once. The grid scrolls past this
+  // rather than growing.
+  //
+  // Three rather than all of them, for the same reason the device list caps at
+  // six and the launcher at eight: the panel's height is reserved once in the
+  // island's window (DI-003), and a grid that grew with the number of settings
+  // would resize the layer surface every time one was added.
+  //
+  // There is no matching column count, deliberately. Two columns is baked into
+  // ControlView's markup — each tile names its own `x`, because the tiles are
+  // hand-written one per service rather than built from a model — so a constant
+  // here would be a second place to say it and a place for the two to disagree.
+  // Two is also the only count that works: a tile is a circle, a name and a
+  // status line, and three across `controlWidth` would elide every status into
+  // nothing.
+  readonly property int controlToggleRows: 3
+
+  // The header: page dots on the left, a power button on the right.
+  //
+  // The button is smaller than the tile circles it sits above, deliberately.
+  // It is the one control in the panel that is not a setting, and the header
+  // is chrome rather than a row of controls — a button the full size of a tile
+  // circle read as a fifth toggle that had escaped the grid.
+  readonly property int controlHeaderButtonSize: 28
+  readonly property int controlHeaderGlyphSize: 14
+
+  // The strip is as tall as the thing in it
+  readonly property int controlHeaderHeight: controlHeaderButtonSize
+
+  // Between the header and the grid. The tile gap rather than the section gap:
+  // the header belongs to the settings half of the panel, it is simply the part
+  // of it that is not a setting.
+  readonly property int controlHeaderGap: controlTileGap
+
+  // The page indicator: one dot per grid, the current one solid. Small, because
+  // it is a position readout and not a control — the dots are not clickable,
+  // and anything this size that could be clicked would be a bad target.
+  readonly property int controlPageDotSize: 5
+  readonly property int controlPageDotSpacing: 5
 
   // A slider is a bare pill. No label and no readout: the icon says which
   // slider it is and the fill says where it is, and a percentage next to a
@@ -356,14 +493,37 @@ Singleton {
       controlMenuGap + controlMenuMaxRows * controlMenuRowHeight
       + (controlMenuMaxRows - 1) * controlMenuRowSpacing
 
-  // The tallest the panel can ever get: both toggle rows, all three sliders,
-  // and a full device list under one of them. Reserved in the island's window
-  // height for the same reason the launcher's and the menu's maximums are —
-  // opening a device list changes the height, and a reservation that tracked
-  // the live one would resize the Wayland surface in the middle of the morph
-  // (DI-003).
+  // The power actions, expanded under the header inside the panel.
+  //
+  // It is the catalogue's own Power group drawn by the same ActionRow the
+  // actions view uses, so the row is one 24px circle tall — which is where
+  // `controlPowerRowHeight` comes from rather than being chosen.
+  readonly property int controlPowerRowHeight: 24
+  readonly property int controlPowerGap: controlTileGap
+
+  // What the section contributes while open: the row plus the gap above it,
+  // the same shape ControlDeviceList.openHeight has and for the same reason —
+  // a collapsed section must contribute exactly zero.
+  readonly property int controlPowerOpenHeight:
+      controlPowerGap + controlPowerRowHeight
+
+  // The grid's own height: three rows, whatever the tile count. Fixed rather
+  // than derived from how many toggles there are, which is the point of
+  // scrolling it — adding a setting must not change the panel's shape.
+  readonly property int controlTogglesHeight:
+      controlTileHeight * controlToggleRows
+      + controlTileGap * (controlToggleRows - 1)
+
+  // The tallest the panel can ever get: the header, the power row open, a full
+  // grid, all three sliders, and a device list open under one of them.
+  // Reserved in the island's window height for the same reason the launcher's
+  // and the menu's maximums are — opening a section changes the height, and a
+  // reservation that tracked the live one would resize the Wayland surface in
+  // the middle of the morph (DI-003).
   readonly property int controlContentMaxHeight:
-      controlTileHeight * 2 + controlTileGap
+      controlHeaderHeight + controlHeaderGap
+      + controlPowerOpenHeight
+      + controlTogglesHeight
       + controlSectionGap
       + controlSliderHeight * 3 + controlSliderSpacing * 2
       + controlMenuMaxHeight
@@ -423,11 +583,30 @@ Singleton {
   // Matches the `terminal` in files/hyprland/hyprland.lua
   readonly property string terminal: "ghostty"
 
+  // How long `wtype` waits before sending its keystrokes, in milliseconds.
+  //
+  // The launcher's emoji mode types what you pick, and it can only do that
+  // once the island has given the keyboard back and the compositor has
+  // refocused the window underneath. This is the wait for that handover, not
+  // an animation: it has nothing to match, and it is long enough to be sure
+  // rather than as short as it will go — a quarter second nobody notices
+  // against an emoji that lands in the wrong window.
+  readonly property int typeFocusDelay: 250
+
   // Unicode's emoji-test.txt, linked here from the `unicode-emoji` package by
   // modules/quickshell.nix. Absent until the system is rebuilt, which the
   // launcher's emoji mode says out loud rather than looking broken.
   readonly property string emojiDataPath:
       Quickshell.env("HOME") + "/.local/share/cosmos/emoji-test.txt"
+
+  // clipcatd's persisted history. The launcher reads it for one thing only:
+  // image clips, which clipcat keeps as a PNG per clip in `images/` beside the
+  // index and does not hand back over its CLI at all. ClipboardService joins
+  // the two on the clip's timestamp — see the note there.
+  readonly property string clipboardHistoryPath:
+      (Quickshell.env("XDG_CACHE_HOME")
+          || Quickshell.env("HOME") + "/.cache")
+      + "/clipcat/clipcatd-history"
 
   // Pinned applications for the applications view, as desktop entry ids
   readonly property var pins: [
