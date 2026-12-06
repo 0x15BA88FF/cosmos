@@ -286,9 +286,9 @@ PanelWindow {
     // It becomes true either because the island asked for Exclusive focus
     // (Super+I), or because the user clicked it while it held OnDemand focus.
     //
-    // The launcher's text field counts too, and has to. This reads "does this
-    // surface have the keyboard", and the honest answer is yes whichever item
-    // inside it holds focus — but `keyHandler` is only one of them, and it
+    // A text field inside the island counts too, and has to. This reads "does
+    // this surface have the keyboard", and the honest answer is yes whichever
+    // item inside it holds focus — but `keyHandler` is only one of them, and it
     // *loses* Qt focus to the field the moment the launcher opens. Reading
     // keyHandler alone, the island would conclude it had lost the keyboard
     // while the user was typing into it: it would blank the selection ring
@@ -297,8 +297,15 @@ PanelWindow {
     // pointer delivery for the whole client, so clicking a launcher row would
     // stop working. The ring's own emptiness is handled where it belongs, in
     // activeViewRoot(), which has no targets to walk while the launcher is up.
+    //
+    // Two fields now: the launcher's, and the clock panel's task input. The
+    // second one is *not* focused on arrival (the panel is reached by
+    // scrolling, and grabbing the keyboard would swallow the Up/Down that got
+    // you there), so this is false until it is clicked into — and true for as
+    // long as it holds focus, which is what keeps the island from fighting it.
     readonly property bool keyboardActive:
         keyHandler.activeFocus || launcherView.inputFocused
+        || clockView.inputFocused
 
     // A committed island wants the keyboard, however it was opened. The
     // keyboardFirst distinction only decides whether focus has to be *taken*

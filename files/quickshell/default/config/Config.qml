@@ -446,13 +446,31 @@ Singleton {
 
   // ---- alarms ------------------------------------------------------------
   //
-  // Where the alarms are kept. A fixed path rather than `Quickshell.stateDir`,
-  // which is hashed per config *path* (~/.local/state/quickshell/by-shell/<id>)
-  // — running this shell by path instead of by name would silently hand it a
-  // different set of alarms. Never the config directory: that is a live-edited
-  // Nix checkout.
-  readonly property string alarmStatePath:
-      Quickshell.env("HOME") + "/.local/state/cosmos/alarms.json"
+  // Where the panel's two persisted lists are kept.
+  //
+  // A fixed directory rather than `Quickshell.stateDir`, which is hashed per
+  // config *path* (~/.local/state/quickshell/by-shell/<id>) — running this
+  // shell by path instead of by name would silently hand it a different, empty
+  // set of alarms. Never the config directory either: that is a live-edited Nix
+  // checkout, and state does not belong in something a rebuild overwrites.
+  //
+  // The services create it (FileView writes a file, not a tree).
+  readonly property string cosmosStateDir:
+      Quickshell.env("HOME") + "/.local/state/cosmos"
+
+  readonly property string alarmStatePath: cosmosStateDir + "/alarms.json"
+  readonly property string taskStatePath: cosmosStateDir + "/tasks.json"
+
+  // ---- the task list -----------------------------------------------------
+  //
+  // A row is one line of text with a check on the left and a delete on the
+  // right, at the height of a device-list row: this is a list of short lines,
+  // and a taller row would fit three of them on the page.
+  readonly property int clockTaskRowHeight: 34
+  readonly property int clockTaskRowSpacing: 3
+  readonly property int clockTaskRowRadius: 10
+  readonly property int clockTaskInputHeight: 28
+  readonly property int clockTaskCheckSize: 18
 
   readonly property int clockAlarmRowHeight: 48
   readonly property int clockAlarmRowSpacing: 4

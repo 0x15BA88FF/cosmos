@@ -53,6 +53,11 @@ Item {
     // changes with the page rather than with anything being created.
     readonly property var ringContents: [root.page, ClockPanelService.pageName]
 
+    // Whether a text field inside the panel holds the keyboard. Forwarded to
+    // the island, which counts it as the island itself holding the keyboard —
+    // see IslandModule.keyboardActive for why that matters more than it looks.
+    readonly property bool inputFocused: tasksPage.inputFocused
+
     // Arrow keys mean directions on screen in here, not steps through the
     // order the controls happen to be written in — the calendar is a 7-column
     // grid and nothing else in the island is more obviously two-dimensional.
@@ -149,6 +154,8 @@ Item {
             }
 
             ClockTasks {
+                id: tasksPage
+
                 y: 5 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
@@ -200,13 +207,11 @@ Item {
         property bool keyboardSkip: true
 
         onWheel: wheel => {
-            // The alarms list scrolls inside itself and takes the wheel while
-            // it has somewhere to go, handing it back at either end. Asked
-            // *before* the stepper so a gesture spent scrolling the list is
-            // not also accumulated into a page turn.
-            if (root.alarmsScroll !== null
-                    && ClockPanelService.pageName === "alarms"
-                    && root.alarmsScroll.takeWheel(wheel))
+            // A page with a list of its own takes the wheel while that list has
+            // somewhere to go, and hands it back at either end. Asked *before*
+            // the stepper, so a gesture spent scrolling a list is not also
+            // accumulated into a page turn.
+            if (root.listScroll !== null && root.listScroll.takeWheel(wheel))
                 return;
 
             stepper.take(wheel);
@@ -224,10 +229,12 @@ Item {
         }
     }
 
-    // The alarms page publishes its own scrolling here, so the wheel handler
-    // above can ask it first without knowing anything about lists. An object
-    // with a `takeWheel` that always declines until the page provides one.
-    property var alarmsScroll: null
+    // Whichever page on screen has a list of its own, or null. The page
+    // publishes a `takeWheel(wheel)` and the handler above asks it first — so
+    // the pager knows nothing about lists, and a page with one does not have to
+    // reimplement paging to keep its own scrolling.
+    readonly property var listScroll: ClockPanelService.pageName === "tasks"
+        ? tasksPage : null
 
     // ---- the dots --------------------------------------------------------
     //
