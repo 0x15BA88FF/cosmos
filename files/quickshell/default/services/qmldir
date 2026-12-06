@@ -3,6 +3,7 @@ singleton ClockPanelService 1.0 ClockPanelService.qml
 singleton TimerService 1.0 TimerService.qml
 singleton PomodoroService 1.0 PomodoroService.qml
 singleton TasksService 1.0 TasksService.qml
+singleton WorldClockService 1.0 WorldClockService.qml
 singleton NotifyService 1.0 NotifyService.qml
 singleton IslandService 1.0 IslandService.qml
 singleton LauncherService 1.0 LauncherService.qml

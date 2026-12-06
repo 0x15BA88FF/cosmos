@@ -140,6 +140,8 @@ Item {
             }
 
             ClockWorld {
+                id: worldPage
+
                 y: 3 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
@@ -233,8 +235,13 @@ Item {
     // publishes a `takeWheel(wheel)` and the handler above asks it first — so
     // the pager knows nothing about lists, and a page with one does not have to
     // reimplement paging to keep its own scrolling.
-    readonly property var listScroll: ClockPanelService.pageName === "tasks"
-        ? tasksPage : null
+    readonly property var listScroll: {
+        if (ClockPanelService.pageName === "tasks")
+            return tasksPage;
+        if (ClockPanelService.pageName === "world")
+            return worldPage;
+        return null;
+    }
 
     // ---- the dots --------------------------------------------------------
     //
