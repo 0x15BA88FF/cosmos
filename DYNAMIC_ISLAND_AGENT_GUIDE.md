@@ -1074,12 +1074,18 @@ written down:
    that said "not a tile" about controls that behave exactly like tiles.
 
 So: a category per page, in the panel's one control shape. **The cost is the long readout**, and it
-is a real trade rather than a free win — a tile has ~87px for a name and ~66px for a status beside a
-chevron, so "Region, window or screen" is not there. The status says what the next press will *do*
-("Region", "Region · 3s", "Recording") and the full picture is in the tooltip and behind the
-chevron. Measure with `FontMetrics.advanceWidth` before writing a label into this grid: that is why
-the labels read "Record screen" and not "Screen recording" (102px against 87), and it is why the
-panel is 320 wide rather than 300.
+is a real trade rather than a free win — a tile is 156px wide, which leaves 99px for each of its two
+text lines and 81px once a chevron's column is reserved, where a row had 190. "Region, window or
+screen" is not there. The status says what the next press will *do* ("Region", "Region · 3s",
+"Recording") and the full picture is in the tooltip and behind the chevron.
+
+**Measure with `FontMetrics.advanceWidth` before writing a label into this grid**, and measure the
+*tile*, not the arithmetic: the figure written down here for months was 87px, from
+`(controlWidth - 2·padding - tileGap)/2` less the circle and two insets — wrong by 12px, because the
+panel's padding belongs to the **slot** that holds this view and not to the view, so the grid gets
+the full `controlWidth`. `islandDebug ring` reports `ControlToggle w=156`, and `islandDebug scene`
+reports the text column at 81 on a tile with a chevron. The wrong number was conservative, so
+nothing elided until the chevron needed paying for (below).
 
 - **The rail names the page you are on, and the other two are bare glyphs.** Three icons with three
   labels is ~210px of a 276px header, so only the selected segment carries its word and the capsule
@@ -1162,9 +1168,79 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
 - **The two levels cross-fade and slide `Config.controlLevelSlide` (24px)**, which is a hint about
   direction rather than a journey: the view conveyor moves a whole panel width because those views
   are *beside* each other, and these two are one *inside* the other.
-- **Both levels stay in the scene.** The group layer sits at zero opacity with no group open, rather
-  than being loaded and unloaded around the panel: the pill's height eases *to* the incoming level,
-  and a surface that does not exist yet has no height to ease to (R-C2).
+- **Both levels stay in the scene.** Every second-level surface sits at zero opacity with nothing
+  open, rather than being loaded and unloaded around the panel: the pill's height eases *to* the
+  incoming level, and a surface that does not exist yet has no height to ease to (R-C2).
+
+**The Wi-Fi and Bluetooth tiles' chevrons open pickers, which are the same slot as a group.**
+`ControlWifiView` lists what is in range; `ControlBluetoothView` lists what is paired and what
+discovery turns up. They arrive the same way a group does, with the same slide and the same height
+contract, and they are held in the *same* piece of state — `ControlService.group`, as the reserved
+ids `@wifi` and `@bluetooth`.
+
+One slot and not a second property, because "only one second level is ever open" has to be true by
+construction rather than by two flags agreeing — the same argument that makes `ControlService.menu`
+one string instead of three booleans. The `@` is what says "not a catalogue id": `ActionsService.node`
+returns null for these, which is what `ControlView.groupShown` switches on, and the catalogue *does*
+have nodes called `wifi` and `bluetooth` (the radio toggles), so without the sigil they would
+collide.
+
+- **A picker has a header; a group does not.** A group opens already explained by the tile that was
+  pressed, so a header would repeat it. A picker has to say that a search is *running* and how many
+  results it has — "Scanning…" becoming "12 in range" is the only feedback a radio search can give,
+  and without it an empty list and a search in progress look identical.
+- **Scanning runs only while the picker is open.** `NetworkService.scanning` drives
+  `WifiDevice.scannerEnabled` on every Wi-Fi device; `BluetoothService.setDiscovering` drives the
+  adapter's own `discovering`. Both cost the radio airtime continuously, and nothing should pay for
+  that while the surface reading it is closed. Verified from outside: with the panel open on Connect
+  but no picker, `network state` reports `scanning: false` and one network in range (the one we are
+  on); with the picker open, 15.
+- **It is all native.** `WifiNetwork` carries `signalStrength`, `security`, `known` and
+  `connect` / `connectWithPsk` / `disconnect` / `forget`; `BluetoothDevice` carries `connect`,
+  `pair`, `forget`, `trusted` and `battery`. No part of either picker shells out to `nmcli` or
+  `bluetoothctl`. Measured against this machine's own radio, because the units are not obvious:
+  `signalStrength` is **0..1** (not 0..100), `security` is the `WifiSecurityType` enum, and
+  `nmSettings` is non-empty exactly when `known` is true.
+- **A row's body does the one obvious thing, and a right click forgets.** Wi-Fi: join it, or leave
+  it if we are on it, or open the passphrase field if it is secured and unknown. Bluetooth:
+  disconnect if connected, connect if known, pair if not. Forgetting is the trailing button *and*
+  `rightClicked`/Shift+Enter, and it has to be both — the ring stops at whichever item carries
+  `clicked` and does not walk its children, so a button nested in a row the ring has claimed is
+  unreachable by keyboard otherwise.
+- **A known network is never asked for its password.** `needsPsk` is false when `known` is true,
+  because NetworkManager already holds that secret; prompting for a password the system has is the
+  thing a picker must not do. An *enterprise* network that is unknown is the one row this shell
+  cannot act on — `connectWithPsk` cannot express an identity, a method and a certificate — so it
+  stays in the list, dimmed, saying "Enterprise · needs nmcli".
+- **The passphrase field is one item, never reparented into a row.** A scan republishes the network
+  list every few seconds, and destroying a delegate destroys its children: a field living inside a
+  row would lose the half-typed password and the keyboard focus with it. So the rows are placed by
+  arithmetic in a plain `Item` (`rowY`, which shifts the rows *below* the asking one down) and the
+  field is their sibling. Which SSID is being asked is `ControlService.authSsid` — in the service for
+  the same reason, since the row holding it is destroyed and rebuilt under the user's fingers.
+- **It is the one field in the island that takes focus on arrival**, and the clock panel's task
+  field is the one that must not: that one is reached by *scrolling*, so a grab would swallow the
+  Up/Down that got you there, while this one is opened by clicking the network you want, so typing is
+  the next thing that happens. `ControlView.inputFocused` reaches `IslandModule.keyboardActive`,
+  which it must — reading only its own key handler, the island would conclude it had lost the
+  keyboard mid-password and start asserting Exclusive focus, which costs the pointer client-wide.
+  Escape clears the field *and* withdraws the question; Escape again leaves the picker.
+- **Pairing is the "just works" kind and the status line says when it is not.** A device that wants a
+  passkey typed in or a comparison confirmed needs a BlueZ *pairing agent*, which Quickshell's
+  binding does not publish. Headsets, speakers, mice and phones pair from here; a keyboard asking
+  for a code will fail, and `bluetoothctl` is the way through that.
+- **Connecting a paired device also trusts it.** BlueZ will not let an untrusted device *initiate* a
+  connection, so a headset paired without the flag works for one session and then appears dead the
+  next day. Done on connect rather than on sight: flipping a security flag on every device BlueZ
+  remembers would be the shell deciding something it was not asked to, and connecting one is the
+  user asking. This machine's own WH-1000XM4 reads "Paired, not trusted" in the picker, which is
+  where that was noticed.
+- **Five rows, then it scrolls.** `Config.controlPickerMaxRows`, with the same windowed slice and
+  `keyboardScroll` contract `ControlDeviceList` has — only the rows on screen exist as items, so
+  walking the ring off either end moves the window by one instead of handing the move on. The cap is
+  what keeps the surface inside the height the window reserved (DI-003): how many access points are
+  in the air is not this shell's decision. Measured: 5 rows is a 260px panel, 300 with the
+  passphrase field open, and a 2-device Bluetooth list is 134.
 
 - **Paging is horizontal, and that is forced by the indicator.** The position readout is a row of
   dots, so the motion has to be along the axis the dots are: a grid that slid upwards under a row of
@@ -1240,17 +1316,23 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
   `actions run <id>`, but nothing in the panel draws a second copy of a control it already has. That
   is a third kind of absence, distinct from `shown` (gone from everything) and `ready` (there but
   dim). `ActionsService.groupNodes` applies it; `flatten` deliberately ignores it, so the launcher's
-  list stays complete — 34 actions, all still runnable by name.
-- **A status line is sized against the tile, measured not guessed.** A tile has ~87px for text, or
-  ~66px when a chevron sits level with the status line. "Region, window or screen" came to 141px at
-  11px and would have elided to "Region, wi…", which says less than nothing; "Screen recording" came
-  to 102px against 87, which is why the Tools labels read "Record screen". Measure with
-  `FontMetrics.advanceWidth` before writing a label into this grid — and widening the panel from 300
-  to 320 was the other half of making the tool labels fit.
-- **`ControlToggle`'s chevron is level with the status line, not the tile.** The label is the
-  control's identity and must not elide; the status already does, so it is the half that can afford
-  the glyph. Five tiles declare one today — the screenshot, both recordings, the power profile and
-  input devices.
+  list stays complete. `listed` is the fourth kind: an *option* of an action (the three screenshot
+  areas, a recording's timer) is not an action, so the launcher's flat list skips it while
+  `actions run <id>` still works — 30 rows listed, 40 nodes runnable by name.
+- **A status line is sized against the tile, measured not guessed.** A tile has 99px for text, or 81
+  once a chevron's column is reserved. "Region, window or screen" came to 141px at 11px and would
+  have elided to "Region, wi…", which says less than nothing.
+- **`ControlToggle`'s chevron is centred in the tile, and the text column reserves its width.** It
+  used to sit level with the *status* line with only that line narrowed, on the grounds that a label
+  must not elide — which left the mark two thirds of the way down a 48px capsule whose circle is
+  centred at the other end, i.e. visibly bottom-aligned. Centring it costs both lines 18px
+  (`controlTileChevronSize` + `controlTileChevronGap`), and the labels were re-measured against the
+  81 that leaves: exactly one did not fit — "Record screen" at 85.1, which is **"Record"** now, its
+  glyph and tooltip carrying the rest — and "Input devices" cleared it by half a pixel, which is not
+  a margin, so that tile is **"Inputs"**. Everything else clears by 2.6px ("Record audio", 78.4) or
+  more, and tiles with no chevron are untouched: the reserve is conditional on `hasMore`, so "Do not
+  disturb" at 85.8 keeps the full 99. Seven tiles declare a chevron today — the screenshot, both
+  recordings, the assistant, the power profile, the input devices, and now Wi-Fi and Bluetooth.
 - **Night light is the button beside the brightness slider**, where output mute sits beside volume,
   because it is the same kind of thing: a second control over what that slider governs. It went to a
   tile on a settings page for one revision and came back, which is the right answer — a tile two taps
@@ -1550,21 +1632,51 @@ is not installed does nothing instead of failing halfway.
 
 ### Turning this machine's input devices off
 
-`InputDevicesService` disables the touchpad and the touchscreen, and the call took finding — all
-three of the obvious forms fail on a Lua-configured Hyprland:
+`InputDevicesService` disables the touchpad and the touchscreen through the compositor — the
+equivalent of `swaymsg input <id> events disabled`, which is where this machine's owner did it
+before Hyprland. Nothing touches sysfs, unbinds a driver or needs a privilege: the compositor holds
+libinput's handle on the device, so the compositor is what can stop it delivering events.
+
+**The two halves go in through different doors, and that is the thing to know.**
+
+| | |
+|---|---|
+| touchscreen | `hyprctl eval 'return hl.config{ input = { touchdevice = { enabled = … } } }'` — a **global** option, and readable back |
+| touchpad | `hyprctl eval 'return hl.device{ name = …, enabled = … }'` — **per device**, and not readable back |
+
+There is no `input:touchpad:enabled` (checked against this build's own option list: the
+`input:touchpad:*` family covers natural scroll, tap behaviour and the rest, and `enabled` is not in
+it), so a pointer has to be addressed by name. A touch device does not: `input:touchdevice:enabled`
+is global, which also means it covers a touchscreen plugged in later with no probe involved.
+
+Three more obvious forms all fail on a Lua-configured Hyprland, and are worth not re-discovering:
 
 | | |
 |---|---|
 | `hyprctl keyword device[<name>]:enabled false` | "keyword can't work with non-legacy parsers. Use eval." |
 | `hl.config{ device = { … } }` | "unknown config key 'device.<name>.enabled'" |
-| `hl.device{ name = …, enabled = … }` via `Hyprland.dispatch` | "expected a dispatcher (e.g. hl.dsp.window.close())" |
-| **`hyprctl eval 'return hl.device{ name = …, enabled = false }'`** | `ok` |
+| `hl.device{ … }` via `Hyprland.dispatch` | "expected a dispatcher (e.g. hl.dsp.window.close())" |
 
 Quickshell's `Hyprland.dispatch` wraps what it is given in `hl.dispatch(<string>)`, which wants a
-*dispatcher* — so a config call has to go out as a process. The service runs one `hyprctl eval` per
-device and reads the answer back, because a spawn that succeeded is not a change that landed (the
-backlight learned that the expensive way).
+*dispatcher* — so a config call has to go out as a process.
 
+- **A runtime `eval` really does apply, and here is how that was established** — it matters, because
+  the touchpad half cannot be read back and would otherwise be an act of faith.
+  `hl.device{ name = "power-button", kb_layout = "de" }` through `hyprctl eval` changed that
+  keyboard's `active_keymap` in `hyprctl devices -j` from "English (US)" to "German" immediately,
+  and back. So an eval re-runs Hyprland's apply-device-configs pass rather than only storing a value
+  for the next reload, and that pass is what `enabled` rides on.
+- **The touchscreen half is verified every time it is written.** The service follows each successful
+  eval with `hyprctl getoption input:touchdevice:enabled -j` and publishes what the compositor
+  answered (`screenInputApplied`, `screenInputAgrees`, and `applied` in `input-devices state`),
+  warning on a mismatch. Measured in both directions through the live shell: asking for off reports
+  `bool: false`, asking for on reports `bool: true`, and `agrees` stayed true.
+- **The touchpad half cannot be.** `hyprctl getoption device:<name>:enabled` answers "no such
+  option" under the Lua config manager even for a device config that has just been accepted and
+  applied, and `hyprctl devices` lists *known* devices rather than enabled ones. `touchpadVerified`
+  is published as `false` so a control can say so; the only confirmation a disable took is the pad
+  going quiet under a hand, which means **asking the person at the keyboard** rather than injecting
+  a pointer event to find out.
 - **The device names are discovered, not written down.** They are per-machine:
   `elan0712:00-04f3:30fd-touchpad` and `elan-touchscreen` here. `hyprctl devices -j` lists them, a
   touchpad is a *mouse* to libinput told apart by its name ending in "touchpad", and the touchscreen
@@ -1574,10 +1686,6 @@ backlight learned that the expensive way).
   ring reaching the tile, and a shell restart — which leaves both devices at whatever the
   compositor's own config says, i.e. enabled. A flag that survived a restart would turn a misclick
   into a login problem.
-- **The effect cannot be verified from the shell.** `hyprctl devices` lists *known* devices, not
-  enabled ones, so the list is identical either way; the only confirmation that a disable took is
-  the pad going quiet under a hand. The service reports `lastError` from the eval, which is as far
-  as automated checking goes here.
 
 ### Backdrop
 

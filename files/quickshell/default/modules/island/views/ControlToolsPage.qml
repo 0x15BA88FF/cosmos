@@ -31,13 +31,17 @@ import "../../../services"
 // the entire vocabulary this page needs.
 //
 // **What it costs is the long readout**, and that is a real trade rather than a
-// free win: a tile has 87px for a name and 66px for a status beside a chevron,
-// where a row had 190. "Region, window or screen" does not fit and is not here;
-// the status says what the next press will *do* ("Region", "Region · 3s",
-// "Recording"), and the full picture — where the file goes, whether the mic is
-// armed — is in the tooltip and in the group behind the chevron. Measured with
-// FontMetrics before the labels were chosen, which is why they are "Record
-// screen" and not "Screen recording" (102px against 87).
+// free win: a tile has 81px for each of its two lines once a chevron's column
+// is reserved, where a row had 190. "Region, window or screen" does not fit and
+// is not here; the status says what the next press will *do* ("Region",
+// "Region · 3s", "Recording"), and the full picture — where the file goes,
+// whether the mic is armed — is in the tooltip and in the group behind the
+// chevron.
+//
+// Every label here is measured with FontMetrics before it is chosen, and the
+// chevron being centred (ControlToggle) is what re-measured them: 81px is why
+// the video tile says "Record" rather than "Record screen" (85.1) or "Screen
+// recording" (102), and why "Record audio" at 78.4 survived by 2.6px.
 //
 // **Every tile's body does the action and every chevron opens its level**, which
 // is the one rule the rows had and this keeps. It renders service state and owns
@@ -151,7 +155,7 @@ Item {
             width: grid.cellWidth
 
             icon: RecorderService.screenRecording ? "square" : "video"
-            label: "Record screen"
+            label: "Record"
             status: root.videoStatus
             active: RecorderService.screenRecording
             activeColor: Config.dangerColor

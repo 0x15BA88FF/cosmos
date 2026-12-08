@@ -166,7 +166,7 @@ Item {
             width: grid.cellWidth
 
             icon: InputDevicesService.touchpad ? "touchpad" : "monitor-off"
-            label: "Input devices"
+            label: "Inputs"
 
             // What is *off*, because that is the state worth reporting: both on
             // is the resting case and says nothing, and a tile that read "On"

@@ -84,6 +84,11 @@ Singleton {
     readonly property bool inlineOpen: root.menuOpen || root.groupOpen
 
     function openGroup(actionId: string): void {
+        // A different second level means the passphrase that was half typed into
+        // the last one is gone, which is the only honest thing to do with it.
+        if (actionId !== root.group)
+            root.authSsid = "";
+
         root.group = actionId;
 
         if (actionId !== "")
@@ -98,9 +103,65 @@ Singleton {
         root.group = "";
     }
 
+    // ---- the two second levels that are not action groups -------------------
+    //
+    // The Wi-Fi network picker and the Bluetooth device list. They open where a
+    // group opens, from the same gesture (the tile's chevron, a right click,
+    // Shift+Enter), they replace the panel the same way, and Escape leaves them
+    // the same way — so they are the *same slot*, and `group` holds them.
+    //
+    // One piece of state rather than two, and that is the whole reason these are
+    // ids in here instead of a second property: "only one second level is ever
+    // open" has to be true by construction. A `detail` property beside `group`
+    // would be two flags whose agreement is maintained by whichever one changed
+    // last, which is exactly what `menu` being one string instead of three
+    // booleans already refuses.
+    //
+    // **They are not catalogue ids**, and the `@` is what says so: everything
+    // else `group` holds is an `IslandAction.actionId`, and `ActionsService.node`
+    // returns null for these — which is what the view switches on. The sigil
+    // keeps them from ever colliding with a real node, and the catalogue does
+    // have nodes called `wifi` and `bluetooth` (the radio toggles), so without
+    // it they would.
+    readonly property string wifiDetail: "@wifi"
+    readonly property string bluetoothDetail: "@bluetooth"
+
+    readonly property bool wifiDetailOpen: root.group === root.wifiDetail
+    readonly property bool bluetoothDetailOpen: root.group === root.bluetoothDetail
+
+    // Whether what is open is one of these rather than a group of actions. The
+    // panel asks this to decide which surface draws the second level, and the
+    // radios ask it to decide whether to scan.
+    readonly property bool pickerOpen:
+        root.wifiDetailOpen || root.bluetoothDetailOpen
+
+    // ---- the passphrase a network is asking for -----------------------------
+    //
+    // The SSID whose password field is open, "" for none. One at a time, for the
+    // reason one device list is: two open fields would be two places the next
+    // keystroke could go.
+    //
+    // In the service rather than in the row that draws it because the row is a
+    // *delegate* — the list reorders on every scan as signal strengths move, so
+    // the item holding "the field is open here" is destroyed and rebuilt
+    // underneath the user's fingers. Keyed by SSID and not by index for the same
+    // reason (DI-016: a view can be unloaded, a session must not be).
+    property string authSsid: ""
+
+    readonly property bool authOpen: root.authSsid !== ""
+
+    function askAuth(ssid: string): void {
+        root.authSsid = String(ssid ?? "");
+    }
+
+    function clearAuth(): void {
+        root.authSsid = "";
+    }
+
     // Close whichever expansion is open. One call, so Escape and back() cannot
     // disagree about what "leave this" means inside the panel.
     function closeInline(): void {
+        root.authSsid = "";
         root.menu = "";
         root.group = "";
     }
@@ -231,6 +292,35 @@ Singleton {
         function toggleGroup(actionId: string): void { root.toggleGroup(String(actionId)); }
         function closeGroup(): void { root.closeGroup(); }
 
+        // The panel's own two second levels, which are not catalogue groups —
+        // see `wifiDetail` above. Named rather than spelled with their sigil, so
+        // a script says what it means:
+        //
+        //   quickshell ipc call control picker wifi
+        //   quickshell ipc call control picker none
+        function picker(kind: string): bool {
+            const value = String(kind).toLowerCase();
+
+            if (value === "wifi")
+                root.openGroup(root.wifiDetail);
+            else if (value === "bluetooth" || value === "bt")
+                root.openGroup(root.bluetoothDetail);
+            else if (value === "none" || value === "")
+                root.closeGroup();
+            else
+                return false;
+
+            return true;
+        }
+
+        // Open the passphrase field on one network, which is what clicking a
+        // secured network you have never joined does — the picker has to be
+        // open for anything to draw it:
+        //
+        //   quickshell ipc call control auth "Some SSID"
+        //   quickshell ipc call control auth ""
+        function auth(ssid: string): void { root.askAuth(String(ssid)); }
+
         // The power actions are a group like any other now:
         //   quickshell ipc call control group power
 
@@ -261,6 +351,9 @@ Singleton {
                 group: root.group,
                 page: root.page,
                 pageName: root.pageName,
+                picker: root.wifiDetailOpen ? "wifi"
+                    : root.bluetoothDetailOpen ? "bluetooth" : null,
+                authSsid: root.authSsid,
                 pages: root.pages
             });
         }

@@ -311,9 +311,13 @@ PanelWindow {
     // scrolling, and grabbing the keyboard would swallow the Up/Down that got
     // you there), so this is false until it is clicked into — and true for as
     // long as it holds focus, which is what keeps the island from fighting it.
+    // Three fields now, and the third one *is* focused on arrival: the Wi-Fi
+    // picker's passphrase field is opened by clicking the network you want, so
+    // typing is the next thing that happens — where the clock panel's is reached
+    // by scrolling and must not take the keyboard.
     readonly property bool keyboardActive:
         keyHandler.activeFocus || launcherView.inputFocused
-        || clockView.inputFocused
+        || clockView.inputFocused || controlView.inputFocused
 
     // A committed island wants the keyboard, however it was opened. The
     // keyboardFirst distinction only decides whether focus has to be *taken*

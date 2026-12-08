@@ -253,7 +253,32 @@ Item {
     // height eases to whichever is showing, so the island morphs around them
     // (R-C2) — which is why this is a *step* function of state and never a
     // readback of either layer's animated geometry (DI-004, DI-020).
+    // Which of the three second-level surfaces is showing. One slot
+    // (`ControlService.group`), three surfaces that can be in it: an action
+    // group, the Wi-Fi picker, the Bluetooth device list. The two pickers are
+    // the ids with a sigil — see ControlService.wifiDetail for why they share
+    // the slot rather than having a property of their own.
     readonly property bool detailOpen: ControlService.groupOpen
+
+    readonly property bool groupShown:
+        root.detailOpen && !ControlService.pickerOpen
+
+    // The height of whichever one it is, and a *step function of state* like
+    // everything else the pill's height is computed from: each surface's
+    // `implicitHeight` is arithmetic on a row count, never a readback of its own
+    // animated geometry (DI-004, DI-020).
+    readonly property real detailHeight: ControlService.wifiDetailOpen
+        ? wifiView.implicitHeight
+        : ControlService.bluetoothDetailOpen
+            ? bluetoothView.implicitHeight
+            : groupView.implicitHeight
+
+    // The one text field in this panel, which the island has to know about: it
+    // reads this through `keyboardActive`, and without it the island would
+    // conclude it had lost the keyboard while a passphrase was being typed and
+    // start asserting Exclusive focus — which costs the pointer client-wide.
+    // Exactly the launcher's problem, and the same answer.
+    readonly property bool inputFocused: wifiView.inputFocused
 
     readonly property real panelHeight:
         Config.controlHeaderHeight + Config.controlHeaderGap
@@ -261,7 +286,7 @@ Item {
         + root.slidersHeight + root.menuHeight
 
     implicitWidth: Config.controlWidth
-    implicitHeight: root.detailOpen ? groupView.implicitHeight : root.panelHeight
+    implicitHeight: root.detailOpen ? root.detailHeight : root.panelHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
@@ -304,8 +329,10 @@ Item {
     // rows, because a ring target that is neither null nor alive draws a
     // zero-size box with a NaN radius.
     readonly property var ringContents:
-        [ControlService.menu, ControlService.pageName, root.detailOpen]
-            .concat(outputs.rows, inputs.rows, groupView.ringContents)
+        [ControlService.menu, ControlService.pageName, root.detailOpen,
+         ControlService.group]
+            .concat(outputs.rows, inputs.rows, groupView.ringContents,
+                    wifiView.ringContents, bluetoothView.ringContents)
 
     // ---- which device list is open --------------------------------------
     //
@@ -1086,23 +1113,74 @@ Item {
 
     // ---- the second level ------------------------------------------------
     //
-    // One group of actions, arriving from the right as the panel leaves to the
-    // left: the Power group from the header, a tool row's options, the three
-    // power profiles or the three themes from a tile's chevron, the two input
-    // flags from the Input devices tile.
+    // Three surfaces, one slot. Whichever is open arrives from the right as the
+    // panel leaves to the left: an action group (the Power group from the
+    // header, a tool tile's options, the power profiles), the Wi-Fi picker, or
+    // the Bluetooth device list.
     //
-    // It is in the scene with no group open (at zero opacity, taking no input
-    // and contributing no height), rather than loaded and unloaded around the
-    // panel: the pill's height has to be able to ease *to* it, and a surface
-    // that does not exist yet has no height to ease to (R-C2).
+    // **All three are in the scene with nothing open** — at zero opacity, taking
+    // no input and contributing no height — rather than loaded and unloaded
+    // around the panel: the pill's height has to be able to ease *to* the one
+    // arriving, and a surface that does not exist yet has no height to ease to
+    // (R-C2). Which is also why their heights are each a step function of their
+    // own row counts and the pill reads them through `detailHeight`.
+    //
+    // They cannot overlap: `ControlService.group` holds one value, so at most
+    // one of the three is `visible` (R-A1 asserted the same way the island's own
+    // views assert it).
     ControlGroupView {
         id: groupView
 
         anchors.top: parent.top
 
-        opacity: root.detailOpen ? 1 : 0
-        x: root.detailOpen ? 0 : Config.controlLevelSlide
+        opacity: root.groupShown ? 1 : 0
+        x: root.groupShown ? 0 : Config.controlLevelSlide
         visible: groupView.opacity > 0.001
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+
+        Behavior on x {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+    }
+
+    // The two pickers, which differ from a group in what they list rather than
+    // in how they arrive — same slide, same duration, same contract about
+    // height. `open` is what starts and stops their scans, and it is bound to
+    // the state rather than to their own `visible`: a scan must stop when the
+    // surface *leaves*, not when its fade-out happens to finish.
+    ControlWifiView {
+        id: wifiView
+
+        anchors.top: parent.top
+
+        open: ControlService.wifiDetailOpen
+
+        opacity: wifiView.open ? 1 : 0
+        x: wifiView.open ? 0 : Config.controlLevelSlide
+        visible: wifiView.opacity > 0.001
+
+        Behavior on opacity {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+
+        Behavior on x {
+            NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
+        }
+    }
+
+    ControlBluetoothView {
+        id: bluetoothView
+
+        anchors.top: parent.top
+
+        open: ControlService.bluetoothDetailOpen
+
+        opacity: bluetoothView.open ? 1 : 0
+        x: bluetoothView.open ? 0 : Config.controlLevelSlide
+        visible: bluetoothView.opacity > 0.001
 
         Behavior on opacity {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }

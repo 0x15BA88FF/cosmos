@@ -193,29 +193,44 @@ Item {
 
     // The "there is more behind this" chevron, in the capsule's trailing end.
     //
-    // Pointing right while the options are closed and down while they are
-    // open, which is a disclosure arrow's own vocabulary — and the same glyph
-    // the icon menu puts on a row with a submenu, rotated the same way. The
-    // source svg points left, so 180 is right and 270 is down.
+    // Pointing right while the options are closed and down while they are open,
+    // which is a disclosure arrow's own vocabulary — and the same glyph the icon
+    // menu puts on a row with a submenu, rotated the same way. The source svg
+    // points left, so 180 is right and 270 is down.
     //
-    // Level with the *status* line rather than with the tile, and the status
-    // line is the only thing it narrows. The label is the control's identity
-    // and must not elide: measured at 12px, "Record screen" is 85 of the 89
-    // pixels a tile has for text, so a centred chevron would have cost it four
-    // characters. The status line is secondary, it already elides by design,
-    // and the shortest useful thing it says here ("Recording", "Fullscreen")
-    // is 55 — so it is the half of the tile that can afford the glyph.
+    // **Centred in the tile**, and the text column reserves its width — which is
+    // a reversal, and what it cost is worth writing down because it was paid in
+    // one label.
     //
-    // The offset is derived rather than tuned: the status line's centre sits
-    // half a label-line plus half the spacing below the text column's centre,
-    // and the column is centred in the tile.
+    // It used to sit level with the *status* line, with only that line narrowed
+    // for it, on the grounds that the label is the control's identity and must
+    // not elide. What that bought was a mark visibly below the tile's middle: a
+    // 48px capsule with a centred circle at one end and a glyph two thirds of
+    // the way down the other reads as bottom-aligned, because it is.
+    //
+    // So the chevron is centred and the *column* is narrowed, both lines
+    // together — which also fixes an older asymmetry where the status line was
+    // 21px shorter than the label above it for no reason the eye could see.
+    //
+    // The arithmetic, measured rather than assumed, because the number written
+    // down here before was wrong by 12px: a tile is **156** wide (`islandDebug
+    // ring` reports `ControlToggle w=156` — the panel's padding belongs to the
+    // slot, so the grid gets the view's full `controlWidth`, not that less two
+    // paddings). A tile's text column is therefore 99px, and 81 with the
+    // chevron's column reserved. Re-measured against that at 12px, exactly one
+    // label did not fit: "Record screen" at 85.1, which is "Record" now — its
+    // glyph and its tooltip carry the rest. Everything else clears it, by 2.6px
+    // ("Record audio", 78.4) to 52 ("Wi-Fi"). "Input devices" (80.5) cleared it
+    // by half a pixel, which is not a margin, so that tile is "Inputs".
+    //
+    // Nothing without a chevron changed: the reserve is conditional on
+    // `hasMore`, so "Do not disturb" at 85.8 keeps the full 99.
     Icon {
         id: chevron
 
         anchors.right: parent.right
         anchors.rightMargin: Config.controlTileInset
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: (tileLabel.height + tileText.spacing) / 2
 
         visible: root.hasMore
         name: "tray-chevron"
@@ -239,16 +254,19 @@ Item {
         anchors.left: circle.right
         anchors.leftMargin: Config.controlTileTextGap
         anchors.right: parent.right
+
         // Kept off the capsule's rounded end, so a long SSID elides before it
-        // reaches the curve rather than appearing to run out of the tile
+        // reaches the curve rather than appearing to run out of the tile — and
+        // clear of the chevron when there is one, which is what centring the
+        // chevron costs (see the note on it above).
         anchors.rightMargin: Config.controlTileInset
+            + (root.hasMore
+                ? Config.controlTileChevronSize + Config.controlTileChevronGap : 0)
         anchors.verticalCenter: parent.verticalCenter
 
         spacing: 1
 
         Text {
-            id: tileLabel
-
             width: parent.width
 
             text: root.label
@@ -258,10 +276,7 @@ Item {
         }
 
         Text {
-            // Narrowed by the chevron, which is level with this line — see the
-            // note on it above
-            width: parent.width - (root.hasMore
-                ? chevron.width + Config.controlTileTextGap : 0)
+            width: parent.width
 
             // One line, always. A status that wrapped would change the tile's
             // height and so the panel's, which is a layout moving because a

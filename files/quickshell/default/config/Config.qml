@@ -552,12 +552,22 @@ Singleton {
   // content is a grid and three full-width sliders, and a width that moved
   // with the longest status line would wobble the island every time a device
   // name or an SSID changed underneath it.
+
   // 320 rather than 300, and the clock panel's 344 total is the reason it is
   // this number: both of the island's big panels are the same width now, and
-  // the measurement that forced it is the Tools page. A tile's text column is
-  // `(width - 2*padding - tileGap)/2` less the circle and two insets — 77px at
-  // 300, where "Record screen" is 85 and "Colour picker" 79 (FontMetrics at
-  // 12px). 320 makes it 87 and every tool label fits without eliding.
+  // the measurement that forced it was the Tools page's labels.
+  //
+  // That measurement was done against the wrong arithmetic, and the correction
+  // is worth keeping because it is a trap about where the padding lives. The
+  // note here used to say a tile's text column was
+  // `(width - 2*padding - tileGap)/2` less the circle and two insets — 87px at
+  // 320. It is not: the padding belongs to the *slot* that holds this view, not
+  // to the view, so the tile grid gets the full `controlWidth`. A tile is 156
+  // wide (`islandDebug ring`: `ControlToggle w=156`) and its text column is 99,
+  // or 81 with a chevron's column reserved. The conclusion the wrong number
+  // reached still held — every tool label fits — because the real figure is
+  // *larger*; it only mattered once the chevron needed paying for, which is
+  // where the re-measurement happened (see ControlToggle).
   readonly property int controlWidth: 320
   readonly property int controlPadding: 12
 
@@ -596,6 +606,15 @@ Singleton {
   // the glyph in the circle: it is a hint about the tile, not a second icon
   // competing with the one that says which control this is.
   readonly property int controlTileChevronSize: 12
+
+  // The gap between the text column and the chevron's column.
+  //
+  // 6 rather than the 9 the text uses after the circle, and the three pixels it
+  // saves are a label's margin: the chevron is centred now and the text column
+  // reserves its width (see ControlToggle), which leaves 81px for a name on a
+  // tile that has one. "Record audio" is 78.4 of it at 12px. A 9px gap would
+  // have cost that tile its name for the sake of three pixels of air.
+  readonly property int controlTileChevronGap: 6
 
   // What you have to hit to use it, because the chevron is a *target* now and
   // not only a sign that a right click would do something.
@@ -829,6 +848,63 @@ Singleton {
       + controlGroupHeaderHeight + controlGroupHeaderGap
       + 8 * controlGroupRowHeight + 7 * controlGroupRowSpacing
 
+  // ---- the picker: Wi-Fi networks and Bluetooth devices -------------------
+  //
+  // The second level behind the Wi-Fi and Bluetooth tiles' chevrons. **A row
+  // here is a group row** — the same 40px height, corner, inset, circle and
+  // glyph (`controlGroupRow*` above) — because it is the same kind of thing: a
+  // list of things to click, inside the island, at this width. Two shapes for
+  // that would be two shapes to keep in step.
+  //
+  // What a picker adds to a group is a header and a window, and both are
+  // because the list is *live*: a group has four to six rows the catalogue
+  // wrote down, where this has however many SSIDs are in the air.
+  //
+  // The header is one line, and it is the one place a second-level surface in
+  // this panel has one — groups deliberately have none (see ControlGroupView:
+  // a group opens already explained by the tile that was pressed). A picker
+  // needs it for the thing a tile cannot say: that a scan is *running*, and
+  // how many results it has. "Scanning…" moving to "11 networks" is the only
+  // feedback a radio search can give, and without it an empty list and a
+  // search in progress look identical.
+  readonly property int controlPickerHeaderHeight: 20
+  readonly property int controlPickerHeaderGap: 8
+
+  // Rows at once. Past this the list scrolls inside the surface rather than
+  // growing it, the same bound the device lists and the launcher have, and for
+  // the same hard reason: the island reserves its height once (DI-003), and a
+  // surface that grew with the number of access points in range would resize
+  // the layer surface every time a neighbour's router came up.
+  //
+  // Five rather than the device list's six, because of the header above them:
+  // five rows plus a header is six rows' worth of surface.
+  readonly property int controlPickerMaxRows: 5
+
+  // The passphrase field, under the row that is asking for one. It expands
+  // *inside* the list — pushing the rows below it down — rather than over
+  // them, which is the shape every other expansion in this panel has (a
+  // slider's device list, the night light's warmth).
+  readonly property int controlPickerAuthHeight: 34
+  readonly property int controlPickerAuthGap: 6
+  readonly property int controlPickerAuthInset: 12
+
+  // The trailing control on a row that has one: forget this network, forget
+  // this device. A circle the size of the row's own glyph circle less a hair,
+  // so it reads as a button *in* the row rather than a second icon competing
+  // with the one that says what the row is.
+  readonly property int controlPickerActionSize: 24
+  readonly property int controlPickerActionGlyph: 12
+
+  // The tallest a picker can get: a header, five rows, and a passphrase field
+  // open under one of them. Folded into `controlMaxHeight` below for the
+  // window's reservation.
+  readonly property int controlPickerMaxHeight:
+      controlPadding * 2
+      + controlPickerHeaderHeight + controlPickerHeaderGap
+      + controlPickerMaxRows * controlGroupRowHeight
+      + (controlPickerMaxRows - 1) * controlGroupRowSpacing
+      + controlPickerAuthGap + controlPickerAuthHeight
+
   // ---- the tallest page -------------------------------------------------
   //
   // **A page is as tall as its own rows of tiles**, not a fixed box: the panel
@@ -876,11 +952,12 @@ Singleton {
       + controlSliderHeight * 3 + controlSliderSpacing * 2
       + controlMenuMaxHeight
 
-  // The taller of the panel's two levels, since the surface reserves whichever
-  // is on screen and either may be
+  // The tallest of the panel's levels, since the surface reserves whichever is
+  // on screen and any of them may be: the panel itself, an action group, or one
+  // of the two pickers.
   readonly property int controlMaxHeight:
       Math.max(controlContentMaxHeight + controlPadding * 2,
-               controlGroupMaxHeight)
+               Math.max(controlGroupMaxHeight, controlPickerMaxHeight))
 
   // How many arriving cards the pill stacks at once
   readonly property int notificationMaxToasts: 3

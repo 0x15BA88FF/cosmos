@@ -141,6 +141,17 @@ Item {
             // a radio *on* is also the gesture that cancels airplane mode, and
             // that rule belongs to whoever performs the gesture.
             onActivated: RadioService.toggleWifi()
+
+            // The networks in range, as the panel's second level. The body
+            // switches the radio and the chevron picks what to be on — which is
+            // the split every other tile with a level behind it has, and the
+            // reason this tile needed one: "turn Wi-Fi on" and "get on that
+            // network" are two different things and the tile could only do the
+            // first.
+            hasMore: true
+            expanded: ControlService.wifiDetailOpen
+
+            onOptions: ControlService.toggleGroup(ControlService.wifiDetail)
         }
 
         ControlToggle {
@@ -155,6 +166,13 @@ Item {
             interactive: root.bluetoothPresent
 
             onActivated: RadioService.toggleBluetooth()
+
+            // The devices, as the panel's second level — paired first, then
+            // whatever discovery turns up while it is open.
+            hasMore: true
+            expanded: ControlService.bluetoothDetailOpen
+
+            onOptions: ControlService.toggleGroup(ControlService.bluetoothDetail)
         }
 
         ControlToggle {

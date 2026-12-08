@@ -517,11 +517,14 @@ Singleton {
         // holding both, costs a page slot instead of two and reads as one
         // subject rather than two unrelated dead switches.
         //
-        // Still dim, and for the unchanged reason: the flags are real state with
-        // their own IPC, but nothing applies them to a device yet. Doing so
-        // means naming Hyprland input devices
-        // (`hyprctl keyword device:<name>:enabled`), and the device list is
-        // per-machine. They start working the moment something consumes them.
+        // They apply for real now: InputDevicesService turns them into
+        // compositor calls — `hl.config{ input = { touchdevice = … } }` for the
+        // touchscreen, which is global and readable back, and
+        // `hl.device{ name = …, enabled = … }` per device for the touchpad,
+        // which is neither. Its note records why those are two different doors
+        // and what was measured to find them. Each node is `ready` only when the
+        // hardware is actually present, so a desktop sees a dim row rather than
+        // a switch for a touchpad it does not have.
         IslandAction {
             actionId: "input"
             kind: "submenu"
