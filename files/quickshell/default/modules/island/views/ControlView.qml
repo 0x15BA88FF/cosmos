@@ -13,11 +13,21 @@ import "../../../services"
 //
 // **Three parts, and only the middle one changes**: a header carrying the tab
 // rail and the power button, then one of three pages, then the brightness,
-// volume and microphone sliders. The rail and the sliders are furniture. The
-// sliders in particular must never move under the cursor when the page does,
-// which is why **every page is exactly `Config.controlPageHeight` tall** — the
-// panel's one hard rule, the same one the clock panel has and for a sharper
-// reason.
+// volume and microphone sliders.
+//
+// **The panel is as tall as the page it is showing.** Each page is exactly its
+// own rows of tiles, so the sliders sit under the last row rather than under a
+// row of nothing — three rows on Connect and System, four on Tools, and 56px
+// of difference between them. The pill morphs between the two heights on its
+// own duration, so changing tabs resizes the surface.
+//
+// That is a reversal, and the thing it gave up is worth naming: every page used
+// to be a fixed `Config.controlPageHeight` precisely so that *nothing below the
+// pager moved when the page changed*, which is still the clock panel's rule.
+// The sliders do move now. What keeps it from being the bug that rule existed to
+// prevent is that the height remains a **step function of which page is
+// showing** (`pageHeight`) and the pill's own Behavior is what animates it —
+// nothing reads an animated value back as a layout input (DI-004, DI-020).
 //
 // This file is the pager and the furniture. Each page is its own component and
 // owns its own layout and its own status lines; the second level — one group of
@@ -138,6 +148,43 @@ Item {
 
     readonly property real pageStride: root.width + Config.controlPageGap
 
+    // ---- how tall the page on screen is ----------------------------------
+    //
+    // **A step function of which page is showing**, and that is the whole of
+    // what makes this safe. Each page is exactly as tall as its own rows of
+    // tiles (see ControlTileGrid), so the panel ends under the last tile rather
+    // than under a row of nothing — five tiles is three rows, seven is four,
+    // and the panel is 56px shorter on Connect than on Tools.
+    //
+    // It is read off each page's `implicitHeight`, which is arithmetic on a
+    // tile count, and *never* off the pager's animated `height` below. That
+    // distinction is the one thing to keep if this is ever touched: this value
+    // is the pill's layout input, it reaches the panel through the slot's
+    // `contentHeight`, and the pill eases to it through its own unconditional
+    // `Behavior on height`. Feeding it an animated value would have the pill
+    // chasing a moving target — the morph taking half again as long and standing
+    // still at one end of it, which is DI-004 exactly, and animating
+    // `implicitHeight` here directly is DI-020 from the other side.
+    //
+    // The pager's box animates on the same duration and easing, started by the
+    // same state change, so the two run in lockstep frame by frame — the same
+    // arrangement ControlDeviceList and the pill already have.
+    // The height the page being left behind had, so the pager's clip can stay
+    // open to the taller of the two for the length of the slide. Captured on
+    // the way out rather than derived, because by the time anything can react
+    // to the page number it has already moved.
+    onPageChanged: pager.outgoingHeight = pager.height
+
+    readonly property real pageHeight: {
+        switch (root.page) {
+        case 0: return connectPage.implicitHeight;
+        case 1: return systemPage.implicitHeight;
+        case 2: return toolsPage.implicitHeight;
+        }
+
+        return 0;
+    }
+
     // Where the strip currently sits. The island watches this to keep the
     // selection ring mapped to its control while the page slides underneath it:
     // mapToItem() is not reactive, so a target that moves needs something to
@@ -210,7 +257,7 @@ Item {
 
     readonly property real panelHeight:
         Config.controlHeaderHeight + Config.controlHeaderGap
-        + Config.controlPageHeight + root.sectionGap
+        + root.pageHeight + root.sectionGap
         + root.slidersHeight + root.menuHeight
 
     implicitWidth: Config.controlWidth
@@ -472,15 +519,41 @@ Item {
             // motion along the other. (The clock panel's rail is a *column*, so
             // its pager slides vertically. Same rule, mirrored.)
             //
-            // A fixed box at `controlPageHeight`, so nothing below it moves when
-            // the page does.
+            // The box the pages slide through, as tall as the page on screen.
+            //
+            // Animated, unlike `root.pageHeight` which it follows: this is the
+            // *clip*, and a clip that stepped would crop the outgoing page the
+            // instant the page number changed — a four-row page would lose its
+            // bottom row on the way out. Same duration and easing as the pill's
+            // own height, so the surface and the window it is drawn in resize
+            // together.
+            //
+            // `Math.max` with the outgoing height while the slide is running, so
+            // the box is the taller of the two for the length of it: the clip
+            // only closes once the short page is the one in it. Without that the
+            // tall page is cropped as it leaves even with the animation, because
+            // the height and the x reach their targets at the same rate.
             Item {
                 id: pager
 
                 anchors.left: parent.left
                 anchors.right: parent.right
 
-                height: Config.controlPageHeight
+                height: root.sliding
+                    ? Math.max(root.pageHeight, pager.outgoingHeight)
+                    : root.pageHeight
+
+                // The height the page being left behind had. Captured on the
+                // change rather than bound, because the page number has already
+                // moved by the time anything can react to it.
+                property real outgoingHeight: 0
+
+                Behavior on height {
+                    NumberAnimation {
+                        duration: Config.durationStandard
+                        easing.type: Config.easingStandard
+                    }
+                }
 
                 // The pages that are not on screen are off to either side, so
                 // this has to clip. What keeps them out of the *pointer's* reach
@@ -495,7 +568,14 @@ Item {
                     id: strip
 
                     width: pager.width
-                    height: pager.height
+
+                    // The tallest page, not the pager's own (animating) height:
+                    // the strip only has to *contain* its children, and sizing
+                    // it to the box would clip the tall page to the short one's
+                    // height while the box was still easing down to it.
+                    height: Math.max(connectPage.implicitHeight,
+                        Math.max(systemPage.implicitHeight,
+                                 toolsPage.implicitHeight))
 
                     x: -root.page * root.pageStride
 
@@ -525,24 +605,36 @@ Item {
                     // keeps the keyboard ring on the page the user is looking at
                     // (the walk reads `visible`, DI-008) and keeps two pages'
                     // worth of bindings idle while one is on screen.
+                    // Each page is exactly as tall as its own tiles, and
+                    // top-anchored in the strip, so a short page simply ends
+                    // early instead of centring its rows in a taller box.
                     ControlConnectPage {
+                        id: connectPage
+
                         x: 0
+                        y: 0
                         width: strip.width
-                        height: Config.controlPageHeight
+                        height: connectPage.implicitHeight
                         visible: root.pageShown(0)
                     }
 
                     ControlSystemPage {
+                        id: systemPage
+
                         x: root.pageStride
+                        y: 0
                         width: strip.width
-                        height: Config.controlPageHeight
+                        height: systemPage.implicitHeight
                         visible: root.pageShown(1)
                     }
 
                     ControlToolsPage {
+                        id: toolsPage
+
                         x: 2 * root.pageStride
+                        y: 0
                         width: strip.width
-                        height: Config.controlPageHeight
+                        height: toolsPage.implicitHeight
                         visible: root.pageShown(2)
                     }
                 }

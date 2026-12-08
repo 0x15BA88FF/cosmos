@@ -47,7 +47,9 @@ import "../../../services"
 Item {
     id: root
 
-    implicitHeight: Config.controlPageHeight
+    // As tall as the grid's own rows, so the panel ends under the last tile
+    // — see the note on ControlTileGrid.implicitHeight for what that replaced.
+    implicitHeight: grid.implicitHeight
 
     // ---- what each tile is doing ------------------------------------------
     //

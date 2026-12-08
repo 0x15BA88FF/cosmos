@@ -521,18 +521,21 @@ Singleton {
   // and the power button in the header, then **one page at a time** of the
   // three the panel has (Connect, System, Tools), then the brightness, volume
   // and microphone sliders. Only the middle part changes — the rail and the
-  // sliders are furniture, and the sliders in particular must never move under
-  // the cursor when the page does, which is the whole reason every page is
-  // exactly `controlPageHeight` tall.
+  // sliders are furniture — though the sliders *do* move when the page does
+  // now: a page is as tall as its own rows of tiles, so the panel ends under
+  // the last one. See the note on controlPageHeight below.
   //
-  // **Three kinds of control, three shapes, and the metrics here are what keep
-  // them apart.** A *setting* is a capsule tile — a circle, a name and a line
-  // saying what the thing is doing. A *level* is a full-width slider pill. An
-  // *action* is a full-width row: the same anatomy as a tile at the panel's
-  // whole width, because what an action has to say ("Fullscreen · 3s · mic")
-  // does not fit beside a 34px circle in half a panel. Anything with a level
-  // behind it wears a chevron, tile and row alike, and the chevron is a target
-  // rather than a decoration.
+  // **Two shapes, and the metrics here are what keep them apart.** A *setting*
+  // and an *action* are both a capsule tile — a circle, a name and a line saying
+  // what the thing is doing. A *level* is a full-width slider pill. An
+  // *action* was a full-width row for one revision, on the argument that
+  // "Fullscreen · 3s · mic" does not fit beside a 34px circle in half a panel —
+  // which is true, and the readout moved to the tooltip instead. Anything with
+  // a level behind it wears a chevron, and the chevron is a target rather than
+  // a decoration.
+  //
+  // A *group* of actions, the panel's second level, is still rows — the only
+  // rows left — and they are the shape the Tools page briefly was.
   //
   // The page dots are gone with the grid that paged sideways under them. A dot
   // can say "you are on the second of two" and nothing else, and the pages are
@@ -826,20 +829,20 @@ Singleton {
       + controlGroupHeaderHeight + controlGroupHeaderGap
       + 8 * controlGroupRowHeight + 7 * controlGroupRowSpacing
 
-  // ---- one page's height ------------------------------------------------
+  // ---- the tallest page -------------------------------------------------
   //
-  // **Every page in this panel is exactly `controlPageHeight` tall**, and that
-  // is the panel's one hard rule — the same rule the clock panel has, for a
-  // sharper reason: the sliders sit *under* the pager, so a page shorter than
-  // its neighbour would move the volume slider under the cursor every time the
-  // rail was clicked. The pill morphs on the way in and on the way out, and not
-  // once in between.
+  // **A page is as tall as its own rows of tiles**, not a fixed box: the panel
+  // ends under the last tile, and changing tabs resizes it. The arithmetic for
+  // that is ControlTileGrid's, which counts its own children — this is only the
+  // *worst case*, and the one thing it is still for is the window's
+  // reservation below.
   //
-  // So it is the taller of what the two page shapes need, and the shorter kind
-  // is laid out to fit: four rows of tiles comes to 216, six rows of actions to
-  // 226, and a settings page simply ends ten pixels above where a Tools page
-  // does. Written as a max rather than as the number it works out to, so adding
-  // a tool row or a tile row cannot silently crop one of them.
+  // It was the panel's one hard rule until it was asked to stop being: every
+  // page the same height, so nothing under the pager moved when the page did.
+  // The clock panel still works that way, and the trade is recorded in
+  // ControlTileGrid and ControlView — the panel animates between heights on the
+  // pill's own duration, and the height it animates *to* stays a step function
+  // of which page is showing, which is what keeps DI-004 off it.
   readonly property int controlTilesHeight:
       controlTileHeight * controlToggleRows
       + controlTileGap * (controlToggleRows - 1)
@@ -849,6 +852,11 @@ Singleton {
   // laid out differently — four rows of tiles came to 216 and six rows of
   // actions to 226, so a settings page ended ten pixels above where the Tools
   // page did. Three tile grids have one height by construction.
+  // The deepest grid any page has — four rows, which is Tools with its seven
+  // tiles. Only the window's height reservation reads this: a surface that
+  // resized its Wayland buffer per page change would resync with the compositor
+  // mid-morph (DI-003), so the window reserves the worst case once and the
+  // panel moves inside it.
   readonly property int controlPageHeight: controlTilesHeight
 
   // Between one page and the next in the strip. The pages are laid end to end
