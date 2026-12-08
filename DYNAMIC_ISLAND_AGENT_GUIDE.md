@@ -1510,6 +1510,75 @@ second hand at all.
   catch-up path is exercised without suspending the machine), `timer finish`, `pomodoro finish` and
   `alarm test`.
 
+### Keybinds go through the catalogue, not through commands
+
+Every shell action bound in `files/hyprland/hyprland.lua` is one call —
+`quickshell ipc call actions run <id>` — so a bind and the control centre's tile run the same
+catalogue node. Changing where screenshots are saved is one edit in `ActionsCatalog.qml` and none in
+the compositor's config, and `quickshell ipc call actions list` prints every id a bind can use.
+`run` declines an action that is not `ready` rather than doing half of it, so a bind for a tool that
+is not installed does nothing instead of failing halfway.
+
+| | |
+|---|---|
+| `Print`, `Shift`/`Ctrl`/`Alt+Print` | screenshot in the set area; region, window, fullscreen |
+| `Super+Shift+S` | screenshot region (the chord every other desktop uses) |
+| `Super+Shift+R` / `+A` | screen recording, audio recording — start *and* stop |
+| `Super+Shift+O` / `+P` / `+D` | OCR, colour picker, dictation |
+| `Super+Escape` | the power group |
+| `Super+Shift+Escape` / `Super+Ctrl+Escape` | lock, suspend |
+| `Super+Ctrl+Shift+Q`/`R`/`P`/`B` | log out, reboot, shut down, hibernate |
+| `Super+Shift+T` / `Super+Ctrl+T` | touchpad, touchscreen |
+| `Super+Shift+N` / `Super+Ctrl+N` | night light, do not disturb |
+
+- **The four destructive power actions are a three-modifier chord on purpose.** The catalogue marks
+  them `kind = "confirm"`, which in the panel is a press-and-hold, because each throws away unsaved
+  work and the hold *is* the confirmation. A single keypress walks past that;
+  `Super+Ctrl+Shift` is the keyboard's equivalent — not a chord you hit on the way to something
+  else. Do not "simplify" these to one modifier.
+- **Check for collisions by expanding the loops, not by reading.** Lock was `Super+L` first, which
+  is *already* window-focus-right: the `hjkl` loop near the top of the config binds h/j/k/l
+  alongside the arrows, so it would have locked the session instead of moving focus. The loops
+  generate `Super+{arrows,hjkl}`, `Super+Ctrl+{arrows,hjkl}`, `Super+Shift+Ctrl+{hjkl}` and
+  `Super+{0..9}` / `Super+Shift+{0..9}` — none of which appear as literal strings to grep for.
+- **`hyprctl binds` cannot show you what a Lua bind runs**: every one reports
+  `dispatcher: "__lua"` with an opaque `arg` index. The `description` field is the only thing that
+  identifies them, which is why every bind here has one — and why they are prefixed
+  (`Capture:`, `Power:`, `Input:`, `Setting:`) so the whole set can be listed in one filter.
+- **Only the things worth a key are bound.** Every other action is one `Super+/` away by name, which
+  beats a chord nobody remembers.
+
+### Turning this machine's input devices off
+
+`InputDevicesService` disables the touchpad and the touchscreen, and the call took finding — all
+three of the obvious forms fail on a Lua-configured Hyprland:
+
+| | |
+|---|---|
+| `hyprctl keyword device[<name>]:enabled false` | "keyword can't work with non-legacy parsers. Use eval." |
+| `hl.config{ device = { … } }` | "unknown config key 'device.<name>.enabled'" |
+| `hl.device{ name = …, enabled = … }` via `Hyprland.dispatch` | "expected a dispatcher (e.g. hl.dsp.window.close())" |
+| **`hyprctl eval 'return hl.device{ name = …, enabled = false }'`** | `ok` |
+
+Quickshell's `Hyprland.dispatch` wraps what it is given in `hl.dispatch(<string>)`, which wants a
+*dispatcher* — so a config call has to go out as a process. The service runs one `hyprctl eval` per
+device and reads the answer back, because a spawn that succeeded is not a change that landed (the
+backlight learned that the expensive way).
+
+- **The device names are discovered, not written down.** They are per-machine:
+  `elan0712:00-04f3:30fd-touchpad` and `elan-touchscreen` here. `hyprctl devices -j` lists them, a
+  touchpad is a *mouse* to libinput told apart by its name ending in "touchpad", and the touchscreen
+  is whatever is in the `touch` array.
+- **Neither flag is persisted, deliberately.** Switching off the pointer you would use to switch it
+  back on is a real trap, so the escape hatches are stacked: `Super+Shift+T`, the island's keyboard
+  ring reaching the tile, and a shell restart — which leaves both devices at whatever the
+  compositor's own config says, i.e. enabled. A flag that survived a restart would turn a misclick
+  into a login problem.
+- **The effect cannot be verified from the shell.** `hyprctl devices` lists *known* devices, not
+  enabled ones, so the list is identical either way; the only confirmation that a disable took is
+  the pad going quiet under a hand. The service reports `lastError` from the eval, which is as far
+  as automated checking goes here.
+
 ### Backdrop
 
 `IslandDim` is a separate full-screen `PanelWindow` on `WlrLayer.Top`, mapped only while pinned,
