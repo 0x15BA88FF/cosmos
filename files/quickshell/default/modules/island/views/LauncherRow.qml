@@ -160,6 +160,58 @@ Rectangle {
                 }
             }
 
+            // A theme's own colour, filled, with its glyph on top.
+            //
+            // The colour *is* the description — a colour scheme is a thing you
+            // recognise by looking at it, which is the same argument that makes
+            // the wallpaper mode a grid of pictures and the emoji mode a grid of
+            // glyphs. The glyph stays because six circles of colour with names
+            // beside them would make the list harder to scan than one with a
+            // shape per row, and it is drawn in black or white against the
+            // swatch so it is legible on a near-white Light and a near-black
+            // Dark alike.
+            Rectangle {
+                id: swatch
+
+                anchors.centerIn: parent
+
+                readonly property string fill: String(root.item.swatch ?? "")
+                readonly property bool shown: swatch.fill !== ""
+
+                // Rec. 601 luma of the swatch, which decides whether the glyph
+                // on it is black or white: a near-white Light and a near-black
+                // Dark both have to be legible, and the only thing that can
+                // answer that is the colour itself. Read off this item's own
+                // `color`, which is a real colour with r/g/b in 0..1 — the
+                // `fill` string it came from has no components to weigh.
+                readonly property real luma: 0.299 * swatch.color.r
+                    + 0.587 * swatch.color.g + 0.114 * swatch.color.b
+
+                visible: swatch.shown
+                width: 22
+                height: 22
+                radius: width / 2
+                color: swatch.shown ? swatch.fill : "transparent"
+
+                // A hairline, so a swatch the colour of the panel still reads
+                // as a disc rather than as a hole
+                border.width: 1
+                border.color: Qt.alpha(Config.foregroundColor, 0.25)
+
+                Icon {
+                    anchors.centerIn: parent
+
+                    name: root.item.icon ?? ""
+                    size: 12
+
+                    // Opaque on purpose, like every other Icon in the shell —
+                    // see the note below on why a colour carrying alpha cannot
+                    // be handed to one.
+                    color: swatch.luma > 0.5
+                        ? Config.backgroundColor : Config.foregroundColor
+                }
+            }
+
             // The glyph fallback, and the mode list's own icons. Covers every
             // row that names an icon and has no artwork of its own: modes,
             // shell commands, calculator readouts, and windows whose class
@@ -175,7 +227,7 @@ Rectangle {
             // for this reason; measured, see the probe in the commit message.
             Icon {
                 anchors.centerIn: parent
-                visible: !artwork.active && !thumbnail.visible
+                visible: !artwork.active && !thumbnail.visible && !swatch.shown
                     && root.item.kind !== "emoji"
                     && String(root.item.icon ?? "") !== ""
                 name: root.item.icon ?? ""

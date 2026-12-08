@@ -459,9 +459,8 @@ Singleton {
         // The island's actions row is gone entirely, and so is the view it lived
         // on. What is still *drawn* from this tree is the second level of that
         // panel: the Power group behind the header's one button, the screenshot
-        // and recording options behind their Tools rows, the three power
-        // profiles and the three themes behind their tiles' chevrons, and the
-        // input group below.
+        // and recording options behind their Tools tiles, the three power
+        // profiles behind theirs, and the input group below.
 
         // The input devices, as one group behind one tile.
         //
@@ -548,55 +547,26 @@ Singleton {
             onTriggered: TogglesService.toggleAlwaysAwake()
         }
 
-        // The theme switcher. A submenu rather than the dark-mode toggle it
-        // replaces, because the choice is one of several and a boolean cannot
-        // grow a third option without becoming two booleans that can disagree.
+        // The theme, as one way *in* rather than a group of entries.
         //
-        // Picking one changes ThemeService and nothing else — see the note
-        // there. The actions are real, the theming is not, and that is why the
-        // entries are not dimmed: the choice genuinely is recorded.
+        // The three hardcoded nodes that were here are gone, and the reason is
+        // that there are six themes now and there will be more:
+        // `Config.themes` is the list a person edits, and a catalogue group
+        // restating three of them would be a second list to keep in step — the
+        // exact duplication the catalogue exists to remove.
         //
-        // The three carried `onRow: false` while nothing drew this group — the
-        // tile cycled them and the group was unreachable, so the flag was true
-        // of the panel rather than of the nodes. The Theme tile's chevron opens
-        // it now, so they draw.
+        // So this node opens the launcher's theme mode, which lists whatever
+        // Config has. It keeps the themes reachable from the actions mode and
+        // from `actions run theme`, and a keybind that wants one directly still
+        // has `ipc call theme set <id>`.
         IslandAction {
             actionId: "theme"
-            kind: "submenu"
-            icon: ThemeService.current !== null ? ThemeService.current.icon : "sun-moon"
+            icon: "palette"
             label: "Theme"
-            hint: "Light, dim or dark"
+            hint: "Pick a colour scheme"
             tooltip: "Theme: " + ThemeService.themeName
 
-            IslandAction {
-                actionId: "theme.light"
-                kind: "toggle"
-                icon: "sun"
-                label: "Light theme"
-                active: ThemeService.theme === "light"
-
-                onTriggered: ThemeService.setTheme("light")
-            }
-
-            IslandAction {
-                actionId: "theme.dim"
-                kind: "toggle"
-                icon: "sun-dim"
-                label: "Dim theme"
-                active: ThemeService.theme === "dim"
-
-                onTriggered: ThemeService.setTheme("dim")
-            }
-
-            IslandAction {
-                actionId: "theme.dark"
-                kind: "toggle"
-                icon: "moon"
-                label: "Dark theme"
-                active: ThemeService.theme === "dark"
-
-                onTriggered: ThemeService.setTheme("dark")
-            }
+            onTriggered: IslandService.openLauncher("theme", false)
         }
 
         // Tailscale. The tooltip carries the detail because "connected" on its

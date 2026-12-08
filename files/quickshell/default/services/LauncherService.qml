@@ -108,6 +108,18 @@ Singleton {
             ready: true
         },
         {
+            id: "theme",
+            name: "Theme",
+            // "'" because it is unshifted and the obvious letters are taken:
+            // "t" is not a prefix (the modes are punctuation, so typing a word
+            // stays a search), and ";" "," "." are the three grid-ish modes.
+            prefix: "'",
+            icon: "palette",
+            accent: Config.purpleColor,
+            hint: "Change the colour scheme",
+            ready: true
+        },
+        {
             id: "wallpaper",
             name: "Wallpaper",
             // "," because it is unshifted and sits beside "." and ";", with
@@ -272,6 +284,8 @@ Singleton {
             return root.matchClipboard(root.query);
         if (root.mode === "wallpaper")
             return root.matchWallpaper(root.query);
+        if (root.mode === "theme")
+            return root.matchTheme(root.query);
 
         // A registered mode with no implementation yet. Empty, and the view
         // says why — see LauncherView's empty state.
@@ -606,6 +620,30 @@ Singleton {
                 secondaryDestroys: true,
                 address: window.address,
                 appClass: window.appClass
+            }));
+    }
+
+    // The themes, as rows carrying their own swatch.
+    //
+    // The *current* one is marked rather than hidden or reordered: a list that
+    // moved the active theme to the top would move every other row every time
+    // you picked one, and a list that hid it would make "which am I wearing?"
+    // unanswerable from the one surface that lists them all.
+    function matchTheme(query) {
+        return ThemeService.match(query)
+            .map(theme => ({
+                kind: "theme",
+                id: theme.id,
+                label: theme.name,
+                sublabel: theme.id === ThemeService.theme
+                    ? "Current" : (theme.dark ? "Dark" : "Light"),
+                icon: theme.icon,
+                badge: "",
+                // Drawn as a filled circle in the row's icon slot — the colour
+                // *is* the description, so the row shows one rather than
+                // naming it. LauncherRow reads this and nothing else does.
+                swatch: theme.swatch !== undefined ? String(theme.swatch) : "",
+                themeId: theme.id
             }));
     }
 
@@ -945,6 +983,14 @@ Singleton {
         // Choosing is cheap and reversible, so it behaves like browsing.
         case "wallpaper":
             WallpaperService.select(item.url);
+            return;
+
+        // A theme stays open for exactly the same reason, and more so: the
+        // whole point of listing six colour schemes is trying them against
+        // each other, and the thing being judged is the surface the launcher is
+        // sitting on.
+        case "theme":
+            ThemeService.setTheme(item.themeId);
             return;
 
         case "clip":

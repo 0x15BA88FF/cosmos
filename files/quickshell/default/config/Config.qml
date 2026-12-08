@@ -874,6 +874,34 @@ Singleton {
   readonly property int notificationToastDuration: 5000
   readonly property int notificationLowToastDuration: 3000
 
+  // ---- the themes on offer ------------------------------------------------
+  //
+  // **The list a person edits to add a theme**, which is why it is here and not
+  // in ThemeService: the service owns *which* one is picked (a session fact),
+  // this owns what exists (a configuration fact). Adding a colour scheme is
+  // appending an entry; the launcher's theme mode lists whatever is in here and
+  // needs nothing changed.
+  //
+  // `dark` is what a palette would be selected by. `swatch` is the colour the
+  // launcher draws beside the name — a theme is a thing you recognise by
+  // looking at it, so the row shows one rather than describing it. Both are
+  // recorded now so the entries are more than labels.
+  //
+  // **Nothing applies these yet.** ThemeService is honest about being a stub,
+  // and this is the shape the stub is pointed at: when theming becomes real,
+  // each entry grows the palette it names and `Config`'s own colours below
+  // become reads of the active one. The entries and the launcher rows do not
+  // change when that happens, which is the whole reason for splitting it this
+  // way now.
+  readonly property var themes: [
+      { id: "dark",    name: "Dark",    icon: "moon",     dark: true,  swatch: "#18181b" },
+      { id: "dim",     name: "Dim",     icon: "sun-dim",  dark: true,  swatch: "#3f3f46" },
+      { id: "light",   name: "Light",   icon: "sun",      dark: false, swatch: "#fafafa" },
+      { id: "nord",    name: "Nord",    icon: "snowflake", dark: true, swatch: "#5e81ac" },
+      { id: "gruvbox", name: "Gruvbox", icon: "leaf",     dark: true,  swatch: "#d79921" },
+      { id: "rose",    name: "Rosé",    icon: "flower",   dark: true,  swatch: "#eb6f92" }
+  ]
+
   readonly property color backgroundColor: "#000"
   readonly property color foregroundColor: "#fff"
 
