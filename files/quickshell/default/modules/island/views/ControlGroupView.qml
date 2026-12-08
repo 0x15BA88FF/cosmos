@@ -13,7 +13,7 @@ import "../../../config"
 import "../../../services"
 
 // One group of actions, as a surface of its own: the control centre's second
-// level.
+// level — **the options and nothing else**.
 //
 // The Power group, the screenshot modes, a recording's options. These used to
 // be a row of 24px circles — in the island's own actions view, and then briefly
@@ -28,6 +28,17 @@ import "../../../services"
 // brings them back (see ControlView's two layers). The island already morphs
 // between surfaces that way — the launcher, an icon's menu, the notification
 // centre — and a group is simply the smallest of them.
+//
+// **No header and no descriptions**, and both are the same decision: a group is
+// entered from the control it belongs to, so it opens already explained. A
+// header naming the group would repeat the tile that was just pressed, and a
+// hint under each option would be the third telling of a context the surface
+// arrived with. What is left is the list you came for — which is also why the
+// rows start at the panel's top edge and the surface is exactly as tall as they
+// are.
+//
+// The catalogue still carries every `hint`: the launcher's actions mode lists
+// them, and there a row genuinely is read cold out of a search.
 //
 // It renders the catalogue and owns nothing. Which group is open is
 // `ControlService.group`; what a row does when clicked is
@@ -47,9 +58,6 @@ Item {
     readonly property var node: ActionsService.node(ControlService.group)
     readonly property var rows: ActionsService.groupNodes(ControlService.group)
 
-    readonly property string title: root.node !== null ? root.node.label : ""
-    readonly property string hint: root.node !== null ? root.node.hint : ""
-    readonly property string icon: root.node !== null ? root.node.icon : ""
 
     // What the keyboard ring will find in here. The rows are a Repeater over a
     // JS array, so opening a different group *destroys* one set of row items
@@ -60,107 +68,27 @@ Item {
 
     // ---- the surface's own height ----------------------------------------
     //
-    // A step function of state, like the panel's: the header, the rows it has,
-    // and the gaps between them. The pill eases to it through its own Behavior
-    // (R-C2), so this must never be read back off an animated child — see the
-    // note on ControlView.implicitHeight, which is the same rule and the
-    // reason DI-004 exists.
+    // A step function of state: the rows it has and the gaps between them, and
+    // nothing else now the header is gone. The pill eases to it through its own
+    // Behavior (R-C2), so this must never be read back off an animated child —
+    // see the note on ControlView.implicitHeight, which is the same rule and
+    // the reason DI-004 exists.
     readonly property real rowsHeight: root.rows.length === 0 ? 0
         : root.rows.length * Config.controlGroupRowHeight
           + (root.rows.length - 1) * Config.controlGroupRowSpacing
 
     implicitWidth: Config.controlWidth
-    implicitHeight: Config.controlGroupHeaderHeight
-        + Config.controlGroupHeaderGap + root.rowsHeight
+    implicitHeight: root.rowsHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
-
-    // ---- the header ------------------------------------------------------
-    //
-    // The group's own icon in a circle, then its name and the line the
-    // catalogue already writes for it ("Lock, suspend, reboot, shut down").
-    //
-    // The circle is the same size the rows use, so the header reads as the
-    // group its rows belong to. Not nested into the panel's corner the way the
-    // icon menu's indicator is — see the note in Config: that needs a 16px
-    // badge here, which cannot hold a legible glyph.
-    Item {
-        id: header
-
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-
-        height: Config.controlGroupHeaderHeight
-
-        Rectangle {
-            id: badge
-
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-
-            width: Config.controlGroupHeaderHeight
-            height: Config.controlGroupHeaderHeight
-            radius: width / 2
-            color: Qt.alpha(Config.foregroundColor, 0.12)
-
-            Loader {
-                anchors.centerIn: parent
-
-                // An Icon with an empty name resolves `icons/.svg` and logs the
-                // failed read whether or not it is visible, and this layer
-                // stays in the scene with no group open — so it is loaded
-                // rather than hidden. Same note as ControlSlider's icon.
-                active: root.icon !== ""
-
-                sourceComponent: Component {
-                    Icon {
-                        name: root.icon
-                        size: Config.controlGroupGlyphSize
-                        color: Config.foregroundColor
-                    }
-                }
-            }
-        }
-
-        Column {
-            anchors.left: badge.right
-            anchors.leftMargin: Config.controlGroupRowGap
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-
-            spacing: 0
-
-            Text {
-                width: parent.width
-
-                text: root.title
-                font.pixelSize: 13
-                color: Config.foregroundColor
-                elide: Text.ElideRight
-            }
-
-            Text {
-                width: parent.width
-
-                visible: root.hint !== ""
-                text: root.hint
-                font.pixelSize: 11
-                color: Qt.alpha(Config.foregroundColor, 0.5)
-                elide: Text.ElideRight
-                maximumLineCount: 1
-            }
-        }
-    }
 
     // ---- the rows --------------------------------------------------------
 
     Column {
         id: list
 
-        anchors.top: header.bottom
-        anchors.topMargin: Config.controlGroupHeaderGap
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
 
@@ -319,11 +247,21 @@ Item {
                     }
                 }
 
-                // The name, and the line the catalogue writes under it. Two
-                // lines when there is a hint and one centred line when there is
-                // not, so a group whose actions need no explaining does not
-                // draw a column of empty second lines.
-                Column {
+                // The name, and nothing else.
+                //
+                // The catalogue's `hint` is not drawn here. It is still the one
+                // place an action describes itself — the launcher's actions mode
+                // lists it, where a row is being read cold out of a search — but
+                // a group is entered *from the control it belongs to*, so by the
+                // time these rows are on screen the context has been established
+                // twice over. "Pick an area with slurp" under "Screenshot
+                // region", inside a group opened from a tile that already said
+                // Screenshot, is the third telling.
+                //
+                // One line centred in the row, rather than a two-line column
+                // with an empty second line, which is what this was when the
+                // hint was conditional.
+                Text {
                     anchors.left: icon.right
                     anchors.leftMargin: Config.controlGroupRowGap
                     anchors.right: value.left
@@ -331,27 +269,10 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
 
                     visible: !row.separator
-                    spacing: 1
-
-                    Text {
-                        width: parent.width
-
-                        text: row.node.label
-                        font.pixelSize: 12
-                        color: Config.foregroundColor
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        width: parent.width
-
-                        visible: row.node.hint !== ""
-                        text: row.node.hint
-                        font.pixelSize: 11
-                        color: Qt.alpha(Config.foregroundColor, 0.5)
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                    }
+                    text: row.node.label
+                    font.pixelSize: 12
+                    color: Config.foregroundColor
+                    elide: Text.ElideRight
                 }
 
                 // The trailing column: what the row is *set to*. A cycle shows
