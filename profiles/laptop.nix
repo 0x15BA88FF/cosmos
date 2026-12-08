@@ -41,4 +41,5 @@
   my.slack.users = lib.mkDefault config.my.accounts;
   my.zen-browser.users = lib.mkDefault config.my.accounts;
   my.zotero.users = lib.mkDefault config.my.accounts;
+  my.wps-office.users = lib.mkDefault config.my.accounts;
 }
