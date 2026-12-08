@@ -45,7 +45,7 @@ Item {
     property real stepPixels: Config.scrollStepPixels
 
     // Whether a sideways swipe counts. On for a surface that moves
-    // horizontally (the toggle grid pages sideways, and a two-finger
+    // horizontally (the control centre's pages run sideways, and a two-finger
     // horizontal swipe is the gesture that most looks like it should do
     // that); off for a vertical list, where a horizontal swipe means
     // nothing and must not move the selection.

@@ -30,10 +30,14 @@ Item {
 
     readonly property bool active: root.screen || root.audio
 
-    // Which glyph, and which group the click opens: the screen recording wins
-    // when both run, because it is the one whose output is expensive to lose.
+    // Which glyph: the screen recording wins when both run, because it is the
+    // one whose output is expensive to lose.
+    //
+    // It used to name a catalogue group as well, which the click opened. The
+    // click goes to the control centre's Tools page now — where both recordings
+    // have a row, each saying what it is doing — so there is nothing left for
+    // this indicator to choose between.
     readonly property string glyph: root.screen ? "video" : "mic"
-    readonly property string group: root.screen ? "capture.video" : "audio"
 
     // Takes no width while nothing is recording, so the default view's row
     // closes over it rather than holding a gap. Animated, so the indicator

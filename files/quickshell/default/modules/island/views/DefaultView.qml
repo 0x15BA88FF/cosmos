@@ -23,15 +23,13 @@ RowLayout {
         }
 
         // Only there while something is recording, and the one indicator in
-        // this row that comes and goes. It opens the control centre on the
-        // tiles that stop the recording, which is the same contract its
-        // neighbours have: a compact summary, and a click into the surface it
-        // summarises.
+        // this row that comes and goes. It opens the control centre's Tools
+        // page, where the row that stops the recording is — the same contract
+        // its neighbours have: a compact summary, and a click into the surface
+        // it summarises.
         CaptureIndicator {
-            id: captureIndicator
-
             Layout.alignment: Qt.AlignVCenter
-            onClicked: IslandService.openActions(captureIndicator.group)
+            onClicked: IslandService.openControlPage("tools")
         }
 
         MediaIndicator {

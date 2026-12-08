@@ -96,9 +96,15 @@ Singleton {
             if (name === "" || name.indexOf("skin tone") >= 0)
                 continue;
 
+            // The name is kept with its capitals for the launcher to print,
+            // and lowercased alongside it for search. Most CLDR names are
+            // lowercase, but the flags are proper nouns ("flag: Japan"), so
+            // searching the displayed name without folding case would make
+            // every country name unfindable.
             out.push({
                 emoji: glyph,
                 name: name,
+                searchName: name.toLowerCase(),
                 keywords: (group + " " + subgroup).replace(/-/g, " ")
             });
         }
@@ -106,44 +112,82 @@ Singleton {
         return out;
     }
 
+    // One query token against one entry. Lower is better; -1 is no match.
+    //
     // Name first, then the group/subgroup keywords, with whole-word and
     // prefix matches ahead of mid-word ones — so "cat" reaches the cat before
     // "multiplication" and "fire" the flame before "firecracker".
+    function scoreToken(entry, token) {
+        const name = entry.searchName;
+
+        if (name === token)
+            return 0;
+        if (name.startsWith(token))
+            return 1;
+        if (name.indexOf(" " + token) >= 0)
+            return 2;
+        if (name.indexOf(token) >= 0)
+            return 3;
+        if (entry.keywords.indexOf(token) >= 0)
+            return 4;
+
+        return -1;
+    }
+
+    // Every match, not a page's worth.
+    //
+    // This is the one mode whose whole data set is worth walking: a page of
+    // results that stops at an arbitrary cap is not a list you can browse,
+    // and because the launcher only instantiates the visible window, handing
+    // back all ~1,900 entries costs an array and nothing on screen. An empty
+    // query returns the lot, in Unicode's group order, so the grid scrolls
+    // through every category rather than the first 144.
+    //
+    // `limit <= 0` means no limit. Kept as a parameter because every other
+    // service in the launcher uses the same signature.
     function search(query, limit) {
-        const needle = String(query ?? "").toLowerCase().trim();
-        const max = limit ?? 24;
+        const needle = String(query ?? "").toLowerCase().trim()
+            .replace(/\s+/g, " ");
+
+        const all = root.entries.length;
+        const max = (limit === undefined || limit === null || limit <= 0)
+            ? all : limit;
         const out = [];
 
-        if (root.entries.length === 0)
+        if (all === 0)
             return out;
 
         if (needle === "") {
-            // No query: the head of the list, which Unicode orders by group,
-            // so it opens on the smileys rather than on nothing
-            for (let i = 0; i < Math.min(max, root.entries.length); i++)
+            // No query: everything, which Unicode orders by group, so it
+            // opens on the smileys rather than on nothing
+            for (let i = 0; i < Math.min(max, all); i++)
                 out.push(root.entries[i]);
             return out;
         }
 
+        // Every token has to match something — name or keyword — so "smiling
+        // face" narrows rather than looking for that exact phrase, and
+        // "flag japan" reaches the flag by its group and its name together.
+        const tokens = needle.split(" ");
+
         const scored = [];
-        for (let i = 0; i < root.entries.length; i++) {
+        for (let i = 0; i < all; i++) {
             const entry = root.entries[i];
-            const name = entry.name;
 
-            let score = -1;
-            if (name === needle)
-                score = 0;
-            else if (name.startsWith(needle))
-                score = 1;
-            else if (name.indexOf(" " + needle) >= 0)
-                score = 2;
-            else if (name.indexOf(needle) >= 0)
-                score = 3;
-            else if (entry.keywords.indexOf(needle) >= 0)
-                score = 4;
+            let total = 0;
+            let matched = true;
 
-            if (score >= 0)
-                scored.push({ entry: entry, score: score, at: i });
+            for (let t = 0; t < tokens.length; t++) {
+                const score = root.scoreToken(entry, tokens[t]);
+                if (score < 0) {
+                    matched = false;
+                    break;
+                }
+                total += score;
+            }
+
+            if (matched)
+                scored.push({ entry: entry, score: total, at: i });
         }
 
         // Stable: equal scores keep Unicode's own order

@@ -4,8 +4,14 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// One tile in the control centre's toggle grid: a round icon button, then the
-// control's name with a one-line status under it.
+// One setting on a control centre page: a round icon button, then the control's
+// name with a one-line status under it.
+//
+// **A tile is a setting, and that is the whole of what distinguishes it from the
+// rows on the Tools page.** A setting is something you come back to read and
+// leave set — which SSID, which profile, how warm the night light is, why
+// Tailscale cannot be clicked — and an action is something you ask for once. The
+// two have separate shapes and separate pages for exactly that reason.
 //
 // The tile carries a dim capsule surface of its own, and the whole row is the
 // click target rather than just the circle — a name and a status line that
@@ -58,11 +64,19 @@ Item {
     signal clicked()
     signal activated()
 
-    // The tile's second action, if it has one: the strip of options behind it
-    // (`hasMore`), or pausing what it started. Right click, and Shift+Enter
-    // from the keyboard — the same pair that opens a slider's device list, so
-    // "there is more behind this control" is one gesture everywhere in the
-    // panel.
+    // The tile's second action, if it has one: the level behind it (`hasMore`).
+    //
+    // Three ways in, and the first of them is new: **the chevron is a target**,
+    // not only a sign that a right click would do something. A right click
+    // anywhere on the tile still works — it is the gesture this panel already
+    // uses for "the settings belonging to this control", the same one that opens
+    // a slider's device list — and Shift+Enter is the keyboard's half of it.
+    //
+    // The chevron had to become clickable for the panel's vocabulary to mean
+    // anything. "A chevron means there is a level behind this" is only useful if
+    // pointing at one goes there; while the only route was a hidden right click,
+    // the mark was a riddle rather than an affordance, and two of this panel's
+    // controls had their whole second half behind it.
     signal rightClicked()
     signal options()
 
@@ -84,15 +98,19 @@ Item {
 
     implicitHeight: Config.controlTileHeight
 
-    // Whether there is a strip of options behind the tile. Draws a chevron at
-    // its trailing edge — the same glyph a menu row with a submenu wears, for
-    // the same reason — and turns it down while that strip is open, so the tile
-    // says both "there is more here" and "it is showing".
+    // Whether there is a level behind the tile. Draws a chevron at its trailing
+    // edge — the same glyph a menu row with a submenu wears, for the same reason
+    // — and turns it down while that level is open, so the tile says both "there
+    // is more here" and "it is showing".
+    //
+    // Three tiles declare it: the power profile and the theme, each of which the
+    // body cycles and the chevron names all three of, and Input devices, which
+    // has no action of its own and so opens its level from either half.
     property bool hasMore: false
 
-    // Whether this tile's options are the ones currently expanded under the
-    // grid. The tile holds its hover tint while they are, so the strip reads as
-    // belonging to it rather than floating under the whole grid.
+    // Whether this tile's level is the one the panel has open. The tile holds
+    // its hover tint while it is, so a group that has taken the whole surface
+    // still reads as having come from here when you return to the page.
     property bool expanded: false
 
     // Whether the tile can be acted on. False when the hardware is absent —
@@ -256,9 +274,9 @@ Item {
         }
     }
 
-    // Covers the whole tile, declared last so it is above both the circle and
-    // the text. Hover and press are brightness steps on the tile's own
-    // surface, like the launcher's and the menu's rows: the grid stays
+    // Covers the whole tile, declared after the circle and the text so it is
+    // above both. Hover and press are brightness steps on the tile's own
+    // surface, like the launcher's and the menu's rows: the page stays
     // monochrome and the step says which tile the click will land on.
     MouseArea {
         id: area
@@ -286,6 +304,35 @@ Item {
             else
                 root.clicked();
         }
+    }
+
+    // The chevron's own target, over the tile's.
+    //
+    // A square around the glyph rather than the full-height trailing column a
+    // tool row gets, and the difference is forced by the width: the chevron sits
+    // level with the *status* line rather than with the tile (see the note on it
+    // above — the label is the control's identity and must not elide for it), and
+    // a legible full-height column would take 30 of the ~80px a tile has for
+    // text, which "Power saver" does not survive.
+    //
+    // `controlTileChevronHit` square is the smallest comfortable target, and it
+    // is entirely inside the tile — so a near miss works the tile instead, which
+    // is the right failure: you were aiming at this control either way. Declared
+    // after the tile's own area so it is the one above where they overlap.
+    MouseArea {
+        anchors.centerIn: chevron
+
+        visible: root.hasMore && root.interactive
+        width: Config.controlTileChevronHit
+        height: Config.controlTileChevronHit
+
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+
+        // Straight to the tile's own signal, where the interactive test and
+        // `interact()` live, so the chevron, the right click and Shift+Enter all
+        // run one path
+        onClicked: root.rightClicked()
     }
 
     // The tile's own surface, behind everything. Declared after the MouseArea

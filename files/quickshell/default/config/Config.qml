@@ -501,22 +501,31 @@ Singleton {
   // The quick settings panel: a surface inside the island like the launcher
   // and an icon's menu, entered by clicking the connectivity indicator.
   //
-  // It is one vertical stack at a fixed content width: page dots and a power
-  // button in the header, then a 2-column grid of tiles four rows tall that
-  // pages sideways, then the brightness, volume and microphone sliders. Only
-  // the grid pages — the header and the sliders stay where they are.
+  // One vertical stack at a fixed content width, in three parts: a **tab rail**
+  // and the power button in the header, then **one page at a time** of the
+  // three the panel has (Connect, System, Tools), then the brightness, volume
+  // and microphone sliders. Only the middle part changes — the rail and the
+  // sliders are furniture, and the sliders in particular must never move under
+  // the cursor when the page does, which is the whole reason every page is
+  // exactly `controlPageHeight` tall.
   //
-  // The grid holds the shell's *actions* as well as its settings now: the
-  // island's actions view is gone and this panel is the only place either
-  // lives. A tile is the island's one control vocabulary — a circle, a name
-  // and a line saying what the thing is doing — and it suits "Screen
-  // recording · fullscreen, mic" exactly as well as it suits "Wi-Fi · eduroam",
-  // which is what made the merge worth doing rather than bolting a strip of
-  // bare circles onto the bottom of the panel.
+  // **Three kinds of control, three shapes, and the metrics here are what keep
+  // them apart.** A *setting* is a capsule tile — a circle, a name and a line
+  // saying what the thing is doing. A *level* is a full-width slider pill. An
+  // *action* is a full-width row: the same anatomy as a tile at the panel's
+  // whole width, because what an action has to say ("Fullscreen · 3s · mic")
+  // does not fit beside a 34px circle in half a panel. Anything with a level
+  // behind it wears a chevron, tile and row alike, and the chevron is a target
+  // rather than a decoration.
   //
-  // Each control carries its own dim surface (a capsule behind a tile, the
-  // track behind a slider), and nothing groups them — which is why there are
-  // no container metrics here. A box around the grid or around the sliders
+  // The page dots are gone with the grid that paged sideways under them. A dot
+  // can say "you are on the second of two" and nothing else, and the pages are
+  // now *categories* rather than overflow — so the indicator has to be able to
+  // name them, which is what the rail is.
+  //
+  // Each control carries its own dim surface (a capsule behind a tile or a row,
+  // the track behind a slider), and nothing groups them — which is why there
+  // are no container metrics here. A box around a page or around the sliders
   // would be a second outline inside the island's own.
 
   // Fixed, unlike the launcher's and the menu's bounds. Those grow with their
@@ -558,56 +567,94 @@ Singleton {
   readonly property int controlTileGlyphSize: 16
   readonly property int controlTileTextGap: 9
 
-  // The disclosure chevron on a tile that has a strip of options behind it.
-  // Smaller than the glyph in the circle: it is a hint about the tile, not a
-  // second icon competing with the one that says which control this is.
+  // The disclosure chevron on a tile that has a level behind it. Smaller than
+  // the glyph in the circle: it is a hint about the tile, not a second icon
+  // competing with the one that says which control this is.
   readonly property int controlTileChevronSize: 12
 
-  // How many rows of tiles are on screen at once. The grid scrolls past this
-  // rather than growing.
+  // What you have to hit to use it, because the chevron is a *target* now and
+  // not only a sign that a right click would do something.
   //
-  // Four rather than all of them, for the same reason the device list caps at
-  // six and the launcher at eight: the panel's height is reserved once in the
-  // island's window (DI-003), and a grid that grew with the number of settings
-  // would resize the layer surface every time one was added.
+  // A square around the glyph rather than the full-height trailing column a
+  // tool row gets, and that difference is forced by the width: a legible
+  // column would take 30 of the ~80px a tile has for text, and "Power saver"
+  // does not survive that. 24px is the smallest comfortable target, and it sits
+  // *inside* the tile — so a near miss works the tile instead, which is the
+  // right failure. You wanted this control either way.
+  readonly property int controlTileChevronHit: 24
+
+  // How many rows of tiles a settings page holds. **A page never scrolls past
+  // this — it is a bound on the category, not a window onto it.**
   //
-  // It was three until the actions moved in. Nineteen tiles over three rows is
-  // four pages with one tile on the last — the shape that made the keyboard
-  // and the scroll both feel like they had run out of grid — and over four it
-  // is three pages with the last two thirds full. Fewer pages is also simply
-  // less hunting: a page of a paged grid is a thing you have to go and look at.
+  // Four, for the same reason the device list caps at six and the launcher at
+  // eight: the panel's height is reserved once in the island's window
+  // (DI-003), and a page that grew with the number of settings would resize
+  // the layer surface every time one was added.
+  //
+  // Which makes this the number that decides when a category has to give
+  // something up to a level of its own. It already has, twice: the two input
+  // placeholders are one "Input devices" tile over a group holding both, and
+  // the power profile and the theme each keep one tile over the group that
+  // names their three choices. Eight slots per page is a budget, and spending
+  // it on a control nobody reaches for is what put nineteen tiles in this panel
+  // the first time.
   //
   // There is no matching column count, deliberately. Two columns is baked into
-  // ControlView's markup — each tile names its own `x`, because the tiles are
-  // hand-written one per service rather than built from a model — so a constant
-  // here would be a second place to say it and a place for the two to disagree.
-  // Two is also the only count that works: a tile is a circle, a name and a
-  // status line, and three across `controlWidth` would elide every status into
-  // nothing.
+  // ControlTileGrid's arithmetic — the tiles are hand-written one per service
+  // rather than built from a model — so a constant here would be a second place
+  // to say it and a place for the two to disagree. Two is also the only count
+  // that works: a tile is a circle, a name and a status line, and three across
+  // `controlWidth` would elide every status into nothing.
   readonly property int controlToggleRows: 4
 
-  // The header: page dots on the left, a power button on the right.
+  // The header: the tab rail on the left, the power button in the corner.
   //
-  // The button is smaller than the tile circles it sits above, deliberately.
-  // It is the one control in the panel that is not a setting, and the header
-  // is chrome rather than a row of controls — a button the full size of a tile
-  // circle read as a fifth toggle that had escaped the grid.
+  // Nothing else is in it any more. It held a run of six 28px action circles —
+  // screenshot, two recordings, the colour picker, dictation, the assistant —
+  // which is what this whole shape is a correction of: six unlabelled circles
+  // at a width where a tooltip was the only thing that could tell them apart,
+  // three of them with a second level behind a right click nothing advertised.
+  // They are rows on the Tools page now, and the header has room to say where
+  // you are instead.
+  //
+  // 28px is still the size, and still for the measured reason: a 24px circle
+  // holds no legible glyph at `controlHeaderGlyphSize`.
   readonly property int controlHeaderButtonSize: 28
   readonly property int controlHeaderGlyphSize: 14
 
   // The strip is as tall as the thing in it
   readonly property int controlHeaderHeight: controlHeaderButtonSize
 
-  // Between the header and the grid. The tile gap rather than the section gap:
-  // the header belongs to the settings half of the panel, it is simply the part
-  // of it that is not a setting.
+  // Between the header and the page under it. The tile gap rather than the
+  // section gap: the rail belongs to the page it names, it is simply the part
+  // of it that is not a control.
   readonly property int controlHeaderGap: controlTileGap
 
-  // The page indicator: one dot per grid, the current one solid. Small, because
-  // it is a position readout and not a control — the dots are not clickable,
-  // and anything this size that could be clicked would be a bad target.
-  readonly property int controlPageDotSize: 5
-  readonly property int controlPageDotSpacing: 5
+  // ---- the tab rail ------------------------------------------------------
+  //
+  // One segment per page, and **the selected segment carries the page's name
+  // while the others are bare glyphs**. That is the whole of the design: three
+  // icons alone would be a guess (which of a bolt and a gauge is the one with
+  // the screenshot behind it?), three icons with three labels is 210px of text
+  // in a 276px header, and a title over the panel would name the only thing it
+  // could be. Naming the one you are on costs the width of one word and answers
+  // both questions at once — where am I, and where else is there.
+  //
+  // A segment is a capsule as tall as the header, so the rail and the power
+  // button in the opposite corner are the same object at two widths. The
+  // selected one's width animates, which is safe here and nowhere near DI-004:
+  // the header's *height* is fixed, so a width that eases changes nothing the
+  // panel's own height is computed from.
+  readonly property int controlTabGap: 4
+  readonly property int controlTabLabelGap: 6
+  readonly property int controlTabLabelSize: 11
+
+  // The selected capsule's trailing padding, matched to the leading inset a
+  // glyph centred in a `controlHeaderButtonSize` circle already has — so the
+  // word sits the same distance from the capsule's end as the glyph does from
+  // its start.
+  readonly property int controlTabLabelPad:
+      (controlHeaderButtonSize - controlHeaderGlyphSize) / 2
 
   // A slider is a bare pill. No label and no readout: the icon says which
   // slider it is and the fill says where it is, and a percentage next to a
@@ -662,20 +709,6 @@ Singleton {
       controlMenuGap + controlMenuMaxRows * controlMenuRowHeight
       + (controlMenuMaxRows - 1) * controlMenuRowSpacing
 
-  // The power actions, expanded under the header inside the panel.
-  //
-  // It is the catalogue's own Power group drawn by the same ActionRow the
-  // actions view uses, so the row is one 24px circle tall — which is where
-  // `controlPowerRowHeight` comes from rather than being chosen.
-  readonly property int controlPowerRowHeight: 24
-  readonly property int controlPowerGap: controlTileGap
-
-  // What the section contributes while open: the row plus the gap above it,
-  // the same shape ControlDeviceList.openHeight has and for the same reason —
-  // a collapsed section must contribute exactly zero.
-  readonly property int controlPowerOpenHeight:
-      controlPowerGap + controlPowerRowHeight
-
   // How far the panel's two levels slide past each other as they cross-fade.
   //
   // Small on purpose: it is a hint about direction, not a journey. The island's
@@ -696,6 +729,44 @@ Singleton {
   // height. The metrics deliberately echo the icon menu's (a 10-12px corner, an
   // 8px inset, a circle for the glyph): both are lists of things to click
   // inside the island, and there is no reason for them to be two shapes.
+  // ---- an action as a row ------------------------------------------------
+  //
+  // The Tools page: a screenshot, the two recordings, the colour picker,
+  // dictation and the assistant, one row each. They were a run of 28px circles
+  // in the header, and the row is the correction — what an action has to say is
+  // "Fullscreen · 3s · mic", "Recording", "Not answering yet", and a circle can
+  // say that a glyph is lit.
+  //
+  // Six of them is what fixes the height: six rows have to come to about the
+  // four rows of tiles a settings page is, so one page box can hold either (see
+  // controlPageHeight). 36px is the tallest that works and the shortest that
+  // holds two lines of text with room to breathe — the group rows are 40, and
+  // this is the same anatomy at the same width, so landing close to them is
+  // the point rather than a coincidence.
+  readonly property int controlToolRows: 6
+  readonly property int controlToolRowHeight: 36
+  readonly property int controlToolRowSpacing: 2
+
+  // A capsule, like a tile, with the glyph's circle nested concentrically into
+  // the rounded end: the inset plus half the circle is exactly half the row,
+  // which *is* the capsule's radius. Derived for the reason
+  // `controlTileInset` is — changing the height or the circle alone would break
+  // the concentricity silently, and this way the number that has to follow
+  // does.
+  readonly property int controlToolIconSize: 26
+  readonly property int controlToolGlyphSize: 14
+  readonly property int controlToolRowInset:
+      (controlToolRowHeight - controlToolIconSize) / 2
+  readonly property int controlToolRowGap: 9
+  readonly property int controlToolChevronSize: 13
+
+  // The chevron's own column at the trailing end of a row, which — unlike a
+  // tile's — is a full-height target: a row has the panel's whole width, so
+  // taking 30px off the text column still leaves 190 for a name and a status
+  // line. That is the one difference between the two shapes, and it is why a
+  // tile's chevron is a square around the glyph and this one is a column.
+  readonly property int controlToolChevronZone: 30
+
   readonly property int controlGroupRowHeight: 40
   readonly property int controlGroupRowSpacing: 2
   readonly property int controlGroupRowRadius: 12
@@ -731,22 +802,44 @@ Singleton {
       + controlGroupHeaderHeight + controlGroupHeaderGap
       + 8 * controlGroupRowHeight + 7 * controlGroupRowSpacing
 
-  // The grid's own height: three rows, whatever the tile count. Fixed rather
-  // than derived from how many toggles there are, which is the point of
-  // scrolling it — adding a setting must not change the panel's shape.
-  readonly property int controlTogglesHeight:
+  // ---- one page's height ------------------------------------------------
+  //
+  // **Every page in this panel is exactly `controlPageHeight` tall**, and that
+  // is the panel's one hard rule — the same rule the clock panel has, for a
+  // sharper reason: the sliders sit *under* the pager, so a page shorter than
+  // its neighbour would move the volume slider under the cursor every time the
+  // rail was clicked. The pill morphs on the way in and on the way out, and not
+  // once in between.
+  //
+  // So it is the taller of what the two page shapes need, and the shorter kind
+  // is laid out to fit: four rows of tiles comes to 216, six rows of actions to
+  // 226, and a settings page simply ends ten pixels above where a Tools page
+  // does. Written as a max rather than as the number it works out to, so adding
+  // a tool row or a tile row cannot silently crop one of them.
+  readonly property int controlTilesHeight:
       controlTileHeight * controlToggleRows
       + controlTileGap * (controlToggleRows - 1)
 
-  // The tallest the panel can ever get: the header, the power row open, a full
-  // grid, all three sliders, and a device list open under one of them.
-  // Reserved in the island's window height for the same reason the launcher's
-  // and the menu's maximums are — opening a section changes the height, and a
-  // reservation that tracked the live one would resize the Wayland surface in
-  // the middle of the morph (DI-003).
+  readonly property int controlToolsHeight:
+      controlToolRowHeight * controlToolRows
+      + controlToolRowSpacing * (controlToolRows - 1)
+
+  readonly property int controlPageHeight:
+      Math.max(controlTilesHeight, controlToolsHeight)
+
+  // Between one page and the next in the strip. The pages are laid end to end
+  // with a gap, so the one waiting off the right edge cannot show a sliver of
+  // its first column while the strip is mid-slide.
+  readonly property int controlPageGap: controlTileGap
+
+  // The tallest the panel can ever get: the header, a page, all three sliders,
+  // and a device list open under one of them. Reserved in the island's window
+  // height for the same reason the launcher's and the menu's maximums are —
+  // opening a list changes the height, and a reservation that tracked the live
+  // one would resize the Wayland surface in the middle of the morph (DI-003).
   readonly property int controlContentMaxHeight:
       controlHeaderHeight + controlHeaderGap
-      + controlTogglesHeight
+      + controlPageHeight
       + controlSectionGap
       + controlSliderHeight * 3 + controlSliderSpacing * 2
       + controlMenuMaxHeight

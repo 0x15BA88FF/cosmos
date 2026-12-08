@@ -115,6 +115,20 @@ Singleton {
     // showing.
     property bool clockOpen: false
 
+    // The assistant owns the pill while it is open.
+    //
+    // Entered from the control centre's header, which is the one way in: the
+    // assistant is a thing you *ask for*, so it sits with the actions rather
+    // than behind a readout the way the control centre and the clock panel do.
+    //
+    // It has no service of its own, because there is nothing inside it to own
+    // yet — no session, no history, no backend. The view says so for itself,
+    // and that is the honest state of it: this flag exists so the surface is
+    // reachable, keeps the pill while it is up and leaves through the island's
+    // own back gesture like every other surface, rather than being special
+    // once something does answer.
+    property bool agentOpen: false
+
     // The omni launcher owns the pill while it is open: the island morphs into
     // it and back. Like statusOpen it is not a cycle view — it is entered
     // deliberately (Super tap, Super+Space, the launcher button) and never
@@ -148,7 +162,7 @@ Singleton {
     readonly property bool morphOpen:
         root.launcherOpen || root.statusOpen || root.mediaExpanded
         || root.menuOpen || root.controlOpen || root.clockOpen
-        || NotificationService.panelOpen
+        || root.agentOpen || NotificationService.panelOpen
 
     // Speech-to-text sessions: while heldOpen is true the island stays
     // open on the speech view without cursor or input until the session
@@ -209,6 +223,13 @@ Singleton {
         // open and the order has to be written down somewhere.
         if (root.clockOpen)
             return "clock";
+        // The assistant is in here for the reason the panels are, and will be
+        // more so once it answers: a surface being typed at or read must not be
+        // taken away by an arriving notification. It ranks below the clock panel
+        // only because no two of these can be open at once and the order has to
+        // be written down somewhere.
+        if (root.agentOpen)
+            return "agent";
         if (peeked !== "")
             return peeked;
         if (root.statusOpen)
@@ -355,6 +376,7 @@ Singleton {
         menuPath = [];
         statusOpen = false;
         clockOpen = false;
+        agentOpen = false;
         // The panels' own state goes with them — including the control
         // centre's pending device-pick close, which would otherwise fire into
         // the next open
@@ -403,6 +425,15 @@ Singleton {
             root.show();
         root.statusOpen = true;
         root.interact();
+    }
+
+    // Keybind: the status view opens, and the same key closes it again by
+    // taking the island off screen rather than dropping back to a cycle view.
+    function toggleStatus() {
+        if (root.statusOpen)
+            root.hide();
+        else
+            root.openStatus();
     }
 
     // ---- the control centre ---------------------------------------------
@@ -476,6 +507,25 @@ Singleton {
             root.closeControl();
         else
             root.openControl();
+    }
+
+    // Open the control centre on one of its three pages.
+    //
+    // `openControl()` resets the panel to Connect, which is where a fresh visit
+    // belongs — so the page is set after it rather than instead of it, and this
+    // adds nothing to what opening the panel means.
+    //
+    // It exists for the capture indicator in the default view. That used to
+    // open the recording's *group* (`openActions("capture.video")`), which was
+    // wrong in a way worth recording: a group is the panel's second level and
+    // it replaces the first, so clicking "something is recording" took you to a
+    // surface listing the recording's area, timer and microphone — with the
+    // control that stops it slid out of the frame behind. Landing on the Tools
+    // page puts the stop under the cursor instead, red and saying what it is
+    // recording, which is what the indicator was pointing at.
+    function openControlPage(name) {
+        root.openControl();
+        ControlService.showPage(String(name ?? ""));
     }
 
     // ---- icon menus (tray items and pinned applications) ----------------
@@ -627,6 +677,66 @@ Singleton {
             root.closeClock();
         else
             root.openClock();
+    }
+
+    // ---- the assistant ---------------------------------------------------
+    //
+    // The same three functions every other surface has, following the clock
+    // panel's shape exactly — commit before setting the flag, let go of
+    // whatever held the pill, and leave through spawnSurface.
+    //
+    // It is reached from the control centre's header, so in practice the
+    // control centre is what the island was already showing and `closeAgent`
+    // lands back on the cycle view behind it rather than closing the island.
+    // The spawnSurface branch is still here because a keybind or
+    // `island openAgent` can make this the surface the island was spawned
+    // into, and then there is nothing behind it (see spawnSurface).
+    //
+    // Committed rather than merely shown, like the two panels: once there is
+    // something to ask, this is a surface that gets typed into, and an
+    // uncommitted island neither holds the keyboard nor stops its own idle
+    // countdown.
+    function openAgent() {
+        root.claimSpawn("agent");
+
+        // Commit first: it may call show(), and show() clears a stale
+        // agentOpen through applyPendingReset(). Setting the flag before that
+        // would clear the open we are in the middle of performing — the same
+        // ordering openControl() and openClock() need.
+        root.commit(false);
+
+        // One surface owns the pill. The assistant is taking it, so anything
+        // else holding it has to let go.
+        root.mediaExpanded = false;
+        root.statusOpen = false;
+        root.launcherOpen = false;
+        root.controlOpen = false;
+        root.clockOpen = false;
+        root.closeMenu();
+        NotificationService.closePanel();
+
+        root.agentOpen = true;
+        root.interact();
+    }
+
+    function closeAgent() {
+        if (!root.agentOpen)
+            return;
+
+        if (root.spawnSurface === "agent") {
+            root.hide();
+            return;
+        }
+
+        root.agentOpen = false;
+        root.interact();
+    }
+
+    function toggleAgent() {
+        if (root.agentOpen)
+            root.closeAgent();
+        else
+            root.openAgent();
     }
 
     // ---- the omni launcher ----------------------------------------------
@@ -966,6 +1076,19 @@ Singleton {
             return true;
         }
 
+        // The assistant is one level with nothing inside it, which is the whole
+        // of what back means here today. A conversation to step out of is the
+        // first thing that would change this, and it would change it here
+        // rather than anywhere else.
+        if (root.agentOpen) {
+            if (root.spawnSurface === "agent")
+                return false;
+
+            root.agentOpen = false;
+            root.interact();
+            return true;
+        }
+
         // A menu's own levels come before the icon row it sits on: each
         // submenu is a step, and the step out of the root menu lands on the
         // row the icon was clicked in rather than skipping it.
@@ -977,11 +1100,11 @@ Singleton {
             return true;
         }
 
-        if (root.trayOpen) {
-            root.trayOpen = false;
-            root.interact();
-            return true;
-        }
+        // The tray row is deliberately *not* a level: it is a swap inside the
+        // applications view, not a surface on top of it, so back steps past it
+        // to whatever is behind that view. Its chevron is the only way in and
+        // the only way out, which keeps leaving the tray one gesture rather
+        // than two that can disagree about where it goes.
 
         // A speech session holds the island on its own view; back ends the
         // session and lets the island return to whatever it was showing

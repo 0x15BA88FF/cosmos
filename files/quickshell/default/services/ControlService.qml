@@ -14,11 +14,11 @@ import QtQuick
 //
 // Three pieces of session state: which slider has its device list expanded,
 // which group of actions the panel has opened as its second level, and which
-// page the grid is on. Each lives in a service rather than in the view because
-// the rules about them are rules about *the panel* — "only one of these may be
-// open" is not a property of either slider, and a flag per control would let
-// two of them disagree, with the invariant re-asserted by whichever one changed
-// last.
+// of the panel's three pages is showing. Each lives in a service rather than in
+// the view because the rules about them are rules about *the panel* — "only one
+// of these may be open" is not a property of either slider, and a flag per
+// control would let two of them disagree, with the invariant re-asserted by
+// whichever one changed last.
 Singleton {
     id: root
 
@@ -56,10 +56,11 @@ Singleton {
     // ---- the group of actions the panel has opened ------------------------
     //
     // The catalogue node whose actions the panel is showing *instead of* its
-    // grid and sliders, "" for none: `power` from the header button,
-    // `capture.screenshot` from the Screenshot tile, `capture.video` from the
-    // Screen recording one. ControlGroupView draws it; the panel's two levels
-    // cross-fade between it and the first (see ControlView.detailOpen).
+    // page and sliders, "" for none: `power` from the header button,
+    // `capture.screenshot` and `capture.video` from their Tools rows'
+    // chevrons, `performance`, `theme` and `input` from their tiles'.
+    // ControlGroupView draws it; the panel's two levels cross-fade between it
+    // and the first (see ControlView.detailOpen).
     //
     // A second property rather than a fourth value of `menu` because they are
     // different *kinds* of thing — a device list is an expansion inside the
@@ -97,38 +98,64 @@ Singleton {
         root.group = "";
     }
 
-    // ---- the toggle grid's page -----------------------------------------
+    // ---- which page the panel is showing --------------------------------
     //
-    // Which page of tiles the grid is showing. Session state, here for the
-    // same reason the open device list is: a view can be unloaded and a
-    // session must not be (DI-016), so paging to the Tailscale tile and then
-    // opening a device list must not put the grid back at the top.
+    // The three pages, in order, and which one is up.
     //
-    // A *page* rather than a row offset, and that is what makes paging exact.
-    // Scrolling moves a whole grid at a time, so the thing being tracked is
-    // which grid — and with a tile count that is not a multiple of the row
-    // count, a row offset cannot express that: the last page is clamped short,
-    // and two different pages would then round to the same row. Keeping the
-    // page and deriving the row (ControlView.toggleLine) means the position
-    // indicator and the scroll agree by construction.
-    property int togglePage: 0
+    // **These are categories, not overflow**, and that is the difference
+    // between this and the paged grid it replaces. That grid was fourteen
+    // tiles cut into two anonymous screenfuls by nothing but how many fitted,
+    // with a row of dots saying which half you had landed on; a setting you
+    // wanted was behind a scroll you had to take on faith. A named page is
+    // something you aim at — which is also what lets the rail be an indicator
+    // *and* a control, where a 5px dot could only ever be the former.
+    //
+    // Named here rather than numbered in the view for the reason
+    // ClockPanelService.pages is: the rail counts these, the pager lays them
+    // out, and the IPC addresses them, so adding a page is appending a name
+    // here and a component to ControlView. The names are also what the IPC and
+    // `control state` speak, so a script says `control view tools` rather than
+    // counting pages.
+    readonly property var pages: ["connect", "system", "tools"]
 
-    // Page by `delta` grids, clamped to what the grid can show. The bound is
-    // passed in rather than held here because only the view knows how many
-    // tiles it drew — they are hand-written, one per service, not a model this
-    // could count. Position here, extent there, and neither holds a copy of
-    // the other's fact.
-    function scrollToggles(delta: int, maxPage: int): void {
-        root.setTogglePage(root.togglePage + delta, maxPage);
+    // Session state, here for the same reason the open device list is: a view
+    // can be unloaded and a session must not be (DI-016), so opening the Tools
+    // page and then opening a device list must not put the panel back on
+    // Connect.
+    property int page: 0
+
+    readonly property int pageCount: root.pages.length
+    readonly property int lastPage: root.pageCount - 1
+    readonly property string pageName: root.pages[root.page] ?? "connect"
+
+    function setPage(index: int): void {
+        root.page = Math.max(0, Math.min(index, root.lastPage));
     }
 
-    // Page to an exact grid, clamped the same way. This is the keyboard's
-    // route in: the ring walks every tile the grid has and the page follows
-    // whichever one it reaches, so a setting two pages along is reachable
-    // without the pointer (see ControlView.keyboardReveal).
-    function setTogglePage(page: int, maxPage: int): void {
-        const limit = Math.max(0, maxPage);
-        root.togglePage = Math.max(0, Math.min(page, limit));
+    function pageIndex(name: string): int {
+        return root.pages.indexOf(String(name ?? ""));
+    }
+
+    function showPage(name: string): void {
+        const at = root.pageIndex(name);
+        if (at >= 0)
+            root.setPage(at);
+    }
+
+    // One step, clamped rather than wrapped — the clock panel's reasoning
+    // exactly: the rail says "you are here in a short line", and a line has
+    // ends. The island's *view* cycle wraps because it is a cycle and says so.
+    //
+    // No `maxPage` argument, unlike the paged grid's own scroll: that one had to
+    // be told the bound because only the view knew how many tiles it had drawn.
+    // The pages are named here, so the bound is here too.
+    function cyclePage(delta: int): bool {
+        const next = Math.max(0, Math.min(root.page + delta, root.lastPage));
+        if (next === root.page)
+            return false;
+
+        root.page = next;
+        return true;
     }
 
     // ---- picking a device ------------------------------------------------
@@ -159,14 +186,18 @@ Singleton {
         pickClose.restart();
     }
 
-    // Leaving the control center takes the list and the grid's position with
-    // it. The timer has to go too: a pick 180ms before the panel closed would
-    // otherwise fire into the next time it opens and close a list the user had
-    // just asked for.
-    // next time it opens and close a list the user had just asked for.
+    // Leaving the control center takes the list and the page with it. The timer
+    // has to go too: a pick 180ms before the panel closed would otherwise fire
+    // into the next time it opens and close a list the user had just asked for.
+    //
+    // Back to Connect rather than to wherever it was left, and that is a
+    // deliberate difference from the clock panel — which lands on whatever is
+    // *running*. Nothing in this panel runs: it is a place you go to change one
+    // thing, and the radios are what it is opened for far more often than the
+    // rest, so the page a fresh visit starts on is the one with them on it.
     function reset(): void {
         pickClose.stop();
-        root.togglePage = 0;
+        root.page = 0;
         root.closeInline();
     }
 
@@ -195,21 +226,34 @@ Singleton {
         // The power actions are a group like any other now:
         //   quickshell ipc call control group power
 
-        // quickshell ipc call control scrollToggles 1 2
-        function scrollToggles(delta: int, maxPage: int): void {
-            root.scrollToggles(delta, maxPage);
+        // quickshell ipc call control page 2
+        function page(index: int): void { root.setPage(index); }
+
+        // Open the panel *and* land on a page, which is what a script driving
+        // this from outside almost always wants — the capture indicator's own
+        // route in. `view` below only moves a panel that is already up.
+        //
+        //   quickshell ipc call control openPage tools
+        function openPage(name: string): void {
+            IslandService.openControlPage(String(name));
         }
 
-        // quickshell ipc call control page 2 2
-        function page(index: int, maxPage: int): void {
-            root.setTogglePage(index, maxPage);
-        }
+        // Named "view" and not "show", for the reason the clock panel's is: the
+        // CLI has its own `ipc show` subcommand and would reject
+        // `ipc call control show tools` before it ever reached the shell.
+        //
+        //   quickshell ipc call control view tools
+        function view(name: string): void { root.showPage(String(name)); }
+        function next(): bool { return root.cyclePage(1); }
+        function previous(): bool { return root.cyclePage(-1); }
 
         function state(): string {
             return JSON.stringify({
                 menu: root.menu,
                 group: root.group,
-                togglePage: root.togglePage
+                page: root.page,
+                pageName: root.pageName,
+                pages: root.pages
             });
         }
 

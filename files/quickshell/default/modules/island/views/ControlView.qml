@@ -1,64 +1,80 @@
-// The page-dot Repeater's delegate reads `root` from this file. Bound makes
-// that capture explicit and checked at compile time rather than resolved
-// through the creation context at runtime, which is the mechanism behind the
-// standing delegate warnings elsewhere (DI-021). It is the file's only nested
-// component, and it declares its `index` required.
-pragma ComponentBehavior: Bound
-
 import QtQuick
 
 import "../../common"
 import "../../../config"
 import "../../../services"
 
-// The control centre: quick settings as a surface inside the island.
+// The control centre: quick settings and the shell's actions as a surface
+// inside the island.
 //
 // An overlay view like the launcher and an icon's menu — out of the scroll
 // cycle, entered deliberately (clicking the connectivity indicator), left
 // through the island's back gesture — and panel-shaped while it is up.
 //
-// One vertical stack at a fixed content width: a power button in the corner,
-// then a 2-column grid of tiles four rows tall that pages sideways, then the
-// brightness, volume and microphone sliders.
+// **Three parts, and only the middle one changes**: a header carrying the tab
+// rail and the power button, then one of three pages, then the brightness,
+// volume and microphone sliders. The rail and the sliders are furniture. The
+// sliders in particular must never move under the cursor when the page does,
+// which is why **every page is exactly `Config.controlPageHeight` tall** — the
+// panel's one hard rule, the same one the clock panel has and for a sharper
+// reason.
 //
-// **This is the only place the shell's quick settings and its actions live.**
-// Both used to be rows of bare circles — the toggles here, the actions in a
-// cycle view of their own two scrolls away — and a circle can say a glyph is
-// lit and nothing else. A tile says what the control is called and what it is
-// doing: which SSID, which power profile, how warm the night light is, why
-// Tailscale cannot be clicked, which mode a recording will use, whether one is
-// running. That is the whole argument for the grid, and it holds for an action
-// exactly as well as for a setting — which is why the actions view is gone
-// rather than moved.
+// This file is the pager and the furniture. Each page is its own component and
+// owns its own layout and its own status lines; the second level — one group of
+// actions — is ControlGroupView.
 //
-// An action with options behind it — the screenshot modes, a recording's mode,
-// timer and microphone, an audio recording's pause — wears a chevron and
-// expands them as a strip under the grid (see groupStrip). Nothing in this file
-// names a command: a tile calls the service that owns the state, or runs the
-// catalogue node by id. The catalogue is still the one place an action is
-// described, and still feeds the launcher's actions mode and the `actions` IPC
-// unchanged.
+// ---- what the panel is divided by, and why it changed twice ----------------
 //
-// Only the grid pages. The header and the sliders stay where they are, which
-// is why the wheel handler is scoped to the grid's own bounds — a wheel over
-// the panel would otherwise have to choose between paging settings and
-// moving a level.
+// **A page is a category of control, not a screenful of overflow.** Connect is
+// what this machine talks to the outside with; System is what it does to
+// itself; Tools is what you ask it to do. The rail names the one you are on, so
+// a page is something you *aim at*.
 //
-// Each control carries its own dim surface — a capsule behind a tile, the
-// track behind a slider — and nothing groups them. There is no card around the
-// grid and none around the sliders: a box around a set of controls that already
-// have shapes of their own would be a second outline inside the island's, and
-// the stack's spacing already says which controls belong together.
+// It took two attempts to get here and both are worth keeping written down,
+// because each was right about something.
+//
+// The first put everything in one 2-column grid: nineteen tiles over three
+// pages with a row of dots under them. A tile was the right shape for a setting
+// — it says what the control is called *and what it is doing*, which a bare
+// circle cannot — and the wrong one for an action: the five things reached for
+// most often (a screenshot, the two recordings, the colour picker, dictation)
+// sat on pages two and three, a scroll away from a panel that had just opened,
+// and the dots could only say "second of three" about pages that differed by
+// nothing but what had fitted.
+//
+// The second moved the actions into the header as six 28px circles. Always in
+// the same place and never paged away, which fixed the hunting — and replaced it
+// with a worse problem: a circle can say a glyph is lit and nothing else. Six
+// indistinct monochrome discs whose only readout was a tooltip you had to go and
+// hover; three of them with a second level hidden behind a right click nothing
+// advertised; one a start/stop, one a way to another surface entirely. Four
+// kinds of control wearing one shape, in the one strip of the panel with no room
+// to explain itself.
+//
+// So: **three kinds of control, three shapes.** A *setting* is a capsule tile
+// (ControlToggle) on one of the two settings pages. A *level* is a full-width
+// slider, always on screen. An *action* is a full-width row (ControlToolRow) on
+// the Tools page, where it has 190px for a name and a status instead of 28px of
+// circle. And **anything with a level behind it wears a chevron, which is a
+// target** — on a tile, a square around the glyph; on a row, its own column
+// behind a hairline when the body does something different.
+//
+// Power is the one action that stayed in the header. It is pinned to the corner
+// it has always been in, tinted in the danger accent, and opens the catalogue's
+// own Power group as the second level: it is the only control here that can end
+// the session, and it is reached for from every page.
+//
+// ---- state ----------------------------------------------------------------
 //
 // This view renders service state and owns none of it. The radios are
-// NetworkService's and BluetoothService's, airplane mode is RadioService's,
-// the audio levels and devices are VolumeService's and AudioDevicesService's,
-// brightness is BacklightService's, and which device list is expanded is
+// NetworkService's and BluetoothService's, the audio levels and devices are
+// VolumeService's and AudioDevicesService's, brightness is BacklightService's,
+// and which page, which device list and which group are open is
 // ControlService's. Every gesture here calls out to one of them, which is what
-// makes the system the single source of truth: a keybind or another
-// application moving a level moves this panel, because there is no local copy
-// for the two to disagree about (and see DI-016 — a view can be unloaded, a
-// session must not be).
+// makes the system the single source of truth: a keybind or another application
+// moving a level moves this panel, because there is no local copy for the two
+// to disagree about (and see DI-016 — a view can be unloaded, a session must
+// not be).
 Item {
     id: root
 
@@ -68,17 +84,16 @@ Item {
 
     // ---- hardware presence ----------------------------------------------
     //
-    // Missing hardware hides its control rather than disabling it. A greyed
+    // Missing hardware hides its *slider* rather than disabling it. A greyed
     // row still says "this machine can do this, but not now", which is a
     // different and wrong message on a desktop with no backlight or no
     // microphone — and a dead control the user can aim at is worse than one
     // that was never offered.
     //
-    // The toggles are the exception: Wi-Fi and Bluetooth hold the grid's
-    // shape, so they stay in place while absent and read "No adapter". A 2x2
-    // grid that reflowed to 2x1 because Bluetooth is missing would move the
-    // sliders underneath it, and the grid is also the clearest place to *say*
-    // that a radio is absent.
+    // The tiles are the exception, and that exception lives on the pages that
+    // draw them: Wi-Fi and Bluetooth hold their page's shape and read "No
+    // adapter" instead of vanishing, because a page that reflowed around a
+    // missing adapter would move every tile after it.
     readonly property bool hasBacklight: BacklightService.ready
 
     // "Is there an audio control to show?" and "can its level be driven right
@@ -103,316 +118,51 @@ Item {
     readonly property bool hasInput:
         root.sourceLive || AudioDevicesService.inputs.length > 0
 
-    readonly property bool wifiPresent: NetworkService.wifiPresent
-    readonly property bool bluetoothPresent: BluetoothService.adapterPresent
+    // ---- the pages -------------------------------------------------------
+    //
+    // Which one is showing, and how far along the strip that is.
+    //
+    // The page count comes from ControlService, which names them; the stride is
+    // a page width plus a gap, so the page waiting off the right edge cannot
+    // show a sliver of its first column while the strip is mid-slide.
+    readonly property int page: ControlService.page
+    readonly property int pageCount: ControlService.pageCount
+
+    readonly property real pageStride: root.width + Config.controlPageGap
+
+    // Where the strip currently sits. The island watches this to keep the
+    // selection ring mapped to its control while the page slides underneath it:
+    // mapToItem() is not reactive, so a target that moves needs something to
+    // tell the ring to re-read it (see IslandModule.layoutTick).
+    readonly property real pageOffset: strip.x
 
     // ---- the panel's own height -----------------------------------------
     //
-    // Computed from state, deliberately, rather than read back off the
-    // Column below — and this is the one thing in this file to understand
-    // before changing it.
+    // Computed from state, deliberately, rather than read back off the Column
+    // below — and this is the one thing in this file to understand before
+    // changing it.
     //
-    // `implicitHeight` is the pill's layout input: it reaches the panel
-    // through the slot's `contentHeight` and the pill eases to it over
-    // `durationStandard` through its own unconditional `Behavior on height`.
-    // So it must be a *step* function of state. Reading it back off the
-    // Column would make it a function of the device list's animated height,
-    // which is the shape of DI-004 (a layout input derived from an animated
-    // value) and the pill's Behavior would then be chasing a moving target:
-    // the morph would take half again as long and stand still at one end of
-    // it. Animating `implicitHeight` directly is DI-020, the same mistake
-    // from the other side.
+    // `implicitHeight` is the pill's layout input: it reaches the panel through
+    // the slot's `contentHeight` and the pill eases to it over
+    // `durationStandard` through its own unconditional `Behavior on height`. So
+    // it must be a *step* function of state. Reading it back off the Column
+    // would make it a function of the device list's animated height, which is
+    // the shape of DI-004 (a layout input derived from an animated value) and
+    // the pill's Behavior would then be chasing a moving target: the morph would
+    // take half again as long and stand still at one end of it. Animating
+    // `implicitHeight` directly is DI-020, the same mistake from the other side.
     //
     // The list's own height animates on exactly the same duration and easing,
     // started by the same state change — so the two stay in lockstep frame by
     // frame. That is what makes the content below the list push down at
-    // precisely the rate the panel grows: one apparent motion, nothing
-    // clipped at the bottom edge on the way, and no second animation chasing
-    // the first.
+    // precisely the rate the panel grows: one apparent motion, nothing clipped
+    // at the bottom edge on the way, and no second animation chasing the first.
     //
-    // Fixed at three rows whatever the tile count, which is the whole point of
-    // scrolling the grid: adding a setting must not change the panel's shape.
-    readonly property real togglesHeight: Config.controlTogglesHeight
+    // **Turning a page is not in this function at all**, and that is the point
+    // of every page being one height: the pager is a fixed box, so the panel
+    // does not morph when the rail is clicked and the sliders under it do not
+    // move.
 
-    // ---- the toggle grid's pages -----------------------------------------
-    //
-    // How many tiles are written out below. A number rather than a count,
-    // because the tiles are hand-written — one per service, each with its own
-    // bindings — and there is no model to measure. It is asserted here so the
-    // page arithmetic and the markup have one place to disagree loudly rather
-    // than silently.
-    readonly property int toggleCount: 19
-
-    readonly property int perPage: 2 * Config.controlToggleRows
-
-    readonly property int pageCount:
-        Math.max(1, Math.ceil(root.toggleCount / root.perPage))
-
-    readonly property int maxPage: root.pageCount - 1
-
-    readonly property bool togglesScrollable: root.pageCount > 1
-
-    // Clamped here as well as in ControlService, because the bound is a
-    // property of the markup and the markup can change under a page that was
-    // legal when it was set
-    readonly property int togglePage:
-        Math.min(ControlService.togglePage, root.maxPage)
-
-    // How far one page is from the next. A gap wider than the panel, so the
-    // page waiting off the right edge cannot show a sliver of its first column
-    // while the strip is mid-slide.
-    readonly property real pageStride: root.width + Config.controlTileGap
-
-    // A slot's place in the strip: which page it is on, then where in that
-    // page's 2x3 it sits. All a fixed grid needs, and it means adding a toggle
-    // is appending a tile with the next number rather than restructuring the
-    // markup around it.
-    function slotX(slot: int): real {
-        const page = Math.floor(slot / root.perPage);
-        const column = (slot % root.perPage) % 2;
-
-        return page * root.pageStride
-            + column * ((root.width - Config.controlTileGap) / 2
-                        + Config.controlTileGap);
-    }
-
-    function slotY(slot: int): real {
-        const line = Math.floor((slot % root.perPage) / 2);
-        return line * (Config.controlTileHeight + Config.controlTileGap);
-    }
-
-    // Which page a slot sits on. The only thing about the strip's layout the
-    // keyboard needs to know (see keyboardReveal).
-    function slotPage(slot: int): int {
-        return Math.floor(slot / root.perPage);
-    }
-
-    // ---- what each input can reach ---------------------------------------
-    //
-    // Every tile stays in the scene, whether its page is showing or two pages
-    // away, and nothing hides the ones off-page. The pointer cannot reach them
-    // anyway, for a reason that is geometry rather than a flag: a page is a
-    // whole `pageStride` — the panel's width plus the gap — from the next, so
-    // an off-page tile sits entirely outside the panel, and the island's
-    // layer-shell input mask is `hoverCatcher`, which covers the panel and no
-    // more. A point over an off-page tile is not in the mask, so the
-    // compositor does not deliver it to this window at all; the grid's clip is
-    // the second line of defence and keeps them out of the frame.
-    //
-    // Measured with the panel open (`islandDebug geom`, then
-    // `islandDebug scene`): mask x 158..482, and the first tile of the next
-    // page realised at window x 582 — a page width outside it, `visible: true`
-    // and unreachable.
-    //
-    // That is what makes it safe to leave them reachable by the *keyboard*,
-    // which is the point. Off-page tiles used to be `visible: false` — one
-    // flag taking them out of both reaches at once, on DI-008's reasoning —
-    // and the cost was that the ring could only ever walk the six tiles on
-    // screen. Seven of the thirteen settings had no keyboard route at all:
-    // the only way to the Tailscale tile was to scroll the grid with a
-    // pointer. Now the ring walks every tile and *the page follows the ring*,
-    // so paging is a view of the grid rather than a gate on it.
-    //
-    // This panel is laid out in two dimensions — a 2-column grid over
-    // full-width sliders — so its arrow keys mean directions on screen rather
-    // than steps along the order the controls are written in. The island
-    // resolves them geometrically for any surface that says so; see
-    // IslandModule.moveSpatial for how, and for why the one surface that says
-    // so is this one.
-    readonly property bool keyboardSpatial: true
-
-    // Three hooks keep the rest honest, duck-typed on the view the way every
-    // other keyboard opt-in in the island is (IslandModule.revealSelection).
-
-    // The ring moved: page to the tile it landed on. A target that is not one
-    // of these tiles — the power button, a slider, a device row — is left
-    // alone, which is what makes this safe to call for every move.
-    function keyboardReveal(item): void {
-        const slot = root.tileSlot(item);
-        if (slot < 0)
-            return;
-
-        ControlService.setTogglePage(root.slotPage(slot), root.maxPage);
-    }
-
-    // The view moved: a page turned under the ring — by wheel, by IPC — and
-    // the selected tile may now be a page away, clipped out of sight while
-    // Enter still activated it. The answer is the tile standing in the same
-    // cell of the page now showing, so the ring stays where the user left it
-    // on screen instead of following the content off it.
-    function keyboardRetarget(item) {
-        const slot = root.tileSlot(item);
-        if (slot < 0 || root.slotPage(slot) === root.togglePage)
-            return null;
-
-        // Walking back from that cell towards the page's first covers the case
-        // where it does not exist: thirteen tiles over three pages of six
-        // leaves the last page one tile deep. The nearest tile above is still
-        // on the page the user is looking at, which is the whole requirement.
-        const first = root.togglePage * root.perPage;
-
-        for (let at = first + (slot % root.perPage); at >= first; at--) {
-            const tile = at < pages.children.length ? pages.children[at] : null;
-            if (tile)
-                return tile;
-        }
-
-        return null;
-    }
-
-    // Sideways out of the grid: turn the page, and answer with the tile that
-    // comes into view on the other side of it.
-    //
-    // The ring reaches the next page by geometry alone in the ordinary case —
-    // the tile to the right of the last column *is* the next page's first
-    // column, one page-width away (IslandModule.moveSpatial). This is for the
-    // rows where that tile does not exist: thirteen tiles over three pages of
-    // six leaves the last page one tile deep, so Right from the bottom row had
-    // nothing in its row to find and the third page was unreachable from
-    // anywhere but the top one.
-    //
-    // Entering from the left lands in the first column and from the right in
-    // the last, in the row the move came from — then walking back towards the
-    // page's first cell for the rows a short page does not have. Only the last
-    // page can be short, so the walk never runs when moving left.
-    function keyboardPageStep(item, direction) {
-        const slot = root.tileSlot(item);
-        if (slot < 0)
-            return null;
-
-        const page = root.slotPage(slot) + direction;
-        if (page < 0 || page > root.maxPage)
-            return null;
-
-        const row = Math.floor((slot % root.perPage) / 2);
-        const first = page * root.perPage;
-
-        for (let at = first + row * 2 + (direction > 0 ? 0 : 1); at >= first; at--) {
-            const tile = at < pages.children.length ? pages.children[at] : null;
-            if (tile)
-                return tile;
-        }
-
-        return null;
-    }
-
-    // A tile's slot number is its place among the strip's children, which is
-    // the order the slots are written in below — so the arithmetic that
-    // places a tile and the number the keyboard reads it back by cannot drift
-    // apart. -1 for anything that is not a tile.
-    function tileSlot(item): int {
-        if (!item)
-            return -1;
-
-        for (let i = 0; i < pages.children.length; i++) {
-            if (pages.children[i] === item)
-                return i;
-        }
-
-        return -1;
-    }
-
-    // Paging the grid to the tile whose options have just been expanded.
-    //
-    // A group can be opened from outside this panel — the capture indicator in
-    // the island's default view, `actions open capture.video` — and the strip
-    // would then appear under a page its owning tile is not on, reading as a
-    // strip that belongs to nothing. The tiles declare which group they own, so
-    // the answer comes from the markup rather than from a second list of slot
-    // numbers kept in step with it by hand.
-    readonly property string openGroup: ControlService.group
-
-    onOpenGroupChanged: root.revealGroupOwner()
-
-    function revealGroupOwner(): void {
-        const slot = root.slotForGroup(root.openGroup);
-        if (slot < 0)
-            return;
-
-        ControlService.setTogglePage(root.slotPage(slot), root.maxPage);
-    }
-
-    function slotForGroup(actionId: string): int {
-        if (String(actionId ?? "") === "")
-            return -1;
-
-        for (let i = 0; i < pages.children.length; i++) {
-            if (pages.children[i].group === actionId)
-                return i;
-        }
-
-        return -1;
-    }
-
-    // Where the strip currently sits. The island watches this to keep the
-    // selection ring mapped to its tile while the page slides underneath it:
-    // mapToItem() is not reactive, so a target that moves needs something to
-    // tell the ring to re-read it (see IslandModule.layoutTick).
-    readonly property real pageOffset: pages.x
-
-    // ---- the capture actions' state, as a tile reads it -------------------
-
-    readonly property string videoModeName: {
-        if (RecorderService.videoMode === "fullscreen")
-            return "Fullscreen";
-        if (RecorderService.videoMode === "window")
-            return "Window";
-        return "Region";
-    }
-
-    // Every status line here is sized against what a tile actually has room
-    // for: 89px of text, or 68px on the three with a chevron level with the
-    // status line. Measured with FontMetrics at the sizes the tile draws —
-    // "Region, window or screen" came to 141px and would have elided to
-    // "Region, wi…", which says less than nothing.
-    readonly property string screenshotStatus: {
-        if (!ToolsService.has("grim"))
-            return "Unavailable";
-        if (RecorderService.screenshotDelay > 0)
-            return "Timer " + RecorderService.screenshotDelay + "s";
-        return "Pick a mode";
-    }
-
-    readonly property string videoStatus: {
-        if (!ToolsService.has("wf-recorder"))
-            return "Unavailable";
-        if (RecorderService.screenRecording)
-            return "Recording";
-
-        // The mode only. "Fullscreen · mic" is 86px against this tile's 68,
-        // and the microphone is a lit toggle in the view the chevron opens —
-        // which is where it was set and the one place it can be read without
-        // guessing.
-        return root.videoModeName;
-    }
-
-    readonly property string audioStatus: {
-        if (!ToolsService.has("pw-record"))
-            return "Unavailable";
-        if (RecorderService.audioPaused)
-            return "Paused";
-        if (RecorderService.audioRecording)
-            return "Recording";
-        return "Off";
-    }
-
-    // ---- the power-profile tile ------------------------------------------
-
-    readonly property string powerProfileIcon:
-        TogglesService.powerProfile === "savings" ? "leaf"
-        : TogglesService.powerProfile === "performance" ? "zap" : "scale"
-
-    // Steps savings → balanced → performance → savings, skipping a profile the
-    // firmware does not offer so the cycle cannot land on a write
-    // power-profiles-daemon would refuse.
-    function cyclePowerProfile(): void {
-        const order = TogglesService.hasPerformanceProfile
-            ? ["savings", "balanced", "performance"]
-            : ["savings", "balanced"];
-
-        const at = order.indexOf(TogglesService.powerProfile);
-        TogglesService.setPowerProfile(order[(at + 1) % order.length]);
-    }
     // Sliders present on this machine, which is what decides both the gaps
     // between them and the total
     readonly property int sliderCount:
@@ -437,23 +187,22 @@ Item {
 
     // ---- the panel's two levels ------------------------------------------
     //
-    // The first is the panel itself: header, grid, sliders. The second is one
-    // group of actions as a surface of its own (ControlGroupView) — entering
-    // one replaces the first rather than expanding inside it, which is what
-    // makes a group look like somewhere you went rather than a drawer that
-    // opened.
+    // The first is the panel itself: header, page, sliders. The second is one
+    // group of actions as a surface of its own (ControlGroupView) — entering one
+    // replaces the first rather than expanding inside it, which is what makes a
+    // group look like somewhere you went rather than a drawer that opened.
     //
-    // Both are always in the scene and they cross-fade, sliding a little in
-    // the direction of travel: the panel leaves to the left and the group
-    // arrives from the right, the way a drill-down reads everywhere. The pill's
-    // own height eases to whichever is showing, so the island morphs around
-    // them (R-C2) — which is why this is a *step* function of state and never
-    // a readback of either layer's animated geometry (DI-004, DI-020).
+    // Both are always in the scene and they cross-fade, sliding a little in the
+    // direction of travel: the panel leaves to the left and the group arrives
+    // from the right, the way a drill-down reads everywhere. The pill's own
+    // height eases to whichever is showing, so the island morphs around them
+    // (R-C2) — which is why this is a *step* function of state and never a
+    // readback of either layer's animated geometry (DI-004, DI-020).
     readonly property bool detailOpen: ControlService.groupOpen
 
     readonly property real panelHeight:
         Config.controlHeaderHeight + Config.controlHeaderGap
-        + root.togglesHeight + root.sectionGap
+        + Config.controlPageHeight + root.sectionGap
         + root.slidersHeight + root.menuHeight
 
     implicitWidth: Config.controlWidth
@@ -462,29 +211,45 @@ Item {
     width: root.implicitWidth
     height: root.implicitHeight
 
-    // What the keyboard ring will find in here, as one value that changes
-    // whenever the set does.
+    // ---- what the keyboard can reach --------------------------------------
     //
-    // Three moving parts. The device lists: expanding one adds its rows to the
-    // middle of the ring, collapsing it takes them away, and a device
-    // appearing or disappearing rebuilds the Repeater — which *destroys* the
-    // row items the ring is holding references to. The power row: it expands
-    // six action buttons into the panel and collapses them out again. And an
-    // action's options, which do the same thing under the grid — and swap one
-    // group's buttons for another's when a second tile is opened, destroying
-    // the first group's items in the process.
+    // Arrow keys mean directions on screen in here, not steps along the order
+    // the controls happen to be written in: the panel is a 2-column grid over
+    // full-width sliders, and nothing else in the island is more obviously
+    // two-dimensional. The island resolves them geometrically for any surface
+    // that says so; see IslandModule.moveSpatial.
+    readonly property bool keyboardSpatial: true
+
+    // What the ring will find in here, as one value that changes whenever the
+    // set does.
     //
-    // The toggle grid is deliberately *not* in here, and that is the whole
-    // gain of the ring walking every tile rather than only the page showing:
-    // paging changes nothing about what the ring can reach, so it no longer
-    // rebuilds the ring under the user mid-gesture. The page follows the ring
-    // instead — see keyboardReveal.
+    // Three moving parts. The page: every page is in the scene but only the one
+    // showing is `visible`, and the walk reads `visible` (DI-008), so turning a
+    // page swaps one page's controls for another's. The device lists: expanding
+    // one adds its rows to the middle of the ring, collapsing it takes them
+    // away, and a device appearing or disappearing rebuilds the Repeater —
+    // which *destroys* the row items the ring is holding references to. And a
+    // group as the second level, whose rows arrive and leave with it, and which
+    // swaps one group's rows for another's when a second one is opened.
     //
-    // IslandModule watches this and re-walks, the same way it watches
-    // MenuView's rows, because a ring target that is neither null nor alive
-    // draws a zero-size box with a NaN radius.
+    // The header's own two controls are *not* in here and do not need to be: the
+    // rail's segments and the power button are in the scene from the moment the
+    // panel is realised, and nothing creates or destroys one.
+    //
+    // **The ring walks only the page on screen**, and that is a simplification
+    // the rail paid for. The old grid kept all fourteen tiles reachable and
+    // *paged itself to follow the ring* (`keyboardReveal`, `keyboardRetarget`,
+    // `keyboardPageStep`, and a slot number threaded through all three) because
+    // its dots were not clickable: without that machinery seven settings had no
+    // keyboard route at all. The rail is three ordinary targets in the ring, so
+    // the keyboard reaches a page the same way the pointer does and the
+    // machinery is gone rather than missed.
+    //
+    // IslandModule watches this and re-walks, the same way it watches MenuView's
+    // rows, because a ring target that is neither null nor alive draws a
+    // zero-size box with a NaN radius.
     readonly property var ringContents:
-        [ControlService.menu, root.detailOpen]
+        [ControlService.menu, ControlService.pageName, root.detailOpen]
             .concat(outputs.rows, inputs.rows, groupView.ringContents)
 
     // ---- which device list is open --------------------------------------
@@ -496,103 +261,6 @@ Item {
 
     readonly property bool inputMenuOpen:
         root.hasInput && ControlService.inputMenuOpen
-
-    // ---- tile status lines ----------------------------------------------
-
-    readonly property string wifiStatus: {
-        if (!root.wifiPresent)
-            return "No adapter";
-        if (!NetworkService.wifiEnabled)
-            return "Off";
-        if (NetworkService.activeSsid !== "")
-            return NetworkService.activeSsid;
-        return "Not connected";
-    }
-
-    readonly property string bluetoothStatus: {
-        if (!root.bluetoothPresent)
-            return "No adapter";
-        if (!BluetoothService.enabled)
-            return "Off";
-
-        const devices = BluetoothService.connectedDevices;
-        if (devices.length === 0)
-            return "On";
-
-        // One device is worth naming — it is almost always a headset, and the
-        // name is the useful fact. Several are worth counting, because three
-        // truncated names in an 11px line say less than "3 devices".
-        if (devices.length === 1)
-            return String(devices[0].deviceName || devices[0].name || "1 device");
-
-        return devices.length + " devices";
-    }
-
-    // The hotspot needs a Wi-Fi interface to run on, and nmcli needs a name
-    // for it — so "available" is "we resolved an interface", which is also
-    // exactly the condition under which the nmcli call is worth making
-    readonly property bool hotspotAvailable:
-        root.wifiPresent && NetworkService.hotspotDevice !== ""
-
-    readonly property string hotspotStatus: {
-        if (!root.hotspotAvailable)
-            return "No adapter";
-        return NetworkService.hotspotActive ? "On" : "Off";
-    }
-
-    readonly property string airplaneStatus: {
-        if (!RadioService.available)
-            return "No radios";
-        return RadioService.active ? "On" : "Off";
-    }
-
-    // The moved toggles' status lines.
-    //
-    // Each says the one thing a lit circle could not: what the setting is
-    // currently doing, or — when the tile is not interactive — which of
-    // several reasons it cannot be. That is the whole gain of a tile over the
-    // bare circle these were in the actions row, so a bare "Off" where
-    // something more specific is available is a wasted line.
-
-    readonly property string nightLightStatus: {
-        if (!ToolsService.has("hyprsunset"))
-            return "Unavailable";
-        return TogglesService.nightLight
-            ? TogglesService.nightLightTemperature + "K" : "Off";
-    }
-
-    readonly property string alwaysAwakeStatus: {
-        if (!ToolsService.has("systemd-inhibit"))
-            return "Unavailable";
-        return TogglesService.alwaysAwake ? "On" : "Off";
-    }
-
-    // The four reasons Tailscale cannot be used, then what it is doing.
-    //
-    // Shorter than the catalogue node's tooltip on purpose: that one has a
-    // whole row's width and says the tailnet name, the peer count and the exit
-    // node at once, where this is an 11px line that elides. So it picks the
-    // single most useful fact — the peers, which is what tells a connection
-    // that works apart from one that merely says Running.
-    readonly property string tailscaleStatus: {
-        if (!ToolsService.has("tailscale"))
-            return "Not installed";
-        if (!TailscaleService.available)
-            return "Daemon not running";
-        if (TailscaleService.needsLogin)
-            return "Not logged in";
-        if (TailscaleService.denied)
-            return "Operator not set";
-        if (TailscaleService.pending)
-            return "…";
-        if (!TailscaleService.connected)
-            return "Off";
-
-        if (TailscaleService.exitNode !== "")
-            return "via " + TailscaleService.exitNode;
-
-        return TailscaleService.peersOnline + " peers";
-    }
 
     // ---- picking a device ------------------------------------------------
     //
@@ -612,9 +280,8 @@ Item {
         ControlService.picked();
     }
 
-    // Whether a point in this view's coordinates is inside the device list
-    // that is expanded. A tap that is not counts as an outside click and
-    // closes it.
+    // Whether a point in this view's coordinates is inside the device list that
+    // is expanded. A tap that is not counts as an outside click and closes it.
     //
     // Measured imperatively at tap time rather than bound, because
     // `mapToItem()` is not reactive (agent guide §6 pitfall 8) — which is
@@ -633,29 +300,43 @@ Item {
             && point.y >= area.y && point.y <= area.y + area.height;
     }
 
-    // Clicks on the panel's own background are content, not empty island
-    // space: without this they fall through to the island's handler below the
-    // pill, which dismisses the island (DI-036). Same guard StatusView,
-    // LauncherView and MenuView use.
+    // Whether a page is on screen: the current one, and every page while the
+    // strip is mid-slide.
+    //
+    // All of them rather than the two the slide is actually between, because the
+    // alternative reads `strip.x` — which changes every frame, so three
+    // `visible` bindings would re-evaluate per frame for the length of the
+    // slide. The pager clips, so a page that is shown but off the strip's window
+    // draws nothing. Same trade the clock panel's pager makes.
+    readonly property bool sliding: slide.running
+
+    function pageShown(index: int): bool {
+        return root.sliding || index === root.page;
+    }
+
+    // Clicks on the panel's own background are content, not empty island space:
+    // without this they fall through to the island's handler below the pill,
+    // which dismisses the island (DI-036). Same guard StatusView, LauncherView
+    // and MenuView use.
     //
     // It is also this surface's "outside click" for whatever it has expanded. A
     // `TapHandler` takes a passive grab and so fires *alongside* whatever is
     // above it, which is what makes that work at all: a click on a slider both
-    // works the slider and dismisses a list belonging to the other one, where
-    // a `MouseArea` — which only sees presses nothing above it accepted —
-    // would leave the other's list open.
+    // works the slider and dismisses a list belonging to the other one, where a
+    // `MouseArea` — which only sees presses nothing above it accepted — would
+    // leave the other's list open.
     //
-    // The cost of firing alongside everything is that it also fires on a tap
-    // on a device row, and closing the list there would throw away the whole
-    // point of the pick delay: the tick moves to the row that was clicked, and
-    // a list that vanished on the same frame would never show that it had. So
-    // a tap inside the open list is not an outside click, and is left to the
-    // row — whose own handler sets the default and schedules the close.
+    // The cost of firing alongside everything is that it also fires on a tap on
+    // a device row, and closing the list there would throw away the whole point
+    // of the pick delay: the tick moves to the row that was clicked, and a list
+    // that vanished on the same frame would never show that it had. So a tap
+    // inside the open list is not an outside click, and is left to the row —
+    // whose own handler sets the default and schedules the close.
     //
     // Deliberately a geometric test and not a reliance on grab ordering: which
-    // of a passive-grabbing handler and an overlapping MouseArea wins is
-    // exactly the kind of thing this codebase has been bitten by twice
-    // (DI-006, DI-008), and this way the answer does not depend on it.
+    // of a passive-grabbing handler and an overlapping MouseArea wins is exactly
+    // the kind of thing this codebase has been bitten by twice (DI-006, DI-008),
+    // and this way the answer does not depend on it.
     TapHandler {
         gesturePolicy: TapHandler.ReleaseWithinBounds
 
@@ -698,10 +379,10 @@ Item {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
         }
 
-        // The power button and the grid are one group, so the gap between
-        // them is the tile gap rather than the section gap: the button is not
-        // a setting, but it belongs to the settings half of the panel. The
-        // section gap then separates that whole half from the sliders.
+        // The header and the page are one group, so the gap between them is the
+        // tile gap rather than the section gap: the rail is not a control, but
+        // it belongs to the page it names. The section gap then separates that
+        // whole half of the panel from the sliders.
         Column {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -710,67 +391,36 @@ Item {
 
             // ---- the header ----------------------------------------------
             //
-            // Where the grid is, on the left; the power button on the right.
-            // No title: the panel is reached by clicking the island and there
-            // is only one of it, so a word saying "Quick settings" would be a
-            // label on the only thing it could be.
+            // The tab rail on the left, power in the corner, and nothing in
+            // between. No title: the panel is reached by clicking the island
+            // and there is only one of it, so a word saying "Quick settings"
+            // would be a label on the only thing it could be — and the rail
+            // already says which part of it you are looking at, which is the
+            // question a title could not answer.
             Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
 
                 height: Config.controlHeaderHeight
 
-                // One dot per grid, the current one solid.
-                //
-                // Not clickable, deliberately: at 5px it would be a target
-                // nobody could hit, and the wheel over the grid is the gesture
-                // that moves it. It is a readout, and the only one the panel
-                // has — without it a grid that scrolls looks exactly like a
-                // grid that happens to be cut off.
-                Row {
+                ControlTabs {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-
-                    visible: root.togglesScrollable
-                    spacing: Config.controlPageDotSpacing
-
-                    Repeater {
-                        model: root.pageCount
-
-                        Rectangle {
-                            required property int index
-
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            width: Config.controlPageDotSize
-                            height: Config.controlPageDotSize
-                            radius: width / 2
-
-                            color: index === root.togglePage
-                                ? Config.foregroundColor
-                                : Qt.alpha(Config.foregroundColor, 0.25)
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: Config.durationQuick
-                                    easing.type: Config.easingStandard
-                                }
-                            }
-                        }
-                    }
                 }
 
-                // Expands the power actions *inside this panel*, rather than
-                // taking the island to the actions view.
+                // Power, pinned to the corner it has always been in.
                 //
-                // Which is the whole point: the island's power actions are the
-                // catalogue's own Power group, and the control centre is where
-                // a person goes to turn the machine off — so the group is drawn
-                // here by the same ActionRow the actions view uses, holds and
-                // all. Nothing is copied: `ActionsService.node("power").nodes`
-                // is the same six nodes, and ActionRow was already written to
-                // be handed a list by "any other surface that wants a strip of
-                // actions".
+                // The catalogue's own Power group opens as the panel's second
+                // level, drawn by the same ControlGroupView every other group
+                // gets, holds and all. Nothing is copied:
+                // `ActionsService.node("power").nodes` is the same six nodes.
+                //
+                // In the header rather than on the Tools page with the other
+                // actions, and that is deliberate: it is the only control in
+                // this panel that can end the session, it is reached for from
+                // all three pages, and a row of its own among the capture tools
+                // would have put "Shut down" one slip of the wrist from "Record
+                // screen". The danger tint is the second half of the same point.
                 IconButton {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
@@ -785,497 +435,132 @@ Item {
                         : Qt.alpha(Config.foregroundColor, 0.15)
                     hoverColor: Qt.alpha(Config.dangerColor, 0.45)
 
-                    // The catalogue's Power group, opened as its own view like
-                    // any other group — the one piece of chrome in this panel
-                    // that is a way *in* rather than a control.
                     onClicked: ControlService.toggleGroup("power")
 
-                    Tooltip { text: "Power" }
+                    Tooltip { text: "Power · lock, suspend, reboot, shut down" }
                 }
             }
 
-            // ---- the toggle grid ----------------------------------------------
+            // ---- the pager -----------------------------------------------
             //
-            // Two columns, three rows on screen, and the rest a page sideways:
-            // every quick toggle the shell has lives here now, where a person
-            // goes looking for a setting. They used to be a row of bare circles
-            // in the actions view, which could say a glyph was lit and nothing
-            // else — a tile says what the control is called and what it is
-            // currently doing.
+            // The three pages laid end to end and slid sideways as one strip,
+            // which is the same mechanism the island's own view cycle uses one
+            // level up — and for the same reason: the outgoing page leaves
+            // through one edge while the incoming one arrives through the other,
+            // so a change reads as movement along a line rather than as a
+            // cross-fade between unrelated things.
             //
-            // **Paging is horizontal**, and that is the point of it being
-            // paging at all. The position indicator is a row of dots, so the
-            // motion has to be along the same axis the dots are: a grid that
-            // slid upwards under a row of dots left the dots describing an axis
-            // nothing moved on. One wheel notch is one whole grid, which is
-            // what gives the dots something to count — a notch per row read as
-            // a scroll with nowhere to stop. A touchpad has no notches, so a
-            // page there is a fixed distance of travel instead (WheelStepper,
-            // and `Config.scrollPageStepPixels`).
+            // **Sideways rather than vertically, because the rail is
+            // horizontal.** That is the same constraint the old page dots
+            // imposed and the one thing about the old grid that carries over
+            // unchanged: an indicator laid out along one axis cannot describe
+            // motion along the other. (The clock panel's rail is a *column*, so
+            // its pager slides vertically. Same rule, mirrored.)
             //
-            // Tiles are placed by arithmetic from a slot number rather than
-            // wrapped in per-row or per-page containers. A slot's page, column
-            // and row are `slot / 6`, `slot % 2` and so on — all a fixed grid
-            // needs — and it means adding a toggle is appending one tile with
-            // the next number, not restructuring the markup around it.
-            //
-            // Each cell's width is plainly half the panel minus the gap, for
-            // the reason the old 2x2 was written as Rows: the status lines
-            // elide against that width, and a layout that negotiated its own
-            // columns would let a long SSID widen one column and narrow the
-            // other.
+            // A fixed box at `controlPageHeight`, so nothing below it moves when
+            // the page does.
             Item {
-                id: toggles
+                id: pager
 
                 anchors.left: parent.left
                 anchors.right: parent.right
 
-                height: Config.controlTogglesHeight
+                height: Config.controlPageHeight
 
                 // The pages that are not on screen are off to either side, so
-                // this has to clip — and now that the tiles are no longer
-                // hidden a page at a time (see keyboardReveal) the clip is the
-                // only thing keeping them out of the frame. What keeps them
-                // out of the pointer's reach is that they are a whole panel
-                // width away and so outside the window's input mask.
+                // this has to clip. What keeps them out of the *pointer's* reach
+                // is not the clip but the geometry: a page is a whole
+                // `pageStride` from the next, so an off-page control sits
+                // entirely outside the panel and so outside the window's
+                // layer-shell input mask, which covers the pill and no more —
+                // the compositor never delivers a point over one to this window.
                 clip: true
 
-                readonly property real cellWidth:
-                    (toggles.width - Config.controlTileGap) / 2
-
-                // The strip of pages, slid sideways. One page per screenful,
-                // laid end to end with a gap so the next page's first column
-                // cannot peek in at the edge mid-slide.
                 Item {
-                    id: pages
+                    id: strip
 
-                    width: toggles.width
-                    height: toggles.height
+                    width: pager.width
+                    height: pager.height
 
-                    x: -root.togglePage * root.pageStride
+                    x: -root.page * root.pageStride
 
-                    // The animation the paging needed. Same duration and
-                    // easing as the pill's own height, so a page change inside
-                    // the panel moves at the rate the panel itself moves —
-                    // nothing here resizes the island, but two different
-                    // speeds for two motions in the same surface read as two
-                    // unrelated events.
+                    // Same duration and easing as the pill's own height, so a
+                    // page change inside the panel moves at the rate the panel
+                    // itself moves — nothing here resizes the island, but two
+                    // different speeds for two motions in the same surface read
+                    // as two unrelated events.
                     Behavior on x {
                         NumberAnimation {
+                            id: slide
+
                             duration: Config.durationStandard
                             easing.type: Config.easingStandard
                         }
                     }
 
-                    ControlToggle {
-                        x: root.slotX(0); y: root.slotY(0)
-                        width: toggles.cellWidth
-
-                        icon: "wifi"
-                        offIcon: "wifi-off"
-                        label: "Wi-Fi"
-                        status: root.wifiStatus
-                        active: NetworkService.wifiEnabled
-                        interactive: root.wifiPresent
-
-                        // Routed through RadioService rather than
-                        // NetworkService: switching a radio *on* is also the
-                        // gesture that cancels airplane mode, and that rule
-                        // belongs to whoever performs the gesture.
-                        onActivated: RadioService.toggleWifi()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(1); y: root.slotY(1)
-                        width: toggles.cellWidth
-
-                        icon: "bluetooth"
-                        offIcon: "bluetooth-off"
-                        label: "Bluetooth"
-                        status: root.bluetoothStatus
-                        active: BluetoothService.enabled
-                        interactive: root.bluetoothPresent
-
-                        onActivated: RadioService.toggleBluetooth()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(2); y: root.slotY(2)
-                        width: toggles.cellWidth
-
-                        // No "off" variant of this glyph exists in the icon
-                        // set, and none is needed: the circle's fill carries
-                        // on/off for every tile, and the crossed-out Wi-Fi and
-                        // Bluetooth glyphs are an extra rather than the only
-                        // signal.
-                        icon: "radio-tower"
-                        label: "Hotspot"
-                        status: root.hotspotStatus
-                        active: NetworkService.hotspotActive
-                        interactive: root.hotspotAvailable
-
-                        onActivated: NetworkService.toggleHotspot()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(3); y: root.slotY(3)
-                        width: toggles.cellWidth
-
-                        icon: "plane"
-                        label: "Airplane"
-                        status: root.airplaneStatus
-                        active: RadioService.active
-                        interactive: RadioService.available
-
-                        // The warning accent rather than the island's usual
-                        // active white: airplane mode is the one toggle here
-                        // that switches *other* controls off, and that is
-                        // worth distinguishing from a radio simply being on.
-                        activeColor: Config.amberColor
-
-                        onActivated: RadioService.toggle()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(4); y: root.slotY(4)
-                        width: toggles.cellWidth
-
-                        icon: "moon"
-                        label: "Do not disturb"
-                        status: NotificationService.dnd ? "On" : "Off"
-                        active: NotificationService.dnd
-
-                        onActivated: NotificationService.dnd = !NotificationService.dnd
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(5); y: root.slotY(5)
-                        width: toggles.cellWidth
-
-                        icon: "sunset"
-                        label: "Night light"
-                        status: root.nightLightStatus
-                        active: TogglesService.nightLight
-                        interactive: ToolsService.has("hyprsunset")
-
-                        onActivated: TogglesService.toggleNightLight()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(6); y: root.slotY(6)
-                        width: toggles.cellWidth
-
-                        icon: "coffee"
-                        label: "Always awake"
-                        status: root.alwaysAwakeStatus
-                        active: TogglesService.alwaysAwake
-                        interactive: ToolsService.has("systemd-inhibit")
-
-                        onActivated: TogglesService.toggleAlwaysAwake()
-                    }
-
-                    // The one tile that is not a boolean. It cycles the three
-                    // profiles rather than opening a submenu, because a tile
-                    // already has a line to say which one is current — which is
-                    // the thing the actions row could not do, and why the
-                    // profile needed a submenu there.
-                    ControlToggle {
-                        x: root.slotX(7); y: root.slotY(7)
-                        width: toggles.cellWidth
-
-                        icon: root.powerProfileIcon
-                        label: "Power mode"
-                        status: TogglesService.powerProfileName
-
-                        // Lit when the profile is *not* balanced: balanced is
-                        // the resting default, so the circle says "you have
-                        // moved this deliberately" rather than "a profile is
-                        // set", which is always true and therefore says
-                        // nothing.
-                        active: TogglesService.powerProfile !== "balanced"
-
-                        onActivated: root.cyclePowerProfile()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(8); y: root.slotY(8)
-                        width: toggles.cellWidth
-
-                        icon: "tailscale"
-                        label: "Tailscale"
-                        status: root.tailscaleStatus
-                        active: TailscaleService.connected
-
-                        // Three different reasons it cannot be clicked, and
-                        // the status line names which: no daemon, nobody
-                        // logged in, or this user is not the operator
-                        // tailscaled takes orders from.
-                        interactive: TailscaleService.available
-                            && !TailscaleService.needsLogin
-                            && !TailscaleService.denied
-
-                        onActivated: TailscaleService.toggle()
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(9); y: root.slotY(9)
-                        width: toggles.cellWidth
-
-                        icon: "keyboard"
-                        label: "Kanata"
-                        status: KanataService.pending ? "…"
-                            : KanataService.active ? "On" : "Off"
-                        active: KanataService.active
-
-                        onActivated: KanataService.toggle()
-                    }
-
-                    // Only ever changes the shared state. The mode alert
-                    // watches that state, so a toggle from Steam or from the
-                    // IPC pops the same card as a click here.
-                    ControlToggle {
-                        x: root.slotX(10); y: root.slotY(10)
-                        width: toggles.cellWidth
-
-                        icon: "gamepad"
-                        label: "Gaming mode"
-                        status: GamingModeService.active ? "On" : "Off"
-                        active: GamingModeService.active
-
-                        onActivated: GamingModeService.toggle()
-                    }
-
-                    // ---- the actions ---------------------------------------
+                    // Placed by arithmetic in a plain Item, *not* stacked by a
+                    // Row: a positioner skips children that are not visible, and
+                    // each page here is `visible` only while it is on screen —
+                    // so a Row would pack the one page that was left at x 0 and
+                    // the strip's offset would then push it out of the clip
+                    // entirely. The clock panel's pager hit exactly this from
+                    // the vertical side; see the note there.
                     //
-                    // The island had a view of its own for these: one row of
-                    // bare circles, reached by scrolling past the workspaces.
-                    // They are tiles now, in the panel a person already opens
-                    // to change something — because every one of them has a
-                    // state or a choice worth naming and a circle could only
-                    // be lit or not, which is the same argument that moved the
-                    // quick toggles here, applied to the other half of the
-                    // catalogue.
-                    //
-                    // The ones with options behind them say so with a chevron
-                    // and expand a strip under the grid (see groupStrip); the
-                    // rest simply do their thing. Nothing here names a
-                    // command: a tile either calls the service that owns the
-                    // state or runs the catalogue node by id.
-
-                    // A choice of three, cycled, exactly like the power mode
-                    // tile above — and for the same reason it stopped being a
-                    // submenu: a status line can name which of the three is on,
-                    // which is the one thing a row of three circles could not
-                    // do without being three circles.
-                    ControlToggle {
-                        x: root.slotX(11); y: root.slotY(11)
-                        width: toggles.cellWidth
-
-                        icon: ThemeService.current !== null
-                            ? ThemeService.current.icon : "sun-moon"
-                        label: "Theme"
-                        status: ThemeService.themeName
-
-                        // Lit for a light theme rather than for "a theme is
-                        // set", which is always true: dark is the island's own
-                        // resting look, so the circle says "this machine is not
-                        // wearing it".
-                        active: !ThemeService.dark
-
-                        onActivated: ThemeService.nextTheme()
+                    // `visible` and not merely clipped, because that is what
+                    // keeps the keyboard ring on the page the user is looking at
+                    // (the walk reads `visible`, DI-008) and keeps two pages'
+                    // worth of bindings idle while one is on screen.
+                    ControlConnectPage {
+                        x: 0
+                        width: strip.width
+                        height: Config.controlPageHeight
+                        visible: root.pageShown(0)
                     }
 
-                    // A screenshot is a choice of three one-shots plus a timer,
-                    // so this tile is the way *into* them rather than a button
-                    // that takes one: there is no mode here to default to, and
-                    // inventing one would have the tile and the catalogue
-                    // disagreeing about what a screenshot is.
-                    ControlToggle {
-                        x: root.slotX(12); y: root.slotY(12)
-                        width: toggles.cellWidth
-
-                        // The group whose options this tile owns, declared here
-                        // so the panel can find the tile from the group as
-                        // well as the group from the tile (see
-                        // revealGroupOwner).
-                        property string group: "capture.screenshot"
-
-                        icon: "camera"
-                        label: "Screenshot"
-                        status: root.screenshotStatus
-                        interactive: ToolsService.has("grim")
-
-                        hasMore: true
-                        expanded: ControlService.group === group
-
-                        onActivated: ControlService.toggleGroup(group)
-                        onOptions: ControlService.toggleGroup(group)
+                    ControlSystemPage {
+                        x: root.pageStride
+                        width: strip.width
+                        height: Config.controlPageHeight
+                        visible: root.pageShown(1)
                     }
 
-                    // The recording, where the tile *is* the start/stop: that
-                    // is the thing you reach for, and the mode, the timer, the
-                    // microphone and the webcam are settings behind it. A
-                    // running recording is a red square on a lit circle, which
-                    // is what a stop button looks like everywhere else.
-                    ControlToggle {
-                        x: root.slotX(13); y: root.slotY(13)
-                        width: toggles.cellWidth
-
-                        // The group whose options this tile owns, declared here
-                        // so the panel can find the tile from the group as
-                        // well as the group from the tile (see
-                        // revealGroupOwner).
-                        property string group: "capture.video"
-
-                        icon: RecorderService.screenRecording ? "square" : "video"
-                        label: "Record screen"
-                        status: root.videoStatus
-                        active: RecorderService.screenRecording
-                        activeColor: Config.dangerColor
-                        interactive: ToolsService.has("wf-recorder")
-
-                        hasMore: true
-                        expanded: ControlService.group === group
-
-                        onActivated: RecorderService.toggleVideo()
-                        onOptions: ControlService.toggleGroup(group)
-                    }
-
-                    // Audio on its own, because it records the default input
-                    // and not the screen — and its options strip is where
-                    // pausing lives, which a screen recording has no equivalent
-                    // of.
-                    ControlToggle {
-                        x: root.slotX(14); y: root.slotY(14)
-                        width: toggles.cellWidth
-
-                        // The group whose options this tile owns, declared here
-                        // so the panel can find the tile from the group as
-                        // well as the group from the tile (see
-                        // revealGroupOwner).
-                        property string group: "audio"
-
-                        icon: RecorderService.audioRecording ? "square" : "mic"
-                        label: "Record audio"
-                        status: root.audioStatus
-                        active: RecorderService.audioRecording
-                        activeColor: Config.dangerColor
-                        interactive: ToolsService.has("pw-record")
-
-                        hasMore: true
-                        expanded: ControlService.group === group
-
-                        onActivated: {
-                            if (RecorderService.audioRecording)
-                                RecorderService.stopAudio();
-                            else
-                                RecorderService.startAudio();
-                        }
-
-                        onOptions: ControlService.toggleGroup(group)
-                    }
-
-                    // One thing, once. Run by id rather than by repeating the
-                    // command here, which is the catalogue's whole point: the
-                    // hyprpicker invocation is written down in exactly one
-                    // place.
-                    ControlToggle {
-                        x: root.slotX(15); y: root.slotY(15)
-                        width: toggles.cellWidth
-
-                        icon: "pipette"
-                        label: "Colour picker"
-                        status: ToolsService.has("hyprpicker")
-                            ? "To clipboard" : "Not installed"
-                        interactive: ToolsService.has("hyprpicker")
-
-                        onActivated: ActionsService.run("capture.picker")
-                    }
-
-                    // Dictation holds the island open on its own view while it
-                    // runs, so the tile is a start/stop like the recordings —
-                    // and that view is the one place a transcript can appear.
-                    ControlToggle {
-                        x: root.slotX(16); y: root.slotY(16)
-                        width: toggles.cellWidth
-
-                        icon: IslandService.heldOpen ? "square" : "speech"
-                        label: "Speech to text"
-                        status: IslandService.heldOpen
-                            ? "Listening…" : "Dictate text"
-                        active: IslandService.heldOpen
-
-                        onActivated: ActionsService.run("speech")
-                    }
-
-                    // The two input placeholders, last because they are the
-                    // only tiles here that cannot do anything yet — which is
-                    // also why they are worth a tile at all. On the actions row
-                    // they were two circles that looked live and did nothing;
-                    // a tile can *say* that nothing is applying the flag.
-                    //
-                    // Applying them means naming Hyprland input devices
-                    // (`hyprctl keyword device:<name>:enabled`), and the device
-                    // list is per-machine. The flags are real state with their
-                    // own IPC, so these start working the moment something
-                    // consumes them.
-                    ControlToggle {
-                        x: root.slotX(17); y: root.slotY(17)
-                        width: toggles.cellWidth
-
-                        icon: "touchpad"
-                        label: "Touchpad"
-                        status: "No backend yet"
-                        active: InputDevicesService.touchpad
-                        interactive: false
-
-                        onActivated: InputDevicesService.touchpad = !InputDevicesService.touchpad
-                    }
-
-                    ControlToggle {
-                        x: root.slotX(18); y: root.slotY(18)
-                        width: toggles.cellWidth
-
-                        icon: "monitor"
-                        label: "Screen input"
-                        status: "No backend yet"
-                        active: InputDevicesService.screenInput
-                        interactive: false
-
-                        onActivated: InputDevicesService.screenInput = !InputDevicesService.screenInput
+                    ControlToolsPage {
+                        x: 2 * root.pageStride
+                        width: strip.width
+                        height: Config.controlPageHeight
+                        visible: root.pageShown(2)
                     }
                 }
 
-                // The wheel, over the grid only, and one notch is one page.
+                // The wheel, over the pager only, and one gesture is one page.
                 //
-                // `Qt.NoButton` keeps this to the wheel, so a tile's own click
-                // still reaches it through this area — and declaring it after
-                // the pages puts it above them, which is where a wheel handler
+                // `Qt.NoButton` keeps this to the wheel, so a control's own
+                // click still reaches it through this area — and declaring it
+                // after the strip puts it above, which is where a wheel handler
                 // has to be to see the event at all.
                 //
-                // The sliders below take the wheel for their own level, and
-                // that is why this is scoped to the grid's bounds rather than
-                // the panel's: a wheel over the panel would otherwise have to
-                // decide between paging settings and changing the volume.
+                // The sliders below take the wheel for their own level, and that
+                // is why this is scoped to the pager's bounds rather than the
+                // panel's: a wheel over the panel would otherwise have to decide
+                // between turning a page and changing the volume.
                 MouseArea {
                     anchors.fill: parent
 
                     acceptedButtons: Qt.NoButton
-                    enabled: root.togglesScrollable
 
                     // It carries `clicked` like any MouseArea, so without this
                     // the ring would collect it as one target the size of the
-                    // whole grid, sitting between the tiles and the sliders —
-                    // the icon menu's wheel catcher and the media card's seek
-                    // track opt out the same way. `enabled: false` would not
-                    // be enough: the ring walks on `visible` (DI-008).
+                    // whole pager, sitting between the page's controls and the
+                    // sliders — the icon menu's wheel catcher and the media
+                    // card's seek track opt out the same way. `enabled: false`
+                    // would not be enough: the ring walks on `visible` (DI-008).
                     property bool keyboardSkip: true
 
-                    // One page per `scrollPageStepPixels` of touchpad travel,
-                    // or per notch on a wheel. Acting once per wheel *event*
-                    // is what made this unusable on a touchpad: a swipe is
+                    // One page per `scrollPageStepPixels` of touchpad travel, or
+                    // per notch on a wheel. Acting once per wheel *event* is
+                    // what made the old grid unusable on a touchpad: a swipe is
                     // dozens of small pixel deltas, so one gesture paged
-                    // straight to the far end of the grid and back.
+                    // straight to the far end and back.
                     onWheel: wheel => stepper.take(wheel)
 
                     WheelStepper {
@@ -1283,14 +568,14 @@ Item {
 
                         stepPixels: Config.scrollPageStepPixels
 
-                        // The grid pages sideways, so a two-finger horizontal
+                        // The pages run sideways, so a two-finger horizontal
                         // swipe — the gesture that most looks like it should
                         // turn a page — turns one.
                         horizontal: true
 
                         onStepped: direction => {
                             IslandService.interact();
-                            ControlService.scrollToggles(direction, root.maxPage);
+                            ControlService.cyclePage(direction);
                         }
                     }
                 }
@@ -1299,9 +584,13 @@ Item {
 
         // ---- the sliders -------------------------------------------------
         //
-        // One bare pill each. A slider that has a device list is wrapped with
-        // it in a group of its own, so the list sits flush under the slider it
-        // belongs to while the gap between *sliders* stays uniform.
+        // One bare pill each, and on every page: a level is the thing this panel
+        // is opened for most, and burying brightness behind a tab would be the
+        // old grid's mistake in a new place.
+        //
+        // A slider that has a device list is wrapped with it in a group of its
+        // own, so the list sits flush under the slider it belongs to while the
+        // gap between *sliders* stays uniform.
         Column {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -1362,12 +651,12 @@ Item {
                         value: VolumeService.sinkVolume
                         icon: root.volumeIcon()
 
-                        // Muted dims it but leaves it adjustable: a muted
-                        // sink's level is still a real setting, and the mute
-                        // is its own control now. A sink that cannot report a
-                        // level at all is a different matter — it dims *and*
-                        // stops taking input, but stays, so the output list it
-                        // opens on a right click is still reachable.
+                        // Muted dims it but leaves it adjustable: a muted sink's
+                        // level is still a real setting, and the mute is its own
+                        // control now. A sink that cannot report a level at all
+                        // is a different matter — it dims *and* stops taking
+                        // input, but stays, so the output list it opens on a
+                        // right click is still reachable.
                         dimmed: VolumeService.sinkMuted || !root.sinkLive
                         interactive: root.sinkLive
 
@@ -1382,10 +671,10 @@ Item {
                     }
 
                     // Output mute. Active means muted — the button is lit when
-                    // the mute is *engaged*, which is what a mute control
-                    // means by on. (The grid's tiles read the other way round,
-                    // because there "on" is the radio being up; these are
-                    // different questions and each is lit for its own answer.)
+                    // the mute is *engaged*, which is what a mute control means
+                    // by on. (A page's tiles read the other way round, because
+                    // there "on" is the radio being up; these are different
+                    // questions and each is lit for its own answer.)
                     ToggleButton {
                         id: outputMute
 
@@ -1457,12 +746,12 @@ Item {
                         // taken away — the gain is still a real setting while
                         // muted, and the mute is the button beside it.
                         //
-                        // A source that cannot report a level at all also
-                        // dims, and additionally stops taking input: a drag
-                        // that moved nothing was the thing to avoid. It stays
-                        // on screen though, and its right click still opens
-                        // the input list, because picking another device is
-                        // exactly the way out of that state.
+                        // A source that cannot report a level at all also dims,
+                        // and additionally stops taking input: a drag that moved
+                        // nothing was the thing to avoid. It stays on screen
+                        // though, and its right click still opens the input
+                        // list, because picking another device is exactly the
+                        // way out of that state.
                         dimmed: VolumeService.sourceMuted || !root.sourceLive
                         interactive: root.sourceLive
 
@@ -1476,11 +765,9 @@ Item {
                         }
                     }
 
-                    // Mic mute, moved here out of the 2x2 grid. It is the same
-                    // device as the slider it sits beside, and the two are
-                    // read together — "is the mic on, and how hot" is one
-                    // question. The grid it left is the connectivity one, and
-                    // the hotspot took the space.
+                    // Mic mute. It is the same device as the slider it sits
+                    // beside, and the two are read together — "is the mic on,
+                    // and how hot" is one question.
                     ToggleButton {
                         id: micMute
 
@@ -1507,8 +794,8 @@ Item {
                 }
 
                 // Only one list can be open at a time, which
-                // ControlService.menu makes true by construction rather than
-                // by these two watching each other.
+                // ControlService.menu makes true by construction rather than by
+                // these two watching each other.
                 ControlDeviceList {
                     id: inputs
 
@@ -1550,10 +837,14 @@ Item {
     // ---- the second level ------------------------------------------------
     //
     // One group of actions, arriving from the right as the panel leaves to the
-    // left. It is in the scene with no group open (at zero opacity, taking no
-    // input and contributing no height), rather than loaded and unloaded
-    // around the panel: the pill's height has to be able to ease *to* it, and
-    // a surface that does not exist yet has no height to ease to (R-C2).
+    // left: the Power group from the header, a tool row's options, the three
+    // power profiles or the three themes from a tile's chevron, the two input
+    // flags from the Input devices tile.
+    //
+    // It is in the scene with no group open (at zero opacity, taking no input
+    // and contributing no height), rather than loaded and unloaded around the
+    // panel: the pill's height has to be able to ease *to* it, and a surface
+    // that does not exist yet has no height to ease to (R-C2).
     ControlGroupView {
         id: groupView
 

@@ -38,6 +38,36 @@ Singleton {
     // Which area the video record button targets: region, fullscreen, window
     property string videoMode: "region"
 
+    // And which area a screenshot takes, which until now was a choice made at
+    // the moment of asking rather than a setting.
+    //
+    // It exists because the control centre's Tools page gives the screenshot a
+    // *row*, and a row's body has to do something. The old header circle opened
+    // the three modes instead, on the reasoning that there was no mode to
+    // default to and inventing one would have the button and the catalogue
+    // disagreeing about what a screenshot is — but the recording beside it has
+    // had exactly this property since the beginning, and nobody wondered what
+    // "record" meant. Region is the mode a person wants nine times in ten; the
+    // group behind the row still takes any of the three *now*, and still sets
+    // this.
+    property string screenshotMode: "region"
+
+    readonly property string screenshotModeName:
+        root.modeName(root.screenshotMode)
+
+    readonly property string videoModeName: root.modeName(root.videoMode)
+
+    // One spelling of the three modes, for both. The panel printed its own copy
+    // of this and so did a tooltip, which is two places for "fullscreen" to
+    // become "Full screen".
+    function modeName(mode: string): string {
+        if (mode === "fullscreen")
+            return "Fullscreen";
+        if (mode === "window")
+            return "Window";
+        return "Region";
+    }
+
     // Whether the video recording captures the mic and the webcam
     property bool videoMic: false
     property bool videoCam: false
@@ -289,6 +319,7 @@ Singleton {
 
         // region | fullscreen | window
         function setVideoMode(mode: string): void { root.videoMode = mode; }
+        function setScreenshotMode(mode: string): void { root.screenshotMode = mode; }
 
         // quickshell ipc call recorder screenshot region
         function screenshot(mode: string): void {
@@ -296,6 +327,10 @@ Singleton {
             root.takeScreenshot(value === "fullscreen" || value === "window"
                 ? value : "region");
         }
+
+        // The shot the control centre's Tools row takes: whichever mode is set,
+        // rather than one named at the call site
+        function shoot(): void { root.takeScreenshot(root.screenshotMode); }
 
         function isRecording(): bool {
             return root.screenRecording || root.audioRecording;

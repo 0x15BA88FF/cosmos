@@ -154,12 +154,6 @@ Item {
 
         }
 
-        Rectangle {
-            width: parent.width
-            height: 1
-            color: Qt.alpha(Config.foregroundColor, 0.08)
-        }
-
         Item {
             width: parent.width
             height: parent.height - root.headerHeight

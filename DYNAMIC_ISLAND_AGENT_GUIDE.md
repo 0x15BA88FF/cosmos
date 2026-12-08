@@ -34,7 +34,7 @@ It lives in one Wayland layer-shell window on the `overlay` layer, plus a second
 |---|---|---|
 | Component | `modules/island/IslandModule.qml` → `pill` | `modules/alerts/AlertStack.qml` |
 | What it is | One pill the user drives: hover to open, cycle views, click controls | Transient OSD/notification cards that appear by themselves and expire |
-| Content | exactly one of: the view conveyor, status, speech, the omni launcher, a tray item's menu, the control centre, media card, notification centre | a priority-ordered stack of independent cards |
+| Content | exactly one of: the view conveyor, status, speech, the omni launcher, a tray item's menu, the control centre, the clock panel, the assistant, media card, notification centre | a priority-ordered stack of independent cards |
 | Lifetime | persistent while the island is open | each card has its own timeout and removes itself |
 | Input | hover, click, scroll, keyboard ring | hover (pauses expiry), click/right-click (dismiss), horizontal swipe (fling away) |
 | State owner | `services/IslandService.qml` | `services/AlertService.qml` |
@@ -105,7 +105,8 @@ files/quickshell/default/
     │   ├── IslandDebug.qml    read-only runtime introspection over IPC. See §9
     │   ├── OverlayLayer.qml   the one tooltip bubble, above the panel and outside its clip
     │   ├── views/             DefaultView, StatusView, WorkspacesView, ApplicationsView,
-    │   │                      MediaView, SpeechView, AgentView (commented out),
+    │   │                      MediaView, SpeechView, AgentView (the assistant,
+    │   │                      reached from the control centre's header),
     │   │                      LauncherView + LauncherRow (the omni launcher),
     │   │                      MenuView (an icon's menu: a tray item's DBus
     │   │                      menu, or a pinned app's desktop actions),
@@ -369,27 +370,28 @@ the pill.
 | `mediaExpanded` | the pill is morphed into the media card |
 | `heldOpen` | a speech session is holding the island open on the speech view |
 | `ControlService.group` | which group of actions the control centre has opened as its second level |
-| `trayOpen` | the applications view is showing the tray instead of pins |
+| `trayOpen` | the applications view is showing the tray instead of pins; a swap inside the view, not a level in `back()` — only its chevron toggles it |
 | `menuKind` | which menu the pill is showing: `"tray"`, `"app"`, or `""` for none |
 | `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
 | `menuPath` | submenu trail inside a tray menu, as `QsMenuHandle`s; `[]` is its root |
 | `controlOpen` | the control centre (quick settings) owns the pill |
 | `clockOpen` | the clock panel (calendar, pomodoro, timer, world clocks, alarms, tasks) owns the pill |
+| `agentOpen` | the assistant owns the pill. Reached from the control centre's header; no backend behind it yet |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
 **The derived view** — one string resolving a priority chain (`IslandService.view`):
 
 ```
 launcherOpen ("launcher")  >  menuOpen ("menu")  >  controlOpen ("control")
-  >  clockOpen ("clock")  >  peeked  >  statusOpen ("status")  >  heldOpen ("speech")
-  >  views[viewIndex]
+  >  clockOpen ("clock")  >  agentOpen ("agent")  >  peeked  >  statusOpen ("status")
+  >  heldOpen ("speech")  >  views[viewIndex]
 ```
 
-The launcher, an icon's menu, the control centre and the clock panel are the four surfaces that
-outrank a peek, and for the same reason: the user is typing into one, clicking down the second,
-dragging a slider in the third and scrolling between views in the fourth, so an arriving
-notification must not swap the surface out mid-gesture. `peek()` drops a
-peek taken while any of them is up rather than letting it surface later.
+The launcher, an icon's menu, the control centre, the clock panel and the assistant are the five
+surfaces that outrank a peek, and for the same reason: the user is typing into one, clicking down
+the second, dragging a slider in the third and scrolling between views in the fourth — and will be
+typing into the fifth — so an arriving notification must not swap the surface out mid-gesture.
+`peek()` drops a peek taken while any of them is up rather than letting it surface later.
 
 `views` is `["default", "applications", "workspaces"]` — three views of *status*, i.e. what the
 machine is doing. Everything you can do *to* it is one surface away, in the control centre. There
@@ -1015,29 +1017,75 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
 ### The control centre is the only home for settings *and* actions, on two levels
 
 Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: one
-vertical stack at a fixed content width (`Config.controlWidth`). Page dots and a power button in the
-header, then **everything the shell can set or do** as a 2-column grid four rows tall that **pages
-sideways**, then the brightness, volume and microphone sliders — the last two **each with one round
-toggle beside it**, output mute and mic mute. It is an overlay view like the launcher and an icon's
-menu, and panel-shaped for the same reason.
+vertical stack at a fixed content width (`Config.controlWidth`). Page dots and **a row of action
+buttons** in the header, then **everything the shell can set** as a 2-column grid four rows tall
+that **pages sideways**, then the brightness, volume and microphone sliders — the last two **each
+with one round toggle beside it**, output mute and mic mute. It is an overlay view like the launcher
+and an icon's menu, and panel-shaped for the same reason.
 
 **The island's actions view is gone, and this is where it went.** It was the fourth cycle view: one
 row of 24px circles, reached by scrolling past the workspaces, with submenus that swapped the row's
-contents in place. Everything it offered is here now — nineteen tiles over three pages, and a second
-level for the groups:
+contents in place. Everything it offered is here now, and a second level for the groups.
+
+**The panel is split by what kind of control something is: settings below, actions above.**
 
 | | |
 |---|---|
-| Wi-Fi, Bluetooth, hotspot, airplane, DND, night light, always awake, power mode | page 1 |
-| Tailscale, Kanata, gaming mode, theme, screenshot, record screen, record audio, colour picker | page 2 |
-| speech to text, touchpad, screen input | page 3 |
+| **header** | screenshot, record screen, record audio, colour picker, speech to text, assistant · power |
+| **grid page 1** | Wi-Fi, Bluetooth, hotspot, airplane, DND, night light, always awake, power mode |
+| **grid page 2** | Tailscale, Kanata, gaming mode, theme, touchpad, screen input |
 
-**A tile is the island's one control vocabulary, and it suits an action as well as a setting.** That
-is the whole argument for the merge. A circle can say a glyph is lit and nothing else; a tile says
-what the control is called *and what it is doing* — which SSID, which power profile, how warm the
-night light is, which of four reasons Tailscale cannot be clicked, which mode a recording will use,
-whether one is running, which theme is on, that nothing is applying the touchpad flag yet. A bare
-"Off" where something more specific is available is a wasted line.
+**A tile says what a control is doing; an action has nothing to say until you ask for it.** A circle
+can say a glyph is lit and nothing else, and a tile says what the control is called *and what it is
+doing* — which SSID, which power profile, how warm the night light is, which of four reasons
+Tailscale cannot be clicked, which theme is on, that nothing is applying the touchpad flag yet. That
+argument is what put the quick toggles in a grid and it still holds for every one of them.
+
+It did not hold for the actions, and that is the correction. They were tiles here until the grid had
+nineteen of them: three pages, with the five things most often reached for — a screenshot, the two
+recordings, the colour picker, dictation — sitting on pages two and three, a scroll away from a panel
+that had just opened. An action is also a different *kind* of control: you ask for it once and it is
+over, where a setting is something you come back to read. So the actions are 28px circles in the
+header, always in the same place and never paged away, and the grid is fourteen settings over two
+pages. The theme stays a tile, because it is a setting that happens to be cycled rather than
+switched.
+
+- **What a tile's status line printed is in the tooltip**, which can say more than the tile ever
+  could: a tooltip is a bubble sized to its content, not 68px of elided text beside a chevron, so
+  "Mode · Timer · Microphone · Right click: Options" is four rows of `TooltipRows` where the tile had
+  room for one of them. A row whose value is empty is dropped, which is how "wf-recorder: Not
+  installed" appears and nothing else does.
+- **The left click acts; a right click opens the options.** That is already this panel's gesture for
+  "the settings belonging to this control" — it is how a slider opens its device list — so there is
+  one gesture rather than two, and **Shift+Enter** is the keyboard's half of it (`secondaryAction`).
+  Screenshot is the exception and opens its group on the *left* click: there are three shots and no
+  mode to default to. A chevron is what the tile wore instead, and a 28px circle has nowhere to put
+  one.
+- **A running recording is a red circle with a square in it**, which outranks the lit "my group is
+  open" tint: what the machine is *doing* matters more than which group the panel is showing.
+- **Power is pinned to the corner, separated by a wider gap** (`controlHeaderPowerGap` against
+  `controlHeaderButtonGap`) and tinted in the danger accent where the actions are monochrome. It is
+  the one button in the strip that can end the session, and at the run's own spacing it read as a
+  seventh capture action.
+- **The run is one `HeaderAction` inline component**, six call sites deep, so a call site names the
+  glyph, the action and the tooltip and nothing else. It is deliberately not in `modules/common`: a
+  header action is this panel's shape and the colours are the panel's own ground (0.15 resting, 0.25
+  hovered, 0.4 lit). It moves out on the second surface that wants one.
+- **No group has an owning tile any more.** `revealGroupOwner` / `slotForGroup` and the tiles'
+  `property string group` are deleted: they existed so a group opened from outside the panel could
+  page the grid to the tile it belonged to, and a header button does not page.
+- **Seven buttons is what fixes the size.** 7 × 28 = 196px of button, 30px of gap inside the run and
+  8px before power comes to 234px against the 276px the panel has inside its padding, leaving the
+  page dots their 15px. Measured: seven 32px buttons do not fit across this panel, and a 24px circle
+  holds no legible glyph. Verified with `islandDebug ring` — six `HeaderAction` at a 34px stride from
+  x 78, power at 284, right edge flush with the content's.
+- **The assistant is a surface, not an action** — `IslandService.agentOpen`, following the clock
+  panel's shape exactly, with no catalogue node behind it and nothing for a group to hold. The button
+  is live and goes somewhere, and `AgentView` says for itself that nothing is answering yet: dimming
+  the way in would have said "not now" where the truth is "not built". It carries no service because
+  there is no session to own, and it is a compact row rather than a panel because there is nothing to
+  lay out — a conversation changes all three together. `island openAgent|closeAgent|toggleAgent`
+  drives it.
 
 **A group of actions opens as its own view** (`ControlGroupView`), not as a strip inside the panel.
 The Power group from the header button, the screenshot modes and the recording options from their
@@ -1078,7 +1126,7 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
 - **Tiles are placed by arithmetic from a slot number**, not wrapped in per-row or per-page
   containers: a slot's page, column and row are `slot / 6`, `slot % 2` and so on. Adding a toggle is
   appending one tile with the next number and bumping `toggleCount`.
-- **Off-page tiles stay in the scene, and the keyboard ring walks all thirteen of them.** They used
+- **Off-page tiles stay in the scene, and the keyboard ring walks all fourteen of them.** They used
   to be `visible: false` a page at a time — one flag taking them out of the pointer's reach and the
   ring's together, on DI-008's reasoning — and the cost was that the ring could only ever reach the
   six tiles on screen: seven settings had no keyboard route at all, and the only way to the
@@ -1100,9 +1148,19 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
   input placeholders out of the walk, the grid's **last page held nothing reachable**, so the
   keyboard could page once and no further. A tile is also the one control here that can say *why* it
   cannot be used ("No backend yet", "Not logged in"), which is worth being able to read with the
-  keyboard. Tiles use `onActivated:`, not `onClicked:` — the two mute `ToggleButton`s beside the
-  sliders are plain `clicked`, and they are the next thing to convert if a dead one is ever
-  keyboard-reachable in a way that matters.
+  keyboard. Tiles use `onActivated:`, not `onClicked:`.
+- **The keyboard also asks `interactive` itself, before it calls anything** —
+  `IslandModule.isInertItem`, checked by `primaryAction`, `secondaryAction`, `middleAction`,
+  `longAction` and `beginSelectionPress`. It has to, and this is the part to understand before
+  touching either side: `interactive` gates a control's own `MouseArea` on `visible` (DI-008), which
+  stops the *pointer* and nothing else. The ring reaches a target by calling `clicked()` on it
+  directly, and a signal emitted from outside never passes through the gate — so a dead control
+  answered Enter while refusing the mouse. That was harmless while no `IconButton` in a ring was ever
+  non-interactive, and stopped being harmless when the header became six action buttons, four of
+  which are dim on this machine for want of grim, slurp, wf-recorder and hyprpicker. One place for
+  the rule, which also closes the gap the two mute `ToggleButton`s beside the sliders used to carry.
+  `ControlToggle` keeps its own split and is simply guarded twice; a raw `MouseArea` has no
+  `interactive` property, so the test reads `undefined` and leaves it alone.
 - **The power actions are a group like any other.** The header button calls
   `ControlService.toggleGroup("power")` and the catalogue's own six nodes open as the second level,
   with the same `ready` on the lock that needs hyprlock and the same press-and-hold on the four that
@@ -1112,17 +1170,16 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
 - **Opening a group closes a device list and vice versa.** They are different kinds of thing — a list
   expands *inside* the panel, a group *replaces* it — but a list under a grid that is sliding out has
   nowhere to be, and the panel's height is a step function of both.
-- **The power button is smaller than a tile's circle** (`controlHeaderButtonSize` 28 against
-  `controlTileIconSize` 34). The header is chrome, not a row of controls — at the tile size the
-  button read as a fifth toggle that had escaped the grid.
-- **Which tile does what, and what it opens.** A tile either acts or opens its group, never both
-  ambiguously: Screenshot opens its group (there are three shots and no mode to default to), Record
-  screen and Record audio *start and stop* on click and open their options on the chevron (that is
-  the thing you reach for, and the mode is a setting behind it), Theme cycles light → dim → dark the
-  way the power profile tile cycles its three, and Colour picker and Speech to text simply run. The
-  three with a chevron declare `property string group` — which is also how the panel finds the tile
-  *from* the group, so opening one from outside (the capture indicator, `actions open`) pages the grid
-  to the tile it belongs to.
+- **A header button is smaller than a tile's circle** (`controlHeaderButtonSize` 28 against
+  `controlTileIconSize` 34). Nothing in the header is a setting — at the tile size the buttons read
+  as a row of toggles that had escaped the grid.
+- **Which button does what, and what it opens.** A control either acts or opens its group, never
+  both ambiguously: Screenshot opens its group on the left click (there are three shots and no mode
+  to default to), Record screen and Record audio *start and stop* on the left click and open their
+  options on the right (that is the thing you reach for, and the mode is a setting behind it), Colour
+  picker and Speech to text simply run, the assistant goes to its own surface, and power opens the
+  catalogue's Power group. In the grid, Theme cycles light → dim → dark the way the power profile tile
+  cycles its three.
 - **The catalogue nodes stayed.** Everything the panel took over carries `IslandAction.onRow: false`:
   the node keeps its id, stays in the launcher's actions mode and stays runnable by
   `actions run <id>`, but nothing in the panel draws a second copy of a control it already has. That
@@ -1130,13 +1187,14 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
   dim). `ActionsService.groupNodes` applies it; `flatten` deliberately ignores it, so the launcher's
   list stays complete — 34 actions, all still runnable by name.
 - **A status line is sized against the tile, measured not guessed.** A tile has 89px for text, or
-  68px on the three whose chevron sits level with the status line. "Region, window or screen" came to
-  141px at 11px and would have elided to "Region, wi…", which says less than nothing; "Screen
-  recording" came to 102px at 12px, so the labels are "Record screen" and "Record audio". Measure
-  with `FontMetrics.advanceWidth` before writing a label into this grid.
-- **The chevron is level with the status line, not with the tile.** The label is the control's
-  identity and must not elide; the status is secondary and already elides by design, so it is the
-  half that can afford the glyph.
+  68px when a chevron sits level with the status line. "Region, window or screen" came to 141px at
+  11px and would have elided to "Region, wi…", which says less than nothing. Measure with
+  `FontMetrics.advanceWidth` before writing a label into this grid. That bound is also half of why
+  the capture actions left it: the readouts they wanted do not fit a tile, and do fit a tooltip.
+- **`ControlToggle` keeps `hasMore` and its chevron** even though no tile declares one today. It is
+  the component's capability, the chevron is level with the status line rather than the tile (the
+  label is the control's identity and must not elide; the status already does), and the next setting
+  with options behind it needs neither re-deriving.
 - **Night light left the brightness slider** when it got a tile. Two controls for one bool, and the
   tile is the better of them: it can say the warm temperature and whether `hyprsunset` is installed,
   where a bare circle could only be lit or not.
@@ -1440,13 +1498,24 @@ ViewSlot {
 }
 ```
 
+Then **give the slot an `id` and list it in `activeSlotWidth`, `activeSlotHeight` and
+`activeSlotPadding`.** This is the one step with no symptom that points at it: those three are
+`Math.max` over every slot by id, so a slot left out reports nothing and the max falls through to
+*zero* while its own view is the active one. Measured when the assistant was added — the view was
+shown, took the pill, and the one-visible-surface invariant held, while the pill drew 12px wide with
+the content clipped out of it. Add it to `islandDebug surfaces` too, so the next one is visible from
+outside.
+
 Do **not** add a special case to the panel's geometry — that was DI-017.
 
-For a **non-cycle overlay** (like status or speech), do *not* add it to `views`. Add a flag to
-`IslandService`, fold it into the derived `view` priority chain, and make sure `overlayActive` on
-`ViewSlot` accounts for it. You do not need to touch `distance`: overlays stay at position 0 and
-cross-fade, which is what `shown` handles. Encoding "hidden" as a position is the mistake that
-produced DI-001.
+For a **non-cycle overlay** (like status, speech or the assistant), do *not* add it to `views`. Add
+a flag to `IslandService`, fold it into the derived `view` priority chain, and make sure
+`overlayActive` on `ViewSlot` accounts for it — a surface that forgets to claim the pill is a surface
+that shares it, and the default view keeps drawing through and taking clicks. You do not need to
+touch `distance`: overlays stay at position 0 and cross-fade, which is what `shown` handles.
+Encoding "hidden" as a position is the mistake that produced DI-001. If the surface is also a
+*panel* (tall enough that a capsule radius would round it into an oval), add it to `panelShape` and
+`panelCorner`; a compact row like the assistant's belongs in neither.
 
 **Session state belongs in a service, not the view** — see `RecorderService`/`TogglesService` and
 DI-016. A view may be unloaded; a session must not be.

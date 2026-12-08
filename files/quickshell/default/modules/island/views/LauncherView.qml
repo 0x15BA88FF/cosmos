@@ -647,6 +647,45 @@ Item {
             LauncherService.moveSelection(LauncherService.columns);
             break;
 
+        // A whole page and the two ends, in a grid only.
+        //
+        // The emoji grid is the one place with thousands of results behind
+        // the window, and scrolling it a line at a time is not browsing — it
+        // is holding the key down. These move by the visible page and to the
+        // ends without taking anything away from text editing in the list
+        // modes, where the same keys still reach the caret.
+        case Qt.Key_PageDown:
+            if (!root.grid)
+                return;
+
+            IslandService.interact();
+            LauncherService.page(1);
+            break;
+
+        case Qt.Key_PageUp:
+            if (!root.grid)
+                return;
+
+            IslandService.interact();
+            LauncherService.page(-1);
+            break;
+
+        case Qt.Key_Home:
+            if (!root.grid)
+                return;
+
+            IslandService.interact();
+            LauncherService.select(0);
+            break;
+
+        case Qt.Key_End:
+            if (!root.grid)
+                return;
+
+            IslandService.interact();
+            LauncherService.select(LauncherService.count - 1);
+            break;
+
         // Left and Right step one cell, in a grid only.
         //
         // In every list mode they must stay unhandled and fall through to the

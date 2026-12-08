@@ -28,26 +28,34 @@ PanelWindow {
     // geometry (DI-017). Adding a second view with its own metrics meant
     // adding a second special case here; now it means declaring metrics at
     // that view's slot.
+    // **Every slot has to be listed in all three.** A slot left out of these
+    // is not a slot that merely fails to size the pill: it reports nothing, so
+    // the `Math.max` falls to the next-largest contributor, which while that
+    // view is the active one is *zero*. Measured on the assistant before it was
+    // added here — the view was shown, took the pill and the one-visible-surface
+    // invariant held, and the pill drew 12px wide with the content clipped out
+    // of it. That is the failure mode to recognise, because nothing about it
+    // looks like a missing entry in a list.
     readonly property real activeSlotHeight: Math.max(
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
         speechSlot.targetHeight, clockSlot.targetHeight,
         launcherSlot.targetHeight, menuSlot.targetHeight,
-        controlSlot.targetHeight)
+        controlSlot.targetHeight, agentSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
         speechSlot.targetWidth, clockSlot.targetWidth,
         launcherSlot.targetWidth, menuSlot.targetWidth,
-        controlSlot.targetWidth)
+        controlSlot.targetWidth, agentSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
         speechSlot.targetHorizontalPadding, clockSlot.targetHorizontalPadding,
         launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
-        controlSlot.targetHorizontalPadding)
+        controlSlot.targetHorizontalPadding, agentSlot.targetHorizontalPadding)
 
     // Falls back to the compact pill while no slot is active, which happens
     // for a frame during startup and whenever a notification surface owns
@@ -91,8 +99,8 @@ PanelWindow {
     // launcher's is its maximum rather than its current height: walking into a
     // submenu changes the row count, and a reservation that tracked the live
     // height would resize the layer surface in the middle of the morph.
-    // The control centre's term is Config.controlMaxHeight — both toggle rows,
-    // all three sliders and a full device list — and not its current height,
+    // The control centre's term is Config.controlMaxHeight — a full page, all
+    // three sliders and an open device list — and not its current height,
     // for the same reason the launcher's and the menu's are their maximums:
     // opening a device list changes the height, and a reservation that tracked
     // the live one would resize the layer surface in the middle of the morph
@@ -559,13 +567,15 @@ PanelWindow {
         if (view === "menu")
             return "menu:" + IslandService.menuKind
                 + ":" + IslandService.menuPath.length;
-        // Expanding a device list adds rows to the middle of the control
-        // centre's ring and expanding an action's options adds a strip under
-        // its grid, so each state is its own list and keys its own context —
-        // closing either then returns the ring to the control it was opened
-        // from rather than to the top of the panel
+        // Each of the control centre's pages is its own list of controls, and
+        // so is each of the states it can be in: expanding a device list adds
+        // rows to the middle of that list, and opening a group replaces it
+        // outright. So all three key the context — turning a page and coming
+        // back, or closing a list or a group, returns the ring to the control it
+        // was on rather than to the top of the panel
         if (view === "control")
-            return "control:" + ControlService.menu + ":" + ControlService.group;
+            return "control:" + ControlService.pageName
+                + ":" + ControlService.menu + ":" + ControlService.group;
         // Each of the clock panel's views is its own list of controls, so each
         // keys its own context — paging away and back returns the ring to the
         // control it was on rather than to the top of the panel
@@ -753,10 +763,11 @@ PanelWindow {
     //
     // On a surface laid out in two dimensions an arrow key means a direction
     // *on screen*, not a step along the order the targets happen to be written
-    // in. The control centre is the one such surface: its tiles are a 2-column
-    // grid, so walking it in collection order made Down from the first tile
-    // land on the second — the tile to its *right* — and Right from that one
-    // land back on the left of the row below. Which is the jank.
+    // in. The control centre and the clock panel are the two such surfaces: the
+    // centre's settings pages are a 2-column grid of tiles, so walking one in
+    // collection order made Down from the first tile land on the second — the
+    // tile to its *right* — and Right from that one land back on the left of
+    // the row below. Which is the jank.
     //
     // So the move is resolved geometrically, in the pill's own coordinates
     // (the frame the selection ring already compares targets in), in two
@@ -765,22 +776,27 @@ PanelWindow {
     //  1. Targets lying in the direction pressed *and* overlapping the source
     //     on the other axis — the same row for a sideways move, the same
     //     column for a vertical one — nearest first. The overlap test is what
-    //     keeps Right on a top-row tile from leaving the grid for the power
+    //     keeps Right on a top-row tile from leaving the page for the power
     //     button in the corner: it is to the right, but it is not in that row.
     //  2. Vertical moves only, and only when the first pass found nothing: the
     //     nearest target in that direction with the overlap requirement
     //     dropped, so Up from the bottom-left tile still reaches the power
     //     button. Deliberately *not* done sideways — the nearest thing to the
-    //     right of the grid's bottom row is a mute toggle two rows below, and
+    //     right of the page's bottom row is a mute toggle two rows below, and
     //     jumping there is exactly the jank being removed. A sideways move
     //     with nothing in its row asks the view to page instead.
     //
-    // Off-page tiles are in the ring (see ControlView) and this reads their
-    // mapped positions, so the next page really is one page-width to the
-    // right: Right from the last column finds the first column of the page
-    // over, and the grid pages itself through revealSelection() to show what
-    // the ring selected. Paging from the keyboard is not a special case
-    // anywhere — it is what "to the right" means when the grid is a strip.
+    // Only the page on screen is in the ring, so a sideways move never finds a
+    // control on another page and `pageDirection` below finds no view willing
+    // to answer. That is deliberate and it is the control centre's tab rail
+    // that paid for it: the rail is three ordinary targets in the ring, so the
+    // keyboard reaches a page the way the pointer does. While the pages were
+    // anonymous halves of one grid they had no such control, so every tile had
+    // to stay in the ring and the grid had to page itself to follow it —
+    // `keyboardReveal`, `keyboardRetarget` and `keyboardPageStep`, all three of
+    // which the centre has stopped declaring. They are still read here, duck
+    // typed like every other keyboard opt-in in this file, for the next surface
+    // that scrolls under its own ring.
     //
     // Opt-in per surface, because this is wrong for a vertical list: an icon's
     // menu is in collection order by construction, and its Up/Down also have
@@ -970,8 +986,38 @@ PanelWindow {
             && typeof item.longClicked === "function";
     }
 
+    // Whether a ring target is one of the controls that has opted out of being
+    // pressed: `interactive: false` on IconButton, ToggleButton, ControlToggle
+    // or ControlSlider — a tool that is not installed, hardware that is absent,
+    // a flag nothing applies yet.
+    //
+    // **The keyboard has to ask, because those components cannot answer for
+    // it.** `interactive` gates a control's own `MouseArea` on `visible`
+    // (DI-008), which stops the *pointer* and nothing else: the keyboard
+    // reaches a target by calling `clicked()` on it directly, and a signal
+    // emitted from outside never passes through the area that was supposed to
+    // be the gate. So a dead control answered Enter while refusing the mouse.
+    //
+    // It matters now in a way it did not before. The control centre's header is
+    // six action buttons, three of which go non-interactive on a machine
+    // without grim, wf-recorder, pw-record or hyprpicker — and the ring walks
+    // every one of them, deliberately, because a control that cannot be used is
+    // the one control that can *say why* and that is worth reading with the
+    // keyboard. Walking them was always right; firing them was not.
+    //
+    // Asked here rather than fixed in each component, which is the same
+    // argument ControlToggle's own `clicked`/`activated` split makes from the
+    // other side: one place for the rule, so the pointer and the keyboard
+    // cannot disagree. ControlToggle keeps its split as well and is simply
+    // guarded twice — the keyboard stops before it, and it swallows what gets
+    // through. A raw `MouseArea` has no `interactive` property at all, so this
+    // reads `undefined` for one and leaves it alone.
+    function isInertItem(item) {
+        return item !== null && item.interactive === false;
+    }
+
     function primaryAction(item) {
-        if (!item)
+        if (!item || island.isInertItem(item))
             return;
 
         IslandService.interact();
@@ -986,7 +1032,7 @@ PanelWindow {
 
     // Right click / context menu: Shift+Enter, Shift+Space or the Menu key
     function secondaryAction(item) {
-        if (!item)
+        if (!item || island.isInertItem(item))
             return;
 
         // A second action hands the keyboard to whatever it opened — the mic
@@ -1004,7 +1050,7 @@ PanelWindow {
 
     // Middle click: Ctrl+Enter or Ctrl+Space
     function middleAction(item) {
-        if (!item)
+        if (!item || island.isInertItem(item))
             return;
 
         // Same reasoning as secondaryAction: a modifier action is the end of
@@ -1021,7 +1067,7 @@ PanelWindow {
     // Long press: holding Enter/Space past longPressDelay. Hold-to-confirm
     // buttons have their own held signal and are armed on press instead
     function longAction(item) {
-        if (!item)
+        if (!item || island.isInertItem(item))
             return;
 
         IslandService.interact();
@@ -1056,7 +1102,11 @@ PanelWindow {
         cancelSelectionPress();
 
         const item = selectedItem;
-        if (!item)
+
+        // A control that has opted out of being pressed must not arm a hold
+        // either — see isInertItem. Checked at the press rather than only at
+        // the release, so a dead destructive row never starts filling.
+        if (!item || island.isInertItem(item))
             return;
 
         pressedItem = item;
@@ -1240,7 +1290,7 @@ PanelWindow {
 
             cancelSelectionPress();
             // An expansion inside the control centre — a device list under a
-            // slider, an action's options under the grid — is the one thing
+            // slider, a control's own level over the page — is the one thing
             // Escape dismisses instead of closing the island.
             //
             // Escape is otherwise a close, immediately and from any depth —
@@ -1457,6 +1507,7 @@ PanelWindow {
         // status indicator, which leaves it untestable from a script. Mirrors
         // expandMedia/collapseMedia, which exist for the same reason.
         function openStatus(): void { IslandService.openStatus(); }
+        function toggleStatus(): void { IslandService.toggleStatus(); }
         function closeStatus(): void { IslandService.statusOpen = false; }
         // The control centre, for the same reason: it is otherwise reachable
         // only by clicking the compact connectivity indicator. The panel's own
@@ -1465,6 +1516,11 @@ PanelWindow {
         function openControl(): void { IslandService.openControl(); }
         function closeControl(): void { IslandService.closeControl(); }
         function toggleControl(): void { IslandService.toggleControl(); }
+        // The assistant, for the same reason again: it is otherwise reachable
+        // only by clicking the button in the control centre's header.
+        function openAgent(): void { IslandService.openAgent(); }
+        function closeAgent(): void { IslandService.closeAgent(); }
+        function toggleAgent(): void { IslandService.toggleAgent(); }
         function mediaDebug(): string {
             return JSON.stringify({
                 expanded: IslandService.mediaExpanded,
@@ -1903,7 +1959,7 @@ PanelWindow {
                 applications: applicationsSlot.distance,
                 speech: speechSlot.distance, clock: clockSlot.distance,
                 launcher: launcherSlot.distance, menu: menuSlot.distance,
-                control: controlSlot.distance
+                control: controlSlot.distance, agent: agentSlot.distance
             },
             slotShown: {
                 default: defaultSlot.shown, status: statusSlot.shown,
@@ -1911,7 +1967,7 @@ PanelWindow {
                 applications: applicationsSlot.shown,
                 speech: speechSlot.shown, clock: clockSlot.shown,
                 launcher: launcherSlot.shown, menu: menuSlot.shown,
-                control: controlSlot.shown
+                control: controlSlot.shown, agent: agentSlot.shown
             },
             activeSlot: {
                 width: island.activeSlotWidth,
@@ -2183,19 +2239,19 @@ PanelWindow {
             selectionSettle.restart();
         }
 
-        // The grid paged under the ring — by wheel, by IPC, by anything that
-        // is not the ring itself moving. The selected tile may be a page away
-        // now, clipped out of sight while Enter still activated it, so the
-        // view is asked which tile stands where that one stood.
-        function onTogglePageChanged() {
-            island.retargetSelection();
-        }
-
-        // The strip slides over durationStandard, so the ring has to re-map
-        // to its tile every frame of it: mapToItem() is not reactive, and
-        // without this the ring would sit where the tile was until something
+        // The strip slides over durationStandard, so the ring has to re-map to
+        // its control every frame of it: mapToItem() is not reactive, and
+        // without this the ring would sit where the control was until something
         // else bumped the tick. Same mechanism as the pill's own width and
         // height changes above.
+        //
+        // There is no `onTogglePageChanged` beside it any more, and nothing is
+        // missing. `retargetSelection` existed because the old grid kept every
+        // tile in the ring whatever page it was on, so a page turned by wheel or
+        // IPC could leave the selection on a tile that had slid out of sight
+        // while Enter still activated it. Only the page on screen is `visible`
+        // now, so a page turn changes `ringContents` and the handler above
+        // re-walks — the same way the clock panel's does.
         function onPageOffsetChanged() {
             if (island.keyboardActive)
                 island.layoutTick++;
@@ -2474,10 +2530,14 @@ PanelWindow {
         // one-visible-surface invariant is asserted on `visible` and nothing
         // else (R-A1), so a surface that forgets to claim the pill is a surface
         // that shares it.
+        // The assistant is the same kind of claim and the same kind of bug if
+        // omitted — it is a small view rather than a panel, which changes
+        // nothing about who owns the pill while it is up.
         readonly property bool overlayActive: IslandService.launcherOpen
             || IslandService.menuOpen
             || IslandService.controlOpen
             || IslandService.clockOpen
+            || IslandService.agentOpen
             || (IslandService.peeked === ""
                 && (IslandService.statusOpen || IslandService.heldOpen))
 
@@ -3024,16 +3084,27 @@ PanelWindow {
                 }
             }
 
-            // ViewSlot {
-            //     id: agentSlot
-            //     viewName: "agent"
-            //     implicitWidth: agentView.implicitWidth
+            // The assistant. An overlay like the status view rather than a
+            // member of the cycle — `IslandService.views` does not list it, so
+            // the conveyor leaves it at 0 and it cross-fades in place — and it
+            // is reached from the control centre's header, which is the one way
+            // in.
             //
-            //     AgentView {
-            //         id: agentView
-            //         anchors.centerIn: parent
-            //     }
-            // }
+            // It publishes no `contentHeight` because it has none to publish:
+            // the view is one compact row, so the pill keeps the height it
+            // already has and only morphs its width. That changes the day the
+            // assistant has a conversation to show, and when it does this slot
+            // gains `contentHeight` and the paddings the two panels declare.
+            ViewSlot {
+                id: agentSlot
+                viewName: "agent"
+                implicitWidth: agentView.implicitWidth
+
+                AgentView {
+                    id: agentView
+                    anchors.centerIn: parent
+                }
+            }
         }
 
         // Expanded media card. It fills the same pill, so the rounded

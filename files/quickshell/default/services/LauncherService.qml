@@ -201,14 +201,22 @@ Singleton {
     // True only for emoji: nineteen hundred faces look alike at 26px and the
     // grid has no room to caption them. A wallpaper is recognised by looking
     // at it, so its filename would be noise.
-
+    readonly property bool namesSelection: root.mode === "emoji"
 
     // How many results a mode is asked for: a few screens' worth, so there is
     // something to scroll into without every mode listing everything it knows
     // on every keystroke. Derived from the page rather than fixed, because the
     // grid's page is six times the list's and a flat cap tuned for eight rows
     // left it a third full.
-    readonly property int fetchLimit: root.pageSize * 3
+    //
+    // Emoji is the exception: 0 means "all of them". Its whole point is
+    // browsing, and a cap here was the reason the grid stopped after a few
+    // pages — the rest of Unicode was loaded and unreachable. The launcher
+    // still only creates the visible window, so the full result array is a
+    // list of objects and not a list of delegates.
+    readonly property int fetchLimit:
+        root.mode === "emoji" ? 0 : root.pageSize * 3
+
     // First result of the visible window. The launcher shows `pageSize`
     // results and scrolls this window over the rest instead of growing —
     // which is also what keeps the cost flat, since only the window is ever
@@ -801,6 +809,29 @@ Singleton {
             root.selectedIndex = index;
             root.ensureVisible();
         }
+    }
+
+    // Turn a whole page at once, in a grid.
+    //
+    // `moveSelection(pageSize)` is not this: moving the selection to the first
+    // cell of the next page makes `ensureVisible` scroll by the one line needed
+    // to show it, so the window advances a line rather than a page. Here the
+    // window itself moves by `visibleLines` and the selection keeps its column
+    // and its row within the page.
+    function page(delta) {
+        if (root.count === 0)
+            return;
+
+        const columns = root.columns;
+        const lines = Math.ceil(root.count / columns);
+        const last = Math.max(0, lines - root.visibleLines);
+
+        const target = Math.max(0, Math.min(last,
+            Math.floor(root.windowStart / columns) + delta * root.visibleLines));
+        const column = root.selectedIndex % columns;
+
+        root.windowStart = target * columns;
+        root.selectedIndex = Math.min(root.count - 1, target * columns + column);
     }
 
     // Scroll the window the least amount that puts the selection inside it,

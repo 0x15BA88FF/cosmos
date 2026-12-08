@@ -133,39 +133,71 @@ Singleton {
             label: "Capture"
             hint: "Screenshots, recordings, colour picker"
 
+            // The screenshot, now shaped exactly like the recording below it:
+            // one thing that takes the picture, and the area and the timer as
+            // settings behind it.
+            //
+            // It was three immediate shots and a timer, because the control
+            // centre's way in was a circle that could not say which area it
+            // would use — so the group had to be the choice itself. The Tools
+            // row can say it ("Region · 3s"), which is what lets the choice
+            // become a setting and the row's body become the shot. Nothing
+            // asymmetric is left between a screenshot and a recording.
             IslandAction {
                 actionId: "capture.screenshot"
                 kind: "submenu"
                 icon: "camera"
                 label: "Screenshot"
+                hint: "Region, fullscreen or window"
+
+                // The Tools row is this action, so the group behind that row
+                // must not draw a second copy of it — see IslandAction.onRow.
+                // It is still the node the launcher's actions mode and
+                // `actions run capture.screenshot.shoot` reach for.
+                IslandAction {
+                    actionId: "capture.screenshot.shoot"
+                    onRow: false
+                    icon: "camera"
+                    label: "Screenshot"
+                    hint: "Take one in the chosen area"
+                    tooltip: "Screenshot: " + RecorderService.screenshotModeName
+                    ready: ToolsService.has("grim")
+
+                    onTriggered: RecorderService.takeScreenshot(
+                        RecorderService.screenshotMode)
+                }
 
                 IslandAction {
                     actionId: "capture.screenshot.region"
+                    kind: "toggle"
                     icon: "crop"
-                    label: "Screenshot region"
+                    label: "Shoot region"
                     hint: "Pick an area with slurp"
-                    ready: ToolsService.has("grim") && ToolsService.has("slurp")
+                    active: RecorderService.screenshotMode === "region"
+                    ready: ToolsService.has("slurp")
 
-                    onTriggered: RecorderService.takeScreenshot("region")
+                    onTriggered: RecorderService.screenshotMode = "region"
                 }
 
                 IslandAction {
                     actionId: "capture.screenshot.fullscreen"
+                    kind: "toggle"
                     icon: "fullscreen"
-                    label: "Screenshot fullscreen"
-                    ready: ToolsService.has("grim")
+                    label: "Shoot fullscreen"
+                    active: RecorderService.screenshotMode === "fullscreen"
 
-                    onTriggered: RecorderService.takeScreenshot("fullscreen")
+                    onTriggered: RecorderService.screenshotMode = "fullscreen"
                 }
 
                 IslandAction {
                     actionId: "capture.screenshot.window"
+                    kind: "toggle"
                     icon: "app-window-mac"
-                    label: "Screenshot window"
+                    label: "Shoot window"
                     hint: "The focused window only"
-                    ready: ToolsService.has("grim")
+                    active: RecorderService.screenshotMode === "window"
 
-                    onTriggered: RecorderService.takeScreenshot("window")
+                    onTriggered: RecorderService.screenshotMode = "window"
                 }
 
                 IslandAction {
@@ -360,11 +392,12 @@ Singleton {
             }
         }
 
-        // The power profile. Off the row, where its tile in the control centre
-        // is now the way to it — but kept here, because the three profiles are
-        // still what the launcher's actions mode and `actions run
-        // performance.balanced` address, and the tile reads and writes the same
-        // TogglesService either way.
+        // The power profile. Off the row — the Power mode tile in the control
+        // centre cycles the three, and its chevron opens this group when you
+        // want to pick one by name rather than step past two to reach it. Kept
+        // here because this is still what the launcher's actions mode and
+        // `actions run performance.balanced` address, and the tile reads and
+        // writes the same TogglesService either way.
         IslandAction {
             actionId: "performance"
             onRow: false
@@ -416,44 +449,64 @@ Singleton {
 
         // ---- quick toggles ------------------------------------------------
         //
-        // These live in the control centre, as tiles in its paged grid — one
-        // control per piece of state, in the place a person goes looking for a
-        // setting. So every one of them carries `onRow: false`: the node stays,
-        // keeps its id, and stays runnable from the launcher's actions mode or
-        // `actions run <id>`, but nothing in the panel draws a second copy of a
-        // control the grid already has.
+        // These live in the control centre, as tiles on one of its two settings
+        // pages — one control per piece of state, in the place a person goes
+        // looking for a setting. So every one of them carries `onRow: false`:
+        // the node stays, keeps its id, and stays runnable from the launcher's
+        // actions mode or `actions run <id>`, but nothing in the panel draws a
+        // second copy of a control a tile already is.
         //
-        // The island's actions row is gone entirely now, and so is the view it
-        // lived on: the actions are tiles too, and the only nodes still *drawn*
-        // from this tree are the groups a tile expands — the Power group under
-        // the header, the screenshot modes, a recording's options.
+        // The island's actions row is gone entirely, and so is the view it lived
+        // on. What is still *drawn* from this tree is the second level of that
+        // panel: the Power group behind the header's one button, the screenshot
+        // and recording options behind their Tools rows, the three power
+        // profiles and the three themes behind their tiles' chevrons, and the
+        // input group below.
 
-        // Dim: the flag is real state with its own IPC, but nothing applies it
-        // to a device yet. Doing so means naming Hyprland input devices
+        // The input devices, as one group behind one tile.
+        //
+        // They were two tiles of their own on the grid's last page, and that is
+        // the clearest example of what this panel's page budget is for: two
+        // controls, each taking a slot a working setting could have had, each
+        // saying "No backend yet". One tile that says it once, over a group
+        // holding both, costs a page slot instead of two and reads as one
+        // subject rather than two unrelated dead switches.
+        //
+        // Still dim, and for the unchanged reason: the flags are real state with
+        // their own IPC, but nothing applies them to a device yet. Doing so
+        // means naming Hyprland input devices
         // (`hyprctl keyword device:<name>:enabled`), and the device list is
-        // per-machine.
+        // per-machine. They start working the moment something consumes them.
         IslandAction {
-            actionId: "screen-input"
-            onRow: false
-            kind: "toggle"
-            icon: "monitor"
-            label: "Screen input"
-            active: InputDevicesService.screenInput
-            ready: false
-
-            onTriggered: InputDevicesService.screenInput = !InputDevicesService.screenInput
-        }
-
-        IslandAction {
-            actionId: "touchpad"
-            onRow: false
-            kind: "toggle"
+            actionId: "input"
+            kind: "submenu"
             icon: "touchpad"
-            label: "Touchpad"
-            active: InputDevicesService.touchpad
-            ready: false
+            label: "Input devices"
+            hint: "Touchpad and screen input"
 
-            onTriggered: InputDevicesService.touchpad = !InputDevicesService.touchpad
+            IslandAction {
+                actionId: "touchpad"
+                kind: "toggle"
+                icon: "touchpad"
+                label: "Touchpad"
+                hint: "No backend yet"
+                active: InputDevicesService.touchpad
+                ready: false
+
+                onTriggered: InputDevicesService.touchpad = !InputDevicesService.touchpad
+            }
+
+            IslandAction {
+                actionId: "screen-input"
+                kind: "toggle"
+                icon: "monitor"
+                label: "Screen input"
+                hint: "No backend yet"
+                active: InputDevicesService.screenInput
+                ready: false
+
+                onTriggered: InputDevicesService.screenInput = !InputDevicesService.screenInput
+            }
         }
 
         IslandAction {
@@ -502,6 +555,11 @@ Singleton {
         // Picking one changes ThemeService and nothing else — see the note
         // there. The actions are real, the theming is not, and that is why the
         // entries are not dimmed: the choice genuinely is recorded.
+        //
+        // The three carried `onRow: false` while nothing drew this group — the
+        // tile cycled them and the group was unreachable, so the flag was true
+        // of the panel rather than of the nodes. The Theme tile's chevron opens
+        // it now, so they draw.
         IslandAction {
             actionId: "theme"
             kind: "submenu"
@@ -512,7 +570,6 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.light"
-                onRow: false
                 kind: "toggle"
                 icon: "sun"
                 label: "Light theme"
@@ -523,7 +580,6 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.dim"
-                onRow: false
                 kind: "toggle"
                 icon: "sun-dim"
                 label: "Dim theme"
@@ -534,7 +590,6 @@ Singleton {
 
             IslandAction {
                 actionId: "theme.dark"
-                onRow: false
                 kind: "toggle"
                 icon: "moon"
                 label: "Dark theme"
