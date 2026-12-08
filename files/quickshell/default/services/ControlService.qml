@@ -34,6 +34,13 @@ Singleton {
     readonly property bool outputMenuOpen: root.menu === "output"
     readonly property bool inputMenuOpen: root.menu === "input"
 
+    // The third expansion, and the reason this is a string and not two
+    // booleans: the night light's warmth opens under the brightness slider
+    // exactly as a device list opens under an audio one. One value, so "only
+    // one of these is ever open" stays true by construction rather than by
+    // three flags agreeing.
+    readonly property bool warmthMenuOpen: root.menu === "warmth"
+
     // Open one list, closing whichever was open. Re-opening the one already
     // showing closes it, so a second right-click on the same slider is a
     // toggle.
@@ -212,7 +219,8 @@ Singleton {
 
         function menu(kind: string): void {
             const value = String(kind).toLowerCase();
-            root.openMenu(value === "output" || value === "input" ? value : "");
+            root.openMenu(value === "output" || value === "input"
+                || value === "warmth" ? value : "");
         }
 
         function toggleMenu(kind: string): void { root.toggleMenu(String(kind)); }

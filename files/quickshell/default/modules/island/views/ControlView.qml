@@ -179,7 +179,7 @@ Item {
     // choice wrong the way a chain of ifs can drift out of step with
     // ControlService.menu.
     readonly property real menuHeight:
-        outputs.targetHeight + inputs.targetHeight
+        outputs.targetHeight + inputs.targetHeight + warmth.targetHeight
 
     // The section gap only exists when there is something on both sides of it
     readonly property real sectionGap:
@@ -262,6 +262,12 @@ Item {
     readonly property bool inputMenuOpen:
         root.hasInput && ControlService.inputMenuOpen
 
+    // The warmth needs the daemon as well as the backlight: a slider that
+    // cannot reach hyprsunset would expand under the brightness and move
+    // nothing, which is the shape of control this panel keeps refusing to draw.
+    readonly property bool warmthMenuOpen: root.hasBacklight
+        && TogglesService.nightLightReady && ControlService.warmthMenuOpen
+
     // ---- picking a device ------------------------------------------------
     //
     // Sets the default, then leaves the list up for a moment so the tick is
@@ -288,10 +294,11 @@ Item {
     // exactly right here: the only moment the answer matters is the moment a
     // tap arrives, and then it is current.
     function insideOpenInline(point): bool {
-        const list = root.outputMenuOpen ? outputs
-            : root.inputMenuOpen ? inputs : null;
+        const open = root.outputMenuOpen ? outputs
+            : root.inputMenuOpen ? inputs
+            : root.warmthMenuOpen ? warmth : null;
 
-        return list !== null && root.insideItem(point, list);
+        return open !== null && root.insideItem(point, open);
     }
 
     function insideItem(point, item): bool {
@@ -597,29 +604,172 @@ Item {
 
             spacing: Config.controlSliderSpacing
 
-            // Brightness, on its own. No device list: a backlight has no
-            // alternatives to offer, so a right click here deliberately does
-            // nothing rather than opening an empty one.
+            // Brightness, with the night light beside it and the warmth it is
+            // set to underneath.
             //
-            // It had night light beside it until the grid above grew room for
-            // everything. Keeping both would have been two controls for one
-            // bool — and the tile is the better of the two, because it can say
-            // what the warm temperature is and whether hyprsunset is even
-            // installed, where a bare circle could only be lit or not.
-            Item {
+            // The night light belongs *here* and not in the settings grid, and
+            // the reason is the one the mutes already make: it is a second
+            // control over the same thing the slider governs — how the screen
+            // looks right now — so it is the button at the slider's trailing
+            // end, exactly where output mute sits beside volume. A tile two taps
+            // away on another page was a setting; this is part of the control.
+            //
+            // The temperature then has the shape the device lists have: a right
+            // click on the *button* expands a slider beneath, pushing the volume
+            // row down. Same gesture as a slider's device list, same expansion,
+            // same collapse to exactly zero — because "there is more behind this
+            // control" should not be two different gestures in one panel.
+            Column {
                 anchors.left: parent.left
                 anchors.right: parent.right
 
                 visible: root.hasBacklight
-                height: Config.controlSliderHeight
+                spacing: 0
 
-                ControlSlider {
-                    anchors.fill: parent
+                Item {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
 
-                    value: BacklightService.level
-                    icon: root.brightnessIcon()
+                    height: Config.controlSliderHeight
 
-                    onMoved: level => BacklightService.setLevel(level)
+                    ControlSlider {
+                        anchors.left: parent.left
+                        anchors.right: nightLight.left
+                        anchors.rightMargin: Config.controlSideGap
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        value: BacklightService.level
+                        icon: root.brightnessIcon()
+
+                        onMoved: level => BacklightService.setLevel(level)
+                    }
+
+                    // Active means the shift is *on*, which is this button
+                    // reading the same way round as the mutes beside it: lit
+                    // when the thing it names is engaged.
+                    //
+                    // Amber rather than the island's white, because that is the
+                    // colour of the effect — a lit white circle for "the screen
+                    // is warm" would be the one toggle in the panel whose accent
+                    // says nothing about what it does.
+                    ToggleButton {
+                        id: nightLight
+
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        width: Config.controlSideToggleSize
+                        height: Config.controlSideToggleSize
+
+                        icon: "sunset"
+                        iconSize: Config.controlSideToggleGlyphSize
+                        active: TogglesService.nightLight
+                        activeColor: Config.amberColor
+                        interactive: TogglesService.nightLightReady
+
+                        onClicked: {
+                            IslandService.interact();
+                            TogglesService.toggleNightLight();
+                        }
+
+                        // Right click, and Shift+Enter from the keyboard — the
+                        // pair that opens a slider's device list, so the one
+                        // gesture that means "there is more behind this" is the
+                        // same everywhere in the panel.
+                        onRightClicked: {
+                            IslandService.interact();
+                            ControlService.toggleMenu("warmth");
+                        }
+
+                        Tooltip { content: warmthTip }
+
+                        Component {
+                            id: warmthTip
+
+                            TooltipRows {
+                                title: "Night light"
+                                accent: TogglesService.nightLight
+                                    ? Config.amberColor
+                                    : Qt.alpha(Config.foregroundColor, 0.85)
+                                minContentWidth: 150
+
+                                rows: [
+                                    { k: "State", v: !TogglesService.nightLightReady
+                                        ? "hyprsunset not running"
+                                        : TogglesService.nightLight ? "On" : "Off" },
+                                    { k: "Warmth", v: TogglesService.nightLightTemperature + "K" },
+                                    { k: "Right click", v: "Set the warmth" }
+                                ]
+                            }
+                        }
+                    }
+                }
+
+                // The warmth, under the brightness it belongs to.
+                //
+                // Collapses to exactly zero and leaves the scene with it — the
+                // same contract ControlDeviceList has, animated on the same
+                // duration and easing as the pill's own height, so the volume
+                // row below pushes down at the rate the panel grows rather than
+                // chasing it (DI-004, DI-020).
+                Item {
+                    id: warmth
+
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+
+                    readonly property real targetHeight: root.warmthMenuOpen
+                        ? Config.controlMenuGap + Config.controlSliderHeight : 0
+
+                    height: warmth.targetHeight
+                    clip: true
+
+                    // Out of the input path and out of the keyboard ring once
+                    // collapsed. `visible` rather than `enabled`, for the reason
+                    // the whole panel uses it: a disabled MouseArea is not
+                    // reliably out of the input path (DI-008) and the ring walks
+                    // on `visible`.
+                    visible: warmth.height > 0.001
+
+                    Behavior on height {
+                        NumberAnimation {
+                            duration: Config.durationStandard
+                            easing.type: Config.easingStandard
+                        }
+                    }
+
+                    ControlSlider {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+
+                        height: Config.controlSliderHeight
+
+                        // Filled towards *warmer*, which is why the service
+                        // publishes a level rather than the kelvin: more night
+                        // light is a lower temperature, and a slider that
+                        // emptied as the effect grew would be backwards.
+                        value: TogglesService.nightLightLevel
+                        icon: "sunset"
+
+                        // Dim while the shift is off, like a muted sink's
+                        // slider: the warmth is still a real setting with the
+                        // night light off — it is what the next press will
+                        // apply — so it stays adjustable and says it is not in
+                        // effect.
+                        dimmed: !TogglesService.nightLight
+                        interactive: TogglesService.nightLightReady
+
+                        // Setting the warmth is also asking for it. A slider you
+                        // had to arm with a second control would be a setting
+                        // again, which is the thing this stopped being.
+                        onMoved: level => {
+                            TogglesService.setNightLightLevel(level);
+
+                            if (!TogglesService.nightLight)
+                                TogglesService.nightLight = true;
+                        }
+                    }
                 }
             }
 

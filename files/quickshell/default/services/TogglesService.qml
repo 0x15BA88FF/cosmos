@@ -5,16 +5,18 @@ import Quickshell.Io
 import Quickshell.Services.UPower
 import QtQuick
 
+import "../config"
+
 // Shared state for the island's simple toggles. They used to be local
 // placeholders in ActionsView; keeping them here lets a keybind or a script
 // change the same state as the button, and lets the alerts fire off the state
 // rather than off a click in a particular view.
 //
-// Two of them are no longer placeholders. Night light and always-awake are each
-// a program that has to be *held* running for the state to mean anything, which
-// is why they are Processes bound to the flag rather than one-shot commands: the
-// state and the thing providing it cannot drift apart if the flag is the only
-// thing that starts and stops it.
+// Two of them are no longer placeholders. Night light and always-awake each
+// need a program *held* running for the state to mean anything, which is why
+// each has a Process rather than a one-shot command — the state and the thing
+// providing it cannot drift apart if the flag is the only thing that starts and
+// stops it.
 //
 // The dark-theme toggle has left for ThemeService, which owns the theme choice
 // as a choice of several rather than a boolean.
@@ -25,27 +27,99 @@ Singleton {
     property bool alwaysAwake: false
 
     // ---- night light -----------------------------------------------------
+    //
+    // **The daemon runs for the whole session and the temperature is what the
+    // toggle changes.** That is the opposite of how this started, and the
+    // difference is what makes the control a real one.
+    //
+    // It used to be the process's *lifetime*: `hyprsunset -t 4000` started on
+    // and killed off. Which works, barely, and makes two things impossible —
+    // changing the warmth while it is on (the number was a `readonly` constant
+    // because nothing could have applied a new one), and knowing what the
+    // screen is actually wearing (the only state was "is the process up").
+    //
+    // Measured on hyprsunset 0.4.0: it opens an IPC socket and `hyprctl
+    // hyprsunset …` drives it — `temperature <K>` sets the ramp, `temperature`
+    // reads it back, and `identity` returns the screen to no shift at all. So
+    // the daemon is held up unconditionally at identity, and both the toggle and
+    // the slider are one request against it. Verified by hand before writing
+    // any of this: `temperature 4000` then `temperature` answers 4000.
+    //
+    // Nothing else on this system starts hyprsunset (it is only in
+    // modules/hyprland.nix's package list), so the shell owning the daemon is
+    // not a second claim on the ramp.
 
-    // Colour temperature hyprsunset is asked for, in kelvin. Warm enough to
-    // read as evening light without going orange.
-    readonly property int nightLightTemperature: 4000
+    // The warmth asked for while the night light is on, in kelvin. Mutable, and
+    // the slider's value: 6500 is daylight and the bottom of the range is
+    // candlelight, so this is the one setting here a person actually tunes.
+    property int nightLightTemperature: Config.nightLightDefaultTemperature
 
-    // hyprsunset holds the gamma ramp for as long as it runs, so the toggle is
-    // the process's lifetime. Gated on the binary being installed: without the
-    // gate the flag would latch on against a process that exits immediately,
-    // and the island would show a lit button over nothing.
+    // Whether the daemon is up and therefore whether any of this can work. A
+    // request against a socket that is not there fails silently, so the flag
+    // the view reads is "is there something to talk to", not "did we try".
+    readonly property bool nightLightReady:
+        ToolsService.has("hyprsunset") && sunset.running
+
+    // Held for the session rather than for the toggle. `--identity` is the
+    // no-shift start: the daemon is up, holding the ramp, and changing nothing
+    // until it is asked to.
     Process {
         id: sunset
 
-        running: root.nightLight && ToolsService.has("hyprsunset")
-        command: ["hyprsunset", "-t", String(root.nightLightTemperature)]
+        running: ToolsService.has("hyprsunset")
+        command: ["hyprsunset", "--identity"]
 
-        // Covers hyprsunset exiting on its own — a second instance already
-        // holding the ramp, or the compositor refusing it. The flag follows the
-        // process so the button stops claiming a warmth nothing is applying.
+        // A daemon that exits on its own — a second instance already holding
+        // the ramp, or the compositor refusing it — takes the flag with it, so
+        // the control stops claiming a warmth nothing is applying. `running`
+        // is bound, so Quickshell restarts it; if that fails repeatedly the
+        // flag simply stays false and the tile says Unavailable.
         onExited: function(exitCode, exitStatus) {
             root.nightLight = false;
         }
+    }
+
+    // One request, against the daemon above. Detached rather than tracked: it
+    // is a socket write that answers "ok", and a Process per temperature step
+    // would be a tracked object per drag frame.
+    function applyNightLight(): void {
+        if (!root.nightLightReady)
+            return;
+
+        Quickshell.execDetached(["hyprctl", "hyprsunset",
+            root.nightLight ? "temperature" : "identity"]
+            .concat(root.nightLight ? [String(root.nightLightTemperature)] : []));
+    }
+
+    onNightLightChanged: root.applyNightLight()
+    onNightLightTemperatureChanged: root.applyNightLight()
+
+    // The daemon comes up a moment after the shell does, so the flag may
+    // already be true (restored by nothing today, but a keybind can set it
+    // before the socket exists). Applying on readiness is what makes the state
+    // and the screen agree whichever order they arrive in.
+    onNightLightReadyChanged: if (root.nightLightReady) root.applyNightLight()
+
+    function setNightLightTemperature(kelvin: int): void {
+        root.nightLightTemperature = Math.max(
+            Config.nightLightMinTemperature,
+            Math.min(Config.nightLightMaxTemperature, Math.round(kelvin)));
+    }
+
+    // 0..1 over the configured range, which is what a slider speaks. Inverted
+    // deliberately: *more* night light is a *lower* temperature, so a slider
+    // that filled as the number rose would fill as the effect weakened.
+    readonly property real nightLightLevel:
+        1 - (root.nightLightTemperature - Config.nightLightMinTemperature)
+            / Math.max(1, Config.nightLightMaxTemperature
+                          - Config.nightLightMinTemperature)
+
+    function setNightLightLevel(level: real): void {
+        const span = Config.nightLightMaxTemperature
+            - Config.nightLightMinTemperature;
+
+        root.setNightLightTemperature(Config.nightLightMaxTemperature
+            - Math.max(0, Math.min(1, level)) * span);
     }
 
     // ---- always awake ----------------------------------------------------
@@ -133,6 +207,20 @@ Singleton {
         // quickshell ipc call toggles setNightLight true
         function setNightLight(on: bool): void { root.nightLight = on; }
         function toggleNightLight(): void { root.toggleNightLight(); }
+
+        // quickshell ipc call toggles temperature 3500
+        function temperature(kelvin: int): void {
+            root.setNightLightTemperature(kelvin);
+        }
+
+        function nightLightState(): string {
+            return JSON.stringify({
+                on: root.nightLight,
+                ready: root.nightLightReady,
+                temperature: root.nightLightTemperature,
+                level: Math.round(root.nightLightLevel * 100) / 100
+            });
+        }
 
         function setAlwaysAwake(on: bool): void { root.alwaysAwake = on; }
         function toggleAlwaysAwake(): void { root.toggleAlwaysAwake(); }

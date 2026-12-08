@@ -496,6 +496,22 @@ Singleton {
   // alert, because an alarm is the one thing here that is meant to interrupt.
   readonly property int alarmRingMinutes: 1
 
+  // ---- night light -------------------------------------------------------
+  //
+  // The warmth range the slider spans, in kelvin. 6500 is daylight — the top of
+  // the range is "no shift at all", which is what the toggle being off already
+  // means, so the slider's full-cold end agreeing with it is the point rather
+  // than a redundancy. 2500 is deep candlelight and about as far as a screen can
+  // go while text is still comfortable.
+  //
+  // hyprsunset will take values outside this; the range is a judgement about
+  // what is useful, and TogglesService clamps to it.
+  readonly property int nightLightMinTemperature: 2500
+  readonly property int nightLightMaxTemperature: 6500
+
+  // Where it starts: warm enough to read as evening light without going orange.
+  readonly property int nightLightDefaultTemperature: 4000
+
   // ---- control centre --------------------------------------------------
   //
   // The quick settings panel: a surface inside the island like the launcher
