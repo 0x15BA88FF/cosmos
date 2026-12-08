@@ -165,9 +165,32 @@ Item {
             x: grid.cellX(5); y: grid.cellY(5)
             width: grid.cellWidth
 
-            icon: "touchpad"
+            icon: InputDevicesService.touchpad ? "touchpad" : "monitor-off"
             label: "Input devices"
-            status: "No backend yet"
+
+            // What is *off*, because that is the state worth reporting: both on
+            // is the resting case and says nothing, and a tile that read "On"
+            // when half the pointers were dead would be the lie this control
+            // used to tell by saying "No backend yet".
+            status: {
+                if (!InputDevicesService.probed)
+                    return "…";
+
+                const off = [];
+                if (InputDevicesService.hasTouchpad && !InputDevicesService.touchpad)
+                    off.push("touchpad");
+                if (InputDevicesService.hasTouchscreen && !InputDevicesService.screenInput)
+                    off.push("screen");
+
+                return off.length === 0 ? "All on" : off.join(" + ") + " off";
+            }
+
+            // Lit when something is switched off, which is the state you want
+            // to notice from across the panel — the inverse of a radio tile,
+            // and the same way round the mutes are.
+            active: (InputDevicesService.hasTouchpad && !InputDevicesService.touchpad)
+                || (InputDevicesService.hasTouchscreen && !InputDevicesService.screenInput)
+            activeColor: Config.amberColor
 
             hasMore: true
             expanded: ControlService.group === "input"

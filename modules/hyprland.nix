@@ -53,9 +53,14 @@ mkFeature args {
       hyprpicker
       hyprsunset
       # OCR for the control centre's Tools page: grim and slurp take the
-      # region, tesseract reads it, wl-copy takes the text. The language data
-      # is a separate derivation and tesseract is useless without it.
-      tesseract
+      # region, tesseract reads it, wl-copy takes the text.
+      #
+      # English only, and that is not a default — `pkgs.tesseract` with no
+      # override pulls `languages.all`, which is every trained model there is
+      # (measured the hard way: a plain `nix-shell -p tesseract` was still
+      # downloading after two minutes). One language is a few megabytes and is
+      # what reading text off this screen needs; add ids here if that changes.
+      (tesseract.override { enableLanguages = [ "eng" ]; })
       wf-recorder
       pavucontrol
       wl-clipboard

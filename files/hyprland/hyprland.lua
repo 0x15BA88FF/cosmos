@@ -209,6 +209,105 @@ hl.bind(
 	{ description = "Shell: Notifications panel" }
 )
 
+-- Control centre: what clicking the compact connectivity indicator opens.
+-- The same key closes it again, like the notifications panel above.
+hl.bind(
+	mainMod .. " + C",
+	hl.dsp.exec_cmd("quickshell ipc call island toggleControl"),
+	{ description = "Shell: Control centre" }
+)
+
+-- ===========================================================================
+-- The shell's actions, on keys
+-- ===========================================================================
+--
+-- Everything here goes through one IPC call — `quickshell ipc call actions run
+-- <id>` — rather than naming a command. The action catalogue
+-- (files/quickshell/default/services/ActionsCatalog.qml) is the single place an
+-- action is described, so a bind and the control centre's tile run the same
+-- node: changing where screenshots are saved is one edit there and none here,
+-- and `quickshell ipc call actions list` prints every id these can use.
+--
+-- `run` declines an action that is not ready rather than doing half of it, so a
+-- bind for a tool that is not installed does nothing instead of failing
+-- halfway.
+
+local function action(id)
+	return hl.dsp.exec_cmd("quickshell ipc call actions run " .. id)
+end
+
+-- ---- capture --------------------------------------------------------------
+--
+-- Print takes a shot in whatever area the Tools tile is set to, and the three
+-- modifiers name an area outright without disturbing that setting. Super+Shift+S
+-- is region as well, because that is the chord every other desktop uses for it
+-- and muscle memory is worth more than a free key.
+hl.bind("Print", action("capture.screenshot.shoot"), { description = "Capture: Screenshot" })
+hl.bind("SHIFT + Print", action("capture.screenshot.region"), { description = "Capture: Screenshot region" })
+hl.bind("CTRL + Print", action("capture.screenshot.window"), { description = "Capture: Screenshot window" })
+hl.bind("ALT + Print", action("capture.screenshot.fullscreen"), { description = "Capture: Screenshot fullscreen" })
+
+hl.bind(mainMod .. " + SHIFT + S", action("capture.screenshot.region"), { description = "Capture: Screenshot region" })
+
+-- Both recordings are start/stop on one key: the same press that begins one
+-- ends it, which is what the tiles do and the only way a recording stays
+-- stoppable when the panel is closed.
+hl.bind(mainMod .. " + SHIFT + R", action("capture.video.record"), { description = "Capture: Screen recording start/stop" })
+hl.bind(mainMod .. " + SHIFT + A", action("audio.start"), { description = "Capture: Audio recording start/stop" })
+
+hl.bind(mainMod .. " + SHIFT + O", action("capture.ocr"), { description = "Capture: OCR a region to the clipboard" })
+hl.bind(mainMod .. " + SHIFT + P", action("capture.picker"), { description = "Capture: Colour picker" })
+hl.bind(mainMod .. " + SHIFT + D", action("speech"), { description = "Capture: Dictation start/stop" })
+
+-- ---- power ----------------------------------------------------------------
+--
+-- **The four destructive ones are a three-modifier chord, deliberately.** The
+-- catalogue marks logout, hibernate, reboot and shutdown `kind = "confirm"` —
+-- in the panel each is a press-and-hold, because each throws away unsaved work
+-- and the hold *is* the confirmation. A single keypress would walk straight
+-- past that, so the chord is the keyboard's equivalent: Super+Ctrl+Shift is not
+-- a thing you hit on the way to something else.
+--
+-- Lock and suspend are not destructive and are bound plainly.
+-- All on Escape, which is the one key this family can own outright. Lock was
+-- Super+L first and that is **already window-focus-right** — the hjkl loop near
+-- the top of this file binds h/j/k/l alongside the arrows, so Super+L moves
+-- focus and would have locked the session instead. Found by expanding the loops
+-- and diffing against every literal bind, which is the only way to see it.
+hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("quickshell ipc call actions open power"), { description = "Power: Menu" })
+hl.bind(mainMod .. " + SHIFT + Escape", action("power.lock"), { description = "Power: Lock" })
+hl.bind(mainMod .. " + CTRL + Escape", action("power.suspend"), { description = "Power: Suspend" })
+
+hl.bind(mainMod .. " + CTRL + SHIFT + Q", action("power.logout"), { description = "Power: Log out" })
+hl.bind(mainMod .. " + CTRL + SHIFT + R", action("power.reboot"), { description = "Power: Reboot" })
+hl.bind(mainMod .. " + CTRL + SHIFT + P", action("power.shutdown"), { description = "Power: Shut down" })
+
+-- Bound for completeness and expected to fail on this machine: the only swap
+-- here is zram (modules/power.nix) and hibernation needs somewhere persistent
+-- to write the image, so systemd refuses. The catalogue says the same thing in
+-- its own comment. A host with real swap needs nothing changed.
+hl.bind(mainMod .. " + CTRL + SHIFT + B", action("power.hibernate"), { description = "Power: Hibernate (needs real swap)" })
+
+-- ---- input devices --------------------------------------------------------
+--
+-- **Super+Shift+T is the way back from a disabled touchpad**, which is the
+-- whole reason it is bound rather than left to the panel: switching off the
+-- pointer you would use to switch it on again is a trap, and the keyboard is
+-- the escape hatch. A shell restart also re-enables both, since neither flag is
+-- persisted.
+hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("quickshell ipc call input-devices toggleTouchpad"), { description = "Input: Touchpad on/off" })
+hl.bind(mainMod .. " + CTRL + T", hl.dsp.exec_cmd("quickshell ipc call input-devices toggleScreenInput"), { description = "Input: Touchscreen on/off" })
+
+-- ---- the settings worth a key ---------------------------------------------
+--
+-- Night light and do-not-disturb, because they are the two settings reached for
+-- without wanting to look at anything. Everything else in the catalogue — the
+-- power profiles, Tailscale, kanata, gaming mode, the theme — is one
+-- `Super+/` away by name, which is a better answer than a chord nobody
+-- remembers.
+hl.bind(mainMod .. " + SHIFT + N", action("night-light"), { description = "Setting: Night light" })
+hl.bind(mainMod .. " + CTRL + N", action("dnd"), { description = "Setting: Do not disturb" })
+
 -- MONITOR CONFIG
 hl.monitor({
 	output = "",

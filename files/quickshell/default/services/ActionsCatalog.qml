@@ -523,11 +523,16 @@ Singleton {
                 kind: "toggle"
                 icon: "touchpad"
                 label: "Touchpad"
-                hint: "No backend yet"
+                hint: "Turn the touchpad off"
                 active: InputDevicesService.touchpad
-                ready: false
 
-                onTriggered: InputDevicesService.touchpad = !InputDevicesService.touchpad
+                // Dim when this machine has no touchpad, which is the honest
+                // reading of a laptop control on a desktop — and not the same
+                // as the "no backend yet" it used to say, which was true of the
+                // shell rather than of the hardware.
+                ready: InputDevicesService.hasTouchpad
+
+                onTriggered: InputDevicesService.toggleTouchpad()
             }
 
             IslandAction {
@@ -535,11 +540,11 @@ Singleton {
                 kind: "toggle"
                 icon: "monitor"
                 label: "Screen input"
-                hint: "No backend yet"
+                hint: "Turn the touchscreen off"
                 active: InputDevicesService.screenInput
-                ready: false
+                ready: InputDevicesService.hasTouchscreen
 
-                onTriggered: InputDevicesService.screenInput = !InputDevicesService.screenInput
+                onTriggered: InputDevicesService.toggleScreenInput()
             }
         }
 
