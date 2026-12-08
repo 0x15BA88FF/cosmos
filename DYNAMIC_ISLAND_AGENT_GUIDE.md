@@ -891,11 +891,23 @@ so the modifier never feels dead.
 | Shell | `\` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
 | Windows | `]` | open windows, most-recently-focused first | focus | `WindowsService` |
 | Clipboard | `;` | clipcat history, newest first | promote the clip | `ClipboardService` |
+| Theme | `'` | `Config.themes`, each with its own colour swatch | set the theme (stays open) | `ThemeService` |
 | Wallpaper | `,` | images, one scrolling strip | set the wallpaper | `WallpaperService` |
 
 Each prefix is also the key half of a Hyprland bind — `Super+Space`, `Super+/`, `Super+=`,
 `Super+.`, `Super+\`, `Super+]`, `Super+;`, `Super+,` — so the same key that enters a mode from
-the text field opens it directly from the desktop.
+the text field opens it directly from the desktop. (Theme has no bind yet; its prefix works.)
+
+**The theme is a mode and not a control-centre tile**, which is the one mode here that arrived by
+leaving somewhere else. A tile cycled three themes and its chevron opened a group restating the same
+three, so a fourth meant editing the tile, the group and the service. The list lives in
+`Config.themes` now — the file a person edits — and the mode lists whatever is in it, drawing each
+theme's own colour as a filled disc with its glyph on top, because a colour scheme is recognised by
+looking at it. Picking one keeps the launcher open, like the wallpaper mode: the point of listing six
+is trying them against each other, and the thing being judged is the surface the launcher sits on.
+ThemeService still only *records* the choice — nothing applies a palette yet — and the shape is
+pointed at that: when it becomes real the entries grow palettes and neither the mode nor any view
+changes.
 
 Three things about these worth knowing before changing them:
 
@@ -1014,42 +1026,86 @@ problem `WlrKeyboardFocus` already makes hard enough once (DI-011).
   reachable only by right-clicking an icon, and what an application published is invisible from
   outside.
 
-### The control centre is the only home for settings *and* actions, on two levels
+### The control centre is three named pages of tiles, two levels deep
 
 Clicking the connectivity indicator in the default view morphs the pill into `ControlView`: one
-vertical stack at a fixed content width (`Config.controlWidth`). Page dots and **a row of action
-buttons** in the header, then **everything the shell can set** as a 2-column grid four rows tall
-that **pages sideways**, then the brightness, volume and microphone sliders — the last two **each
-with one round toggle beside it**, output mute and mic mute. It is an overlay view like the launcher
-and an icon's menu, and panel-shaped for the same reason.
+vertical stack at a fixed content width (`Config.controlWidth`, 320 — the same 344 total the clock
+panel is). A **tab rail** and the power button in the header, then **one of three pages**, then the
+brightness, volume and microphone sliders — each with **one round toggle beside it**: night light,
+output mute, mic mute. It is an overlay view like the launcher and an icon's menu, and panel-shaped
+for the same reason.
 
 **The island's actions view is gone, and this is where it went.** It was the fourth cycle view: one
 row of 24px circles, reached by scrolling past the workspaces, with submenus that swapped the row's
-contents in place. Everything it offered is here now, and a second level for the groups.
+contents in place. Everything it offered is here, and a second level for the groups.
 
-**The panel is split by what kind of control something is: settings below, actions above.**
+**A page is a category of control, not a screenful of overflow.**
 
 | | |
 |---|---|
-| **header** | screenshot, record screen, record audio, colour picker, speech to text, assistant · power |
-| **grid page 1** | Wi-Fi, Bluetooth, hotspot, airplane, DND, night light, always awake, power mode |
-| **grid page 2** | Tailscale, Kanata, gaming mode, theme, touchpad, screen input |
+| **Connect** | Wi-Fi, Bluetooth, hotspot, airplane, Tailscale |
+| **System** | DND, always awake, power mode, gaming mode, Kanata, input devices |
+| **Tools** | screenshot, record screen, record audio, OCR, colour picker, dictation, assistant |
+| **header** | the rail · power |
+| **always on screen** | brightness + night light, volume + mute, microphone + mute |
 
-**A tile says what a control is doing; an action has nothing to say until you ask for it.** A circle
-can say a glyph is lit and nothing else, and a tile says what the control is called *and what it is
-doing* — which SSID, which power profile, how warm the night light is, which of four reasons
-Tailscale cannot be clicked, which theme is on, that nothing is applying the touchpad flag yet. That
-argument is what put the quick toggles in a grid and it still holds for every one of them.
+**Two shapes, and the page tells you which kind of thing you are looking at.** A *setting* and an
+*action* are both a capsule tile (`ControlToggle`): the tile says what a control is called **and what
+it is doing** — which SSID, which power profile, which area a recording will take, whether one is
+running — which is what a bare circle cannot. A *level* is a full-width slider with its own second
+control beside it. And **anything with a level behind it wears a chevron, which is a target**: the
+body acts, the chevron opens the group.
 
-It did not hold for the actions, and that is the correction. They were tiles here until the grid had
-nineteen of them: three pages, with the five things most often reached for — a screenshot, the two
-recordings, the colour picker, dictation — sitting on pages two and three, a scroll away from a panel
-that had just opened. An action is also a different *kind* of control: you ask for it once and it is
-over, where a setting is something you come back to read. So the actions are 28px circles in the
-header, always in the same place and never paged away, and the grid is fourteen settings over two
-pages. The theme stays a tile, because it is a setting that happens to be cycled rather than
-switched.
+It took three attempts to land there and each was right about something, which is why all three are
+written down:
 
+1. **One paged grid of nineteen tiles.** The tile was right; the mixing was not — the five things
+   reached for most often (a screenshot, the two recordings, the picker, dictation) sat on pages two
+   and three, a scroll away from a panel that had just opened, and a row of 5px dots could only say
+   "second of three" about pages that differed by nothing but what had fitted.
+2. **Six 28px circles in the header.** Always in the same place and never paged away, which fixed
+   the hunting — and a circle can say a glyph is lit and nothing else. Six indistinct discs whose
+   only readout was a tooltip you had to hover, three with a second level behind a right click
+   nothing advertised, one a start/stop and one a way to another surface: four kinds of control
+   wearing one shape.
+3. **A Tools page of full-width rows.** Each row said its name, its setting and whether it was
+   running — all true, and it bought a 190px status line. It cost one page in the panel with a
+   layout of its own, a second row component beside the group rows that already existed, and a shape
+   that said "not a tile" about controls that behave exactly like tiles.
+
+So: a category per page, in the panel's one control shape. **The cost is the long readout**, and it
+is a real trade rather than a free win — a tile has ~87px for a name and ~66px for a status beside a
+chevron, so "Region, window or screen" is not there. The status says what the next press will *do*
+("Region", "Region · 3s", "Recording") and the full picture is in the tooltip and behind the
+chevron. Measure with `FontMetrics.advanceWidth` before writing a label into this grid: that is why
+the labels read "Record screen" and not "Screen recording" (102px against 87), and it is why the
+panel is 320 wide rather than 300.
+
+- **The rail names the page you are on, and the other two are bare glyphs.** Three icons with three
+  labels is ~210px of a 276px header, so only the selected segment carries its word and the capsule
+  eases between widths — one object sliding along a rail, rather than three buttons swapping styles.
+  A dot could not do this: a category has to be nameable, and a name is something you can aim at.
+  (The clock panel's dots *are* clickable and *are* dots, because five views whose names you learn
+  once is the other side of the same trade.)
+- **Power stayed in the header.** It is the one control here that can end the session and it is
+  reached for from every page, so it is pinned to the corner it has always been in, tinted in the
+  danger accent, and opens the catalogue's own Power group as the second level.
+- **The panel is as tall as the page it is showing**, and that is a deliberate reversal of what was
+  this panel's one hard rule. A grid is exactly its own rows (`ControlTileGrid` counts its children),
+  so the sliders sit under the last tile rather than under a row of nothing: 354px on Connect and
+  System, 410px on Tools. The sliders therefore *move* when you change tabs — which is precisely
+  what the fixed height existed to prevent, and is the trade that was asked for. The clock panel
+  still works the old way.
+  - What keeps it off DI-004: the height the pill eases to (`ControlView.pageHeight`) is a **step
+    function of which page is showing**, arithmetic on a tile count and never a readback of
+    anything animated. The pill's own `Behavior on height` is what animates.
+  - The pager's box animates where that steps, because the box is the *clip* — a clip that stepped
+    would crop the outgoing page's bottom row the instant the page number changed. It also holds
+    the **taller of the two** heights while the slide runs, since height and `x` otherwise reach
+    their targets at the same rate and the tall page is cropped as it leaves.
+  - `Config.controlPageHeight` survives as the worst case only: the window reserves the deepest
+    grid once, because resizing the Wayland buffer per page change would resync with the compositor
+    mid-morph (DI-003).
 - **What a tile's status line printed is in the tooltip**, which can say more than the tile ever
   could: a tooltip is a bubble sized to its content, not 68px of elided text beside a chevron, so
   "Mode · Timer · Microphone · Right click: Options" is four rows of `TooltipRows` where the tile had
@@ -1177,27 +1233,31 @@ action is *set to*: a tick for an active toggle, the value for a cycle, a chevro
   both ambiguously: Screenshot opens its group on the left click (there are three shots and no mode
   to default to), Record screen and Record audio *start and stop* on the left click and open their
   options on the right (that is the thing you reach for, and the mode is a setting behind it), Colour
-  picker and Speech to text simply run, the assistant goes to its own surface, and power opens the
-  catalogue's Power group. In the grid, Theme cycles light → dim → dark the way the power profile tile
-  cycles its three.
+  picker, OCR and Dictation simply run, the assistant goes to its own surface, and power opens the
+  catalogue's Power group.
 - **The catalogue nodes stayed.** Everything the panel took over carries `IslandAction.onRow: false`:
   the node keeps its id, stays in the launcher's actions mode and stays runnable by
   `actions run <id>`, but nothing in the panel draws a second copy of a control it already has. That
   is a third kind of absence, distinct from `shown` (gone from everything) and `ready` (there but
   dim). `ActionsService.groupNodes` applies it; `flatten` deliberately ignores it, so the launcher's
   list stays complete — 34 actions, all still runnable by name.
-- **A status line is sized against the tile, measured not guessed.** A tile has 89px for text, or
-  68px when a chevron sits level with the status line. "Region, window or screen" came to 141px at
-  11px and would have elided to "Region, wi…", which says less than nothing. Measure with
-  `FontMetrics.advanceWidth` before writing a label into this grid. That bound is also half of why
-  the capture actions left it: the readouts they wanted do not fit a tile, and do fit a tooltip.
-- **`ControlToggle` keeps `hasMore` and its chevron** even though no tile declares one today. It is
-  the component's capability, the chevron is level with the status line rather than the tile (the
-  label is the control's identity and must not elide; the status already does), and the next setting
-  with options behind it needs neither re-deriving.
-- **Night light left the brightness slider** when it got a tile. Two controls for one bool, and the
-  tile is the better of them: it can say the warm temperature and whether `hyprsunset` is installed,
-  where a bare circle could only be lit or not.
+- **A status line is sized against the tile, measured not guessed.** A tile has ~87px for text, or
+  ~66px when a chevron sits level with the status line. "Region, window or screen" came to 141px at
+  11px and would have elided to "Region, wi…", which says less than nothing; "Screen recording" came
+  to 102px against 87, which is why the Tools labels read "Record screen". Measure with
+  `FontMetrics.advanceWidth` before writing a label into this grid — and widening the panel from 300
+  to 320 was the other half of making the tool labels fit.
+- **`ControlToggle`'s chevron is level with the status line, not the tile.** The label is the
+  control's identity and must not elide; the status already does, so it is the half that can afford
+  the glyph. Five tiles declare one today — the screenshot, both recordings, the power profile and
+  input devices.
+- **Night light is the button beside the brightness slider**, where output mute sits beside volume,
+  because it is the same kind of thing: a second control over what that slider governs. It went to a
+  tile on a settings page for one revision and came back, which is the right answer — a tile two taps
+  away on another page is a setting, and this is part of the control. Amber rather than white,
+  because that is the colour of the effect. **A right click expands a warmth slider under the
+  brightness row** — `ControlService.menu` gains `"warmth"` as a third value rather than growing a
+  flag, so "only one expansion is ever open" stays true by construction.
 - **`IslandService.openActions(id)` is all that is left of the actions view's navigation.** It opens
   the control centre (which claims the spawn surface, commits the island and takes the pill off
   whatever else held it) and expands the group named by `id`. The view had a *path* through the
@@ -1320,11 +1380,18 @@ the stack's spacing already says which controls belong together.
   blocks autoconnect, so turning the hotspot off would leave the machine off Wi-Fi until something
   reconnected it by hand. The connection to bring down is looked up as whichever one is active on
   the AP-mode device, not assumed to be called "Hotspot" — that is only nmcli's default name.
-- **Night light is a tile now, not a button beside brightness.** It runs hyprsunset for real —
-  `TogglesService` holds a `Process` whose `running` follows the flag, gated on the binary being
-  installed, and `onExited` drops the flag so the control cannot claim a warmth nothing is applying.
-  The tile is what made the side toggle redundant: it can say the temperature and say "Unavailable"
-  when hyprsunset is missing, where a bare circle could only be lit or not.
+- **The night light holds a daemon up and changes its temperature; it is not the process's
+  lifetime.** That is what makes it a real control rather than a switch. It used to be
+  `hyprsunset -t 4000` started on and killed off — which makes changing the warmth while it is on
+  impossible (the kelvin was a `readonly` constant, because nothing could have applied a new one)
+  and makes "what is the screen wearing" unanswerable (the only state was "is the process up").
+  Measured on hyprsunset 0.4.0: the daemon opens an IPC socket and `hyprctl hyprsunset …` drives it —
+  `temperature <K>` sets, `temperature` reads back, `identity` returns the screen to no shift. So it
+  is held up for the session at `--identity` and both the toggle and the slider are one request
+  against it. Verified every step 2500→6500K comes back as the value asked for; off reads back as
+  6500, which *is* no shift, so the slider's cold end and the toggle being off agree by construction.
+  The slider carries a 0..1 *level* rather than kelvin, inverted — more night light is a lower
+  temperature, and a slider that emptied as the effect grew would be backwards.
 - **The radios are native writes, with one fallback that had to be measured.**
   `Networking.wifiEnabled` and `BluetoothAdapter.enabled` are both writable, so neither needs
   `nmcli` or `bluetoothctl`. But BlueZ cannot power an adapter that rfkill is holding down —
@@ -1336,10 +1403,10 @@ the stack's spacing already says which controls belong together.
   Wi-Fi needs none of this: NetworkManager owns rfkill itself.
 - IPC: `island openControl|closeControl|toggleControl` drives the surface; `network
   hotspot|toggleHotspot|state` drives and reports the hotspot (and which interface it resolved);
-  `control menu|toggleMenu|closeMenu|group|toggleGroup|closeGroup|scrollToggles|page|state` drives
-  the inline device lists, the group the panel has open as its second level (`group power`,
-  `group capture.video`) and the toggle grid's page (`scrollToggles <delta> <maxPage>` relative,
-  `page <i> <maxPage>` absolute); `control hardware` reports which controls are
+  `control menu|toggleMenu|closeMenu|group|toggleGroup|closeGroup|page|view|next|previous|state`
+  drives the inline expansions (`menu output`, `menu input`, `menu warmth`), the group the panel has
+  open as its second level (`group power`, `group capture.video`) and which page is showing
+  (`page 2`, `view tools`); `control hardware` reports which controls are
   being offered and why, since each flag comes from a different subsystem (sysfs, pipewire,
   NetworkManager, BlueZ) and any one of them can be the one that is not ready. `radio
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
