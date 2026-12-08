@@ -110,6 +110,31 @@ QtObject {
     // complete.
     property bool onRow: true
 
+    // Whether the action appears in the launcher's **flat searchable list**.
+    //
+    // The fourth kind of absence, and the mirror of `onRow`: that one hides a
+    // node from the surface that draws its group, this one hides it from the
+    // list you reach by typing. A node can be in both, either or neither, and
+    // the four together are the whole vocabulary:
+    //
+    //   shown   gone from everything
+    //   ready   there, dim, and inert
+    //   onRow   the panel draws it some other way
+    //   listed  the launcher's actions mode does not offer it
+    //
+    // What it is for: an *option* of an action is not an action. "Shoot
+    // region", "Shoot fullscreen", "Shoot window" and "Screenshot timer" are
+    // four ways of configuring one thing, and listing them beside "Screenshot"
+    // makes a search for it return five rows where one is wanted — four of
+    // which only make sense once you are already looking at the control. They
+    // belong in the group behind the tile's chevron, which is exactly where
+    // they are.
+    //
+    // Running one by id is unaffected, deliberately: `actions run
+    // capture.screenshot.region` still works and three keybinds depend on it.
+    // This is about what the launcher *offers*, not about what exists.
+    property bool listed: true
+
     // Tooltip text; "" falls back to `label`. A separate property because
     // several tooltips name the state rather than the action ("Performance
     // mode: Balanced"), and that has to stay a binding.

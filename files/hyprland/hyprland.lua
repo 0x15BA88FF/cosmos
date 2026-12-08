@@ -239,21 +239,42 @@ end
 -- ---- capture --------------------------------------------------------------
 --
 -- Print takes a shot in whatever area the Tools tile is set to, and the three
--- modifiers name an area outright without disturbing that setting. Super+Shift+S
--- is region as well, because that is the chord every other desktop uses for it
--- and muscle memory is worth more than a free key.
-hl.bind("Print", action("capture.screenshot.shoot"), { description = "Capture: Screenshot" })
-hl.bind("SHIFT + Print", action("capture.screenshot.region"), { description = "Capture: Screenshot region" })
-hl.bind("CTRL + Print", action("capture.screenshot.window"), { description = "Capture: Screenshot window" })
-hl.bind("ALT + Print", action("capture.screenshot.fullscreen"), { description = "Capture: Screenshot fullscreen" })
+-- modifiers name an area outright without disturbing that setting.
+--
+-- **The three modifiers go through `recorder screenshot <area>`, not through a
+-- catalogue action**, and that is not inconsistency for its own sake:
+-- `capture.screenshot.region` and friends are `kind = "toggle"` nodes that
+-- *select the area* for the next shot. They are the options behind the
+-- Screenshot tile's chevron, not three ways of shooting. Bound to a key they
+-- silently changed a setting and took no picture — which is exactly what these
+-- four binds did until it was measured: `actions run` answered `true`, no file
+-- appeared, and nothing anywhere said why.
+--
+-- `recorder screenshot <area>` shoots in the area it is given and leaves the
+-- setting alone, which is what a key named after an area should do.
+local function shoot(area)
+	return hl.dsp.exec_cmd("quickshell ipc call recorder screenshot " .. area)
+end
 
-hl.bind(mainMod .. " + SHIFT + S", action("capture.screenshot.region"), { description = "Capture: Screenshot region" })
+hl.bind("Print", action("capture.screenshot.shoot"), { description = "Capture: Screenshot" })
+hl.bind("SHIFT + Print", shoot("region"), { description = "Capture: Screenshot region" })
+hl.bind("CTRL + Print", shoot("window"), { description = "Capture: Screenshot window" })
+hl.bind("ALT + Print", shoot("fullscreen"), { description = "Capture: Screenshot fullscreen" })
+
+-- Super+Shift+S is region as well, because that is the chord every other
+-- desktop uses for it and muscle memory is worth more than a free key.
+hl.bind(mainMod .. " + SHIFT + S", shoot("region"), { description = "Capture: Screenshot region" })
 
 -- Both recordings are start/stop on one key: the same press that begins one
 -- ends it, which is what the tiles do and the only way a recording stays
 -- stoppable when the panel is closed.
 hl.bind(mainMod .. " + SHIFT + R", action("capture.video.record"), { description = "Capture: Screen recording start/stop" })
-hl.bind(mainMod .. " + SHIFT + A", action("audio.start"), { description = "Capture: Audio recording start/stop" })
+-- `recorder toggleAudio` and not `actions run audio.start`: that node carries
+-- `shown: !RecorderService.audioRecording`, so while a recording runs it is
+-- hidden and `run` declines it — the key started a recording and then could not
+-- stop one. The screen recording's node *is* a real toggle, so it stays an
+-- action.
+hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("quickshell ipc call recorder toggleAudio"), { description = "Capture: Audio recording start/stop" })
 
 hl.bind(mainMod .. " + SHIFT + O", action("capture.ocr"), { description = "Capture: OCR a region to the clipboard" })
 hl.bind(mainMod .. " + SHIFT + P", action("capture.picker"), { description = "Capture: Colour picker" })

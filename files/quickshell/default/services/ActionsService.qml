@@ -132,6 +132,12 @@ Singleton {
             if (!action.shown)
                 continue;
 
+            // An option of an action is not an action — see
+            // IslandAction.listed. It stays runnable by id; it is simply not
+            // something the launcher offers.
+            if (!action.listed)
+                continue;
+
             if (action.kind === "submenu") {
                 // A submenu's label is the group its children are listed
                 // under, so the launcher can show "Power · Reboot" without the

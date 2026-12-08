@@ -169,6 +169,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.screenshot.region"
+                    listed: false
                     kind: "toggle"
                     icon: "crop"
                     label: "Shoot region"
@@ -181,6 +182,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.screenshot.fullscreen"
+                    listed: false
                     kind: "toggle"
                     icon: "fullscreen"
                     label: "Shoot fullscreen"
@@ -191,6 +193,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.screenshot.window"
+                    listed: false
                     kind: "toggle"
                     icon: "app-window-mac"
                     label: "Shoot window"
@@ -202,6 +205,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.screenshot.delay"
+                    listed: false
                     kind: "cycle"
                     icon: "timer"
                     label: "Screenshot timer"
@@ -247,6 +251,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.video.region"
+                    listed: false
                     kind: "toggle"
                     icon: "crop"
                     label: "Record region"
@@ -257,6 +262,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.video.fullscreen"
+                    listed: false
                     kind: "toggle"
                     icon: "fullscreen"
                     label: "Record fullscreen"
@@ -267,6 +273,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.video.window"
+                    listed: false
                     kind: "toggle"
                     icon: "app-window-mac"
                     label: "Record window"
@@ -277,6 +284,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.video.delay"
+                    listed: false
                     kind: "cycle"
                     icon: "timer"
                     label: "Recording timer"
@@ -292,6 +300,7 @@ Singleton {
 
                 IslandAction {
                     actionId: "capture.video.mic"
+                    listed: false
                     kind: "toggle"
                     icon: "mic"
                     label: "Record microphone"
@@ -306,6 +315,7 @@ Singleton {
                 // which does not exist yet.
                 IslandAction {
                     actionId: "capture.video.camera"
+                    listed: false
                     kind: "toggle"
                     icon: "camera"
                     label: "Record webcam"
@@ -393,6 +403,7 @@ Singleton {
 
             IslandAction {
                 actionId: "audio.pause"
+                listed: false
                 kind: "toggle"
                 icon: "pause"
                 label: "Pause recording"
@@ -546,6 +557,126 @@ Singleton {
 
                 onTriggered: InputDevicesService.toggleScreenInput()
             }
+        }
+
+        // ---- the radios ---------------------------------------------------
+        //
+        // The Connect page's tiles as actions. They were the one category the
+        // catalogue did not cover: every other control in the panel had a node
+        // behind it, so "turn Wi-Fi off" was the one thing you could do with the
+        // pointer and not by name.
+        //
+        // All `onRow: false` — the page draws them as tiles, and a group
+        // restating them would be a second copy of one piece of state.
+        //
+        // Routed through RadioService rather than NetworkService and
+        // BluetoothService directly, for the reason the tiles are: switching a
+        // radio *on* is also the gesture that cancels airplane mode, and that
+        // rule belongs to whoever performs the gesture.
+        IslandAction {
+            actionId: "wifi"
+            onRow: false
+            kind: "toggle"
+            icon: "wifi"
+            activeIcon: "wifi"
+            label: "Wi-Fi"
+            hint: "Turn the wireless radio on or off"
+            active: NetworkService.wifiEnabled
+            ready: NetworkService.wifiPresent
+            tooltip: !NetworkService.wifiPresent ? "Wi-Fi: no adapter"
+                : NetworkService.activeSsid !== ""
+                    ? "Wi-Fi: " + NetworkService.activeSsid
+                    : NetworkService.wifiEnabled ? "Wi-Fi: not connected" : "Wi-Fi: off"
+
+            onTriggered: RadioService.toggleWifi()
+        }
+
+        IslandAction {
+            actionId: "bluetooth"
+            onRow: false
+            kind: "toggle"
+            icon: "bluetooth"
+            activeIcon: "bluetooth"
+            label: "Bluetooth"
+            hint: "Turn the Bluetooth adapter on or off"
+            active: BluetoothService.enabled
+            ready: BluetoothService.adapterPresent
+
+            onTriggered: RadioService.toggleBluetooth()
+        }
+
+        // Airplane mode switches the other two off and remembers what they
+        // were, which is why it is RadioService's own state and not derived
+        // from both radios being down — see the note there.
+        IslandAction {
+            actionId: "airplane"
+            onRow: false
+            kind: "toggle"
+            icon: "plane"
+            label: "Airplane mode"
+            hint: "Switch every radio off"
+            active: RadioService.active
+            ready: RadioService.available
+
+            onTriggered: RadioService.toggle()
+        }
+
+        IslandAction {
+            actionId: "hotspot"
+            onRow: false
+            kind: "toggle"
+            icon: "radio-tower"
+            label: "Hotspot"
+            hint: "Share this connection over Wi-Fi"
+            active: NetworkService.hotspotActive
+
+            // Needs a Wi-Fi interface to run on, and nmcli needs a name for
+            // it — so "available" is "we resolved an interface", which is also
+            // exactly the condition under which the nmcli call is worth making.
+            ready: NetworkService.wifiPresent
+                && NetworkService.hotspotDevice !== ""
+
+            onTriggered: NetworkService.toggleHotspot()
+        }
+
+        // ---- the mutes ----------------------------------------------------
+        //
+        // The two buttons beside the volume and microphone sliders. Bound to
+        // keys by the compositor already (XF86AudioMute, XF86AudioMicMute),
+        // which is the argument for having them here too rather than against
+        // it: a laptop without those keys has no other way to reach them by
+        // name, and the launcher is where you look for a thing you cannot find.
+        //
+        // Active means *muted* — lit when the mute is engaged, which is what a
+        // mute control means by on, and the opposite way round from the radios
+        // above. The two questions are different and each reads for its own
+        // answer.
+        IslandAction {
+            actionId: "mute"
+            onRow: false
+            kind: "toggle"
+            icon: "volume-2"
+            activeIcon: "volume-x"
+            label: "Mute output"
+            hint: "Silence the default output"
+            active: VolumeService.sinkMuted
+            ready: VolumeService.sinkReady
+
+            onTriggered: VolumeService.toggleMuted()
+        }
+
+        IslandAction {
+            actionId: "mic-mute"
+            onRow: false
+            kind: "toggle"
+            icon: "mic"
+            activeIcon: "mic-off"
+            label: "Mute microphone"
+            hint: "Silence the default input"
+            active: VolumeService.sourceMuted
+            ready: VolumeService.sourceReady
+
+            onTriggered: VolumeService.toggleSourceMuted()
         }
 
         IslandAction {
