@@ -198,17 +198,31 @@ Rectangle {
                 border.width: 1
                 border.color: Qt.alpha(Config.foregroundColor, 0.25)
 
-                Icon {
+                // A Loader, and `active` is what gates it — not `visible`.
+                //
+                // `Icon` resolves its path through a FileView whether or not it
+                // is visible, so an Icon under this (invisible) swatch on every
+                // app and emoji row — both of which carry `icon: ""` — asks the
+                // icon set for ".svg" and logs the failed read. Measured: it
+                // doubled the standing count of those warnings. The same reason
+                // the artwork above is a Loader, said in the same file.
+                Loader {
                     anchors.centerIn: parent
 
-                    name: root.item.icon ?? ""
-                    size: 12
+                    active: swatch.shown && String(root.item.icon ?? "") !== ""
 
-                    // Opaque on purpose, like every other Icon in the shell —
-                    // see the note below on why a colour carrying alpha cannot
-                    // be handed to one.
-                    color: swatch.luma > 0.5
-                        ? Config.backgroundColor : Config.foregroundColor
+                    sourceComponent: Component {
+                        Icon {
+                            name: root.item.icon ?? ""
+                            size: 12
+
+                            // Opaque on purpose, like every other Icon in the
+                            // shell — see the note below on why a colour
+                            // carrying alpha cannot be handed to one.
+                            color: swatch.luma > 0.5
+                                ? Config.backgroundColor : Config.foregroundColor
+                        }
+                    }
                 }
             }
 
