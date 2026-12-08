@@ -549,7 +549,13 @@ Singleton {
   // content is a grid and three full-width sliders, and a width that moved
   // with the longest status line would wobble the island every time a device
   // name or an SSID changed underneath it.
-  readonly property int controlWidth: 300
+  // 320 rather than 300, and the clock panel's 344 total is the reason it is
+  // this number: both of the island's big panels are the same width now, and
+  // the measurement that forced it is the Tools page. A tile's text column is
+  // `(width - 2*padding - tileGap)/2` less the circle and two insets — 77px at
+  // 300, where "Record screen" is 85 and "Colour picker" 79 (FontMetrics at
+  // 12px). 320 makes it 87 and every tool label fits without eliding.
+  readonly property int controlWidth: 320
   readonly property int controlPadding: 12
 
   // A panel corner rather than a capsule one, like the launcher and the
@@ -759,7 +765,9 @@ Singleton {
   // holds two lines of text with room to breathe — the group rows are 40, and
   // this is the same anatomy at the same width, so landing close to them is
   // the point rather than a coincidence.
-  readonly property int controlToolRows: 6
+  // Retained for the group rows the tool tiles' chevrons open, which are the
+  // same shape at the same width. The Tools *page* is a tile grid now, so the
+  // row count that used to set the panel's height is gone with it.
   readonly property int controlToolRowHeight: 36
   readonly property int controlToolRowSpacing: 2
 
@@ -836,12 +844,12 @@ Singleton {
       controlTileHeight * controlToggleRows
       + controlTileGap * (controlToggleRows - 1)
 
-  readonly property int controlToolsHeight:
-      controlToolRowHeight * controlToolRows
-      + controlToolRowSpacing * (controlToolRows - 1)
-
-  readonly property int controlPageHeight:
-      Math.max(controlTilesHeight, controlToolsHeight)
+  // One shape for every page now, which is the simplification the Tools grid
+  // bought: this used to be `max(tiles, tool rows)` because the two pages were
+  // laid out differently — four rows of tiles came to 216 and six rows of
+  // actions to 226, so a settings page ended ten pixels above where the Tools
+  // page did. Three tile grids have one height by construction.
+  readonly property int controlPageHeight: controlTilesHeight
 
   // Between one page and the next in the strip. The pages are laid end to end
   // with a gap, so the one waiting off the right edge cannot show a sliver of

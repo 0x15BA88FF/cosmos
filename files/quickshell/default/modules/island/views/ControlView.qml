@@ -51,13 +51,21 @@ import "../../../services"
 // kinds of control wearing one shape, in the one strip of the panel with no room
 // to explain itself.
 //
-// So: **three kinds of control, three shapes.** A *setting* is a capsule tile
-// (ControlToggle) on one of the two settings pages. A *level* is a full-width
-// slider, always on screen. An *action* is a full-width row (ControlToolRow) on
-// the Tools page, where it has 190px for a name and a status instead of 28px of
-// circle. And **anything with a level behind it wears a chevron, which is a
-// target** — on a tile, a square around the glyph; on a row, its own column
-// behind a hairline when the body does something different.
+// So: **two shapes, and a category per page.** A *setting* and an *action* are
+// both a capsule tile (ControlToggle) — the tile says what a control is called
+// and what it is doing, which is what a 28px circle could not — and they are
+// told apart by the page they are on rather than by their shape. A *level* is a
+// full-width slider, always on screen, with its own second control beside it
+// (the mutes, and the night light). And **anything with a level behind it wears
+// a chevron, which is a target**: a square around the tile's glyph, where the
+// body acts and the chevron opens.
+//
+// The Tools page was a page of full-width rows for exactly one revision, and
+// what it bought was a 190px status line — "Region, window or screen" in full.
+// What it cost was more: one page in the panel with a layout of its own, a
+// second row component beside the group rows it already had, and a shape that
+// said "this is not a tile" about controls that behave exactly like tiles. The
+// long readouts went to the tooltips, where a detail you read once belongs.
 //
 // Power is the one action that stayed in the header. It is pinned to the corner
 // it has always been in, tinted in the danger accent, and opens the catalogue's

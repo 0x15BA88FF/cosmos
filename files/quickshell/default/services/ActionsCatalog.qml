@@ -203,6 +203,7 @@ Singleton {
                 IslandAction {
                     actionId: "capture.screenshot.delay"
                     kind: "cycle"
+                    icon: "timer"
                     label: "Screenshot timer"
                     values: [0, 3, 5, 10]
                     value: RecorderService.screenshotDelay
@@ -226,9 +227,10 @@ Singleton {
                 // else, and not a lit video glyph.
                 IslandAction {
                     actionId: "capture.video.record"
-                    // The Screen recording tile is this button, so the strip of
-                    // options behind that tile must not draw a second copy of
-                    // it — see IslandAction.onRow.
+                    // The Screen recording tile is this button, so the group
+                    // behind that tile must not draw a second copy of it — see
+                    // IslandAction.onRow. It still names its glyph, because the
+                    // launcher lists this node by name.
                     onRow: false
                     icon: "video"
                     activeIcon: "square"
@@ -276,6 +278,7 @@ Singleton {
                 IslandAction {
                     actionId: "capture.video.delay"
                     kind: "cycle"
+                    icon: "timer"
                     label: "Recording timer"
                     values: [0, 3, 5, 10]
                     value: RecorderService.videoDelay
@@ -311,6 +314,38 @@ Singleton {
 
                     onTriggered: RecorderService.videoCam = !RecorderService.videoCam
                 }
+            }
+
+            // Text off the screen: pick a region, read it, and the words are on
+            // the clipboard.
+            //
+            // The same shape as the colour picker — a region, one result, the
+            // clipboard — which is why it lives beside it rather than under
+            // Screenshot. A screenshot's product is a file you keep; this one's
+            // is a string you are about to paste, and the region is a means
+            // rather than the point.
+            //
+            // `-` for tesseract's output path writes to stdout, so nothing is
+            // left on disk: the PNG goes to a temp file that the pipeline
+            // deletes, and only the text survives. `--dpi 96` is the screen's
+            // own density, which tesseract otherwise guesses at and warns
+            // about; psm 6 says "a block of text", which is what a screenshot
+            // of a paragraph is.
+            IslandAction {
+                actionId: "capture.ocr"
+                onRow: false
+                icon: "scan-text"
+                label: "OCR"
+                hint: "Read text off the screen to the clipboard"
+                ready: ToolsService.has("tesseract")
+                    && ToolsService.has("grim") && ToolsService.has("slurp")
+
+                onTriggered: CommandService.run(
+                    'f="$(mktemp --suffix=.png)"'
+                    + ' && trap \'rm -f "$f"\' EXIT'
+                    + ' && grim -g "$(slurp)" "$f"'
+                    + ' && tesseract "$f" - --dpi 96 --psm 6 2>/dev/null'
+                    + ' | wl-copy')
             }
 
             IslandAction {

@@ -36,7 +36,8 @@ Singleton {
         "hyprlock",
         "pw-record",
         "systemd-inhibit",
-        "tailscale"
+        "tailscale",
+        "tesseract"
     ]
 
     // Names found on PATH. Empty until the first probe finishes, which is why

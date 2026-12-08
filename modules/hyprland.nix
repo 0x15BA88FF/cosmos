@@ -52,6 +52,10 @@ mkFeature args {
       hyprlock
       hyprpicker
       hyprsunset
+      # OCR for the control centre's Tools page: grim and slurp take the
+      # region, tesseract reads it, wl-copy takes the text. The language data
+      # is a separate derivation and tesseract is useless without it.
+      tesseract
       wf-recorder
       pavucontrol
       wl-clipboard
