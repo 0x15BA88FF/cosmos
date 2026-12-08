@@ -12,6 +12,32 @@ Singleton {
     // empty when the machine exposes no backlight (desktop monitors)
     property string device: ""
 
+    // The same device as brightnessctl names it: the last path segment, and
+    // nothing else.
+    //
+    // **The two are not interchangeable, and conflating them is why this
+    // slider did nothing for as long as it existed.** The FileViews below read
+    // sysfs and need the full path; `brightnessctl --device` takes a *name* and
+    // answers "Device '/sys/class/backlight/intel_backlight' not found" to a
+    // path. So every write this service made failed, the optimistic value held
+    // for the length of `writeHold`, and then the poll read the device back and
+    // the control snapped to where it had been — "it doesn't change and it just
+    // resets after", exactly.
+    //
+    // Nothing surfaced it because nothing could: the failure is a line on
+    // brightnessctl's stdout, the Process collects no output, and a *write* that
+    // names no device still exits 0. (A `get` exits 1, which is how it was
+    // finally pinned down.) Hence `writeFailed` below — the service now reads
+    // its own tool's complaint rather than assuming a spawn is a success.
+    readonly property string deviceName: {
+        const path = String(root.device ?? "");
+        if (path === "")
+            return "";
+
+        const at = path.lastIndexOf("/");
+        return at >= 0 ? path.slice(at + 1) : path;
+    }
+
     // The device's brightness ceiling, from max_brightness; 0 until the
     // device is known and read
     property int max: 0
@@ -131,7 +157,11 @@ Singleton {
     }
 
     function write(fraction: real): void {
-        setter.command = ["brightnessctl", "--device", root.device, "set", Math.round(fraction * 100) + "%"];
+        if (root.deviceName === "")
+            return;
+
+        setter.command = ["brightnessctl", "--device", root.deviceName,
+                          "set", Math.round(fraction * 100) + "%"];
         setter.running = true;
     }
 
@@ -166,7 +196,58 @@ Singleton {
         repeat: false
     }
 
+    // Whether the last write was refused, and by what. Held rather than only
+    // logged so the panel can say so: a slider that silently will not move is
+    // the worst of the three possible states, and the other two ("it moved" and
+    // "there is no backlight") are already visible.
+    property string writeFailed: ""
+
     Process {
         id: setter
+
+        // brightnessctl prints its complaint and exits 0 on a failed *set*, so
+        // the exit code is not the signal — the output is. Collected rather than
+        // discarded for exactly that reason.
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const output = String(text);
+
+                root.writeFailed = output.includes("not found")
+                    ? output.trim().split("\n")[0] : "";
+            }
+        }
+
+        stderr: StdioCollector {
+            onStreamFinished: {
+                const output = String(text).trim();
+                if (output !== "")
+                    root.writeFailed = output.split("\n")[0];
+            }
+        }
+    }
+
+    IpcHandler {
+        target: "backlight"
+
+        // quickshell ipc call backlight set 50
+        function set(percent: int): void {
+            root.setLevel(Math.max(0, Math.min(100, percent)) / 100);
+        }
+
+        function step(delta: int): void {
+            root.setLevel(root.level + delta / 100);
+        }
+
+        function state(): string {
+            return JSON.stringify({
+                device: root.device,
+                deviceName: root.deviceName,
+                ready: root.ready,
+                max: root.max,
+                brightness: root.brightness,
+                level: Math.round(root.level * 100) / 100,
+                writeFailed: root.writeFailed
+            });
+        }
     }
 }
