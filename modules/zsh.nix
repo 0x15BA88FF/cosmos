@@ -4,7 +4,7 @@ mkFeature args {
   system = { pkgs, ... }: {
     environment.sessionVariables = {
       ZDOTDIR = "$HOME/.config/zsh";
-      HISTFILE = "$HOME/.local/state/bash/history";
+      HISTFILE = "$HOME/.local/state/zsh/history";
     };
 
     programs.zsh = {
