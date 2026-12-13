@@ -1944,9 +1944,11 @@ The seven reported issues reduce to four architectural causes:
 
 - **DI-014** — no transition-complete signal; six `duration + 20` timers stand in for one. **Left
   open by decision** — replacing them was considered and declined (the timers are robust precisely
-  because they are unconditional). Read its entry before changing it.
-- **DI-021** — a standing burst of `modelData is not defined` errors from the notification
-  delegates. Pre-existing and harmless in effect, but it is log noise that hides real errors.
+  because they are unconditional). The reasoning is in §8.
+- **DI-021** — `FIXED`. The notification delegates it was reported against were rewritten and no
+  longer warn; the same teardown dereference had reappeared in the Wi-Fi and Bluetooth pickers and
+  is now guarded there. Verified by driving both pickers and the notification centre over IPC with
+  a clean log.
 - **DI-022** — Quickshell's hot reload misses `modules/common/` edits. Tooling, not the island.
 
 **Three fixed failure modes worth knowing, because they were all misleading:**
@@ -2017,8 +2019,7 @@ Genuinely unaddressed: interrupting a transition mid-flight is emergent rather t
 `AlertCard.removeTimer` and `IslandService.resetView` still carry hand-written guards for exactly
 that. Revisit if a bug actually traces here — that is the evidence this currently lacks.
 
-Also open: DI-021 (pre-existing notification delegate errors) and DI-022 (a hot-reload tooling
-quirk, not the island).
+Also open: DI-022 (a hot-reload tooling quirk, not the island).
 
 ### Decisions already made
 
@@ -2287,6 +2288,8 @@ quickshell log -t 40        # last 40 lines
 quickshell log -f           # follow
 ```
 
-Note there is a standing burst of `modelData is not defined` / `Cannot read property ... of
-undefined` warnings from the notification delegates (DI-021, pre-existing). They are noise that can
-hide real errors — check timestamps and file names before attributing a warning to your change.
+A delegate warning of the form `Cannot read property ... of null` comes from a `Repeater` row whose
+model entry has already gone: the bindings re-evaluate for a frame after teardown. Harmless in
+effect, but it is noise that hides real errors, so guard the dereference —
+`row.thing?.prop ?? fallback` — rather than living with it. Note that `required property var
+modelData` does **not** prevent this; it stops the row being *unset*, not *null* (DI-021).

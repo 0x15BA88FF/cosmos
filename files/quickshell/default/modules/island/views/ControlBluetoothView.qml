@@ -223,22 +223,22 @@ Item {
                 glyph: BluetoothService.deviceIcon(row.device)
                 label: BluetoothService.deviceLabel(row.device)
                 status: BluetoothService.deviceStatus(row.device)
-                active: row.device.connected
+                active: row.device?.connected ?? false
 
                 // Breathing while a handshake is in flight. `pairing` as well as
                 // the two transitional states: pairing is the slowest thing in
                 // here and the one most likely to fail, so a row that said
                 // nothing while it ran would be the worst case.
-                busy: row.device.pairing
-                    || row.device.state === BluetoothDeviceState.Connecting
-                    || row.device.state === BluetoothDeviceState.Disconnecting
+                busy: (row.device?.pairing ?? false)
+                    || row.device?.state === BluetoothDeviceState.Connecting
+                    || row.device?.state === BluetoothDeviceState.Disconnecting
 
                 // A blocked device cannot be connected to at all, and unblocking
                 // is not something this panel offers — `bluetoothctl unblock` is.
-                interactive: !row.device.blocked
+                interactive: !(row.device?.blocked ?? false)
 
                 // Only a device we have keys for has anything to forget.
-                hasAction: row.device.paired || row.device.bonded
+                hasAction: (row.device?.paired ?? false) || (row.device?.bonded ?? false)
                 actionIcon: "trash-2"
 
                 onActivated: BluetoothService.activate(row.device)

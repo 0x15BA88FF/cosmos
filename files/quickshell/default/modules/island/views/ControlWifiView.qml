@@ -371,7 +371,7 @@ Item {
                 required property int index
 
                 readonly property var network: row.modelData
-                readonly property string ssid: String(row.network.name ?? "")
+                readonly property string ssid: String(row.network?.name ?? "")
 
                 x: 0
                 y: root.rowY(row.index)
@@ -381,15 +381,15 @@ Item {
                 glyph: root.glyphFor(row.network)
                 label: row.ssid
                 status: root.statusFor(row.network)
-                active: row.network.connected
-                busy: row.network.stateChanging
+                active: row.network?.connected ?? false
+                busy: row.network?.stateChanging ?? false
                 interactive: NetworkService.canJoin(row.network)
 
                 // Only a saved network has anything to forget. The gesture is a
                 // right click or Shift+Enter as well as the button — see the
                 // note on ControlPickerRow.hasAction for why the keyboard needs
                 // it to be both.
-                hasAction: row.network.known
+                hasAction: row.network?.known ?? false
                 actionIcon: "unplug"
 
                 onActivated: root.activate(row.network)
@@ -418,7 +418,7 @@ Item {
                 }
 
                 Tooltip {
-                    text: row.network.known
+                    text: (row.network?.known ?? false)
                         ? "Right click to forget this network"
                         : root.statusFor(row.network)
                 }
