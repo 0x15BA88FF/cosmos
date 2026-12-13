@@ -47,6 +47,13 @@ Item {
 
     readonly property int visibleCount: LauncherService.visibleResults.length
 
+    // The rows on screen, which is nothing at all while the entry panel is
+    // up: the model is gated rather than the positioner's visibility, so the
+    // rows under the panel are not merely hidden but absent — eight
+    // LauncherRows behind a page of text would still be asking the icon set
+    // for artwork and still taking the hover that selects them.
+    readonly property var rows: root.entryOpen ? [] : LauncherService.visibleResults
+
     // Whether this mode lays its results out as a grid rather than a list. The
     // service decides it, by publishing a column count — see its note on why
     // the grid is a layout and not a second kind of result.
@@ -58,22 +65,33 @@ Item {
     readonly property real cellWidth: root.width / LauncherService.columns
     readonly property real cellHeight: root.cellWidth / LauncherService.cellAspect
 
+    // Whether the dictionary's entry panel is up in place of the list: a page
+    // of prose instead of rows, which is the one thing in the launcher that
+    // is neither (LauncherService.entryOpen).
+    readonly property bool entryOpen: LauncherService.entryOpen
+
     // One row's worth of message stands in for an empty list, so entering a
     // mode that has nothing to show still looks like the launcher rather than
     // collapsing to a bare input
-    readonly property bool showEmpty: LauncherService.count === 0
+    readonly property bool showEmpty: !root.entryOpen && LauncherService.count === 0
 
     // How many lines of results are on screen: rows in a list, grid lines in a
     // grid, where the last one is usually part-full
     readonly property int visibleLines:
         Math.ceil(root.visibleCount / LauncherService.columns)
 
-    readonly property real listHeight: root.showEmpty
-        ? Config.launcherRowHeight
-        : root.grid
-            ? root.visibleLines * root.cellHeight
-            : root.visibleLines * Config.launcherRowHeight
-                + Math.max(0, root.visibleLines - 1) * Config.launcherRowSpacing
+    // The entry panel is as tall as its text, up to the full height the
+    // island has already reserved for eight rows — so a one-sense entry is a
+    // small panel and a twenty-sense one scrolls, and neither resizes the
+    // Wayland surface (DI-003).
+    readonly property real listHeight: root.entryOpen
+        ? Math.min(Config.launcherEntryHeight, entryPanel.contentHeight)
+        : root.showEmpty
+            ? Config.launcherRowHeight
+            : root.grid
+                ? root.visibleLines * root.cellHeight
+                : root.visibleLines * Config.launcherRowHeight
+                    + Math.max(0, root.visibleLines - 1) * Config.launcherRowSpacing
 
     // ---- width ----------------------------------------------------------
     //
@@ -143,6 +161,15 @@ Item {
 
             onStepped: direction => {
                 IslandService.interact();
+
+                // The entry panel scrolls itself: it is a Flickable, and it
+                // takes the wheel before this ever sees it. This guard is for
+                // the panel short enough not to need scrolling, where the
+                // wheel falls through — and moving a selection nothing can
+                // see is not what the gesture looks like it is doing.
+                if (root.entryOpen)
+                    return;
+
                 LauncherService.moveSelection(direction);
             }
         }
@@ -384,10 +411,18 @@ Item {
                     ? (LauncherService.results[LauncherService.selectedIndex] ?? null)
                     : null
 
+                // While the entry panel is up there are no rows to count, and
+                // the number worth having is how many meanings are on the
+                // page under it. The panel's own heading says which word and
+                // which part of speech, so this does not repeat them.
+                readonly property int senses: LauncherService.entrySenses.length
+
                 visible: counter.text !== ""
-                text: counter.picked !== null
-                    ? String(counter.picked.label ?? "")
-                    : LauncherService.count > 0 ? String(LauncherService.count) : ""
+                text: root.entryOpen
+                    ? (counter.senses === 1 ? "1 sense" : counter.senses + " senses")
+                    : counter.picked !== null
+                        ? String(counter.picked.label ?? "")
+                        : LauncherService.count > 0 ? String(LauncherService.count) : ""
 
                 width: LauncherService.namesSelection ? 130 : counter.implicitWidth
                 horizontalAlignment: Text.AlignRight
@@ -433,7 +468,7 @@ Item {
                 // Built only for the layout in use, so entering a grid mode
                 // does not leave eight LauncherRows alive behind it asking the
                 // icon set for artwork they will never draw
-                model: root.grid ? [] : LauncherService.visibleResults
+                model: root.grid ? [] : root.rows
 
                 LauncherRow {
                     required property var modelData
@@ -469,7 +504,7 @@ Item {
             height: parent.height
 
             Repeater {
-                model: root.grid ? LauncherService.visibleResults : []
+                model: root.grid ? root.rows : []
 
                 LauncherCell {
                     required property var modelData
@@ -485,6 +520,132 @@ Item {
                     // whole result list rather than in the page on screen —
                     // the selection is an index into the former
                     rowIndex: LauncherService.windowStart + index
+                }
+            }
+        }
+    }
+
+    // ---- the dictionary's entry panel -----------------------------------
+    //
+    // Every sense of one word in one part of speech, as a page of prose that
+    // scrolls. The one surface in the launcher that is neither a list nor a
+    // grid, and the reason the dictionary's rows can stay 40px: the list
+    // answers *which* meaning, this answers what it is, and the two are not
+    // the same size (see LauncherService.matchDictionary).
+    //
+    // A Flickable rather than a taller list, so the amount of text is not
+    // bounded by what fits: WordNet has twenty-seven senses of "good", and
+    // each one carries usage examples that are often longer than the gloss.
+    // It takes the wheel itself, which is also what keeps the wheel from
+    // moving a selection nobody can see.
+    //
+    // Declared after the list so it is on top of it, and the list's rows are
+    // gone from the model while it is up rather than merely covered — see
+    // `rows`.
+    Flickable {
+        id: entryPanel
+
+        anchors.top: inputRow.bottom
+        anchors.topMargin: Config.launcherListGap
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.listHeight
+
+        visible: root.entryOpen
+        interactive: root.entryOpen
+        clip: true
+        contentWidth: entryPanel.width
+        // The padding is part of the content rather than the Flickable's own
+        // margins, deliberately: with margins, `contentY` runs from
+        // -topMargin and every clamp on it (scrollEntry, the rail) would have
+        // to carry that offset. Inside the content, 0 is still the top.
+        contentHeight: entryColumn.implicitHeight + Config.launcherEntryPadding * 2
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+
+        // Back to the top when the page changes. A new entry opened at the
+        // scroll position of the last one would start you in the middle of a
+        // word you have not read a line of.
+        Connections {
+            target: LauncherService
+
+            function onEntryWordChanged() { entryPanel.contentY = 0; }
+            function onEntryPosChanged() { entryPanel.contentY = 0; }
+        }
+
+        Column {
+            id: entryColumn
+
+            x: Config.launcherEntryPadding
+            y: Config.launcherEntryPadding
+            width: entryPanel.width - Config.launcherEntryPadding * 2
+            spacing: Config.launcherEntrySpacing
+
+            // The heading: the word as WordNet has it, and which of its parts
+            // of speech this page is. The field above still holds what was
+            // typed — which may be an inflection WordNet resolved ("running"
+            // answers under "run") — so the page says what it is actually
+            // about rather than leaving the two to be assumed equal.
+            Text {
+                width: parent.width
+                text: LauncherService.entryWord + "  ·  " + LauncherService.entryPos
+                font.pixelSize: 13
+                font.bold: true
+                color: Config.foregroundColor
+                elide: Text.ElideRight
+            }
+
+            Repeater {
+                model: root.entryOpen ? LauncherService.entrySenses : []
+
+                Column {
+                    id: sense
+
+                    required property var modelData
+                    required property int index
+
+                    width: entryColumn.width
+                    spacing: 2
+
+                    // The definition, numbered as a dictionary numbers its
+                    // senses — WordNet's order is commonest first, so the
+                    // numbers are information and not decoration.
+                    Text {
+                        width: sense.width
+                        text: (sense.index + 1) + ".  " + sense.modelData.definition
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 13
+                        color: Config.foregroundColor
+                    }
+
+                    // The usage examples, in WordNet's own quotes. Indented
+                    // and dimmer: they belong to the definition above, and a
+                    // reader skimming for the meaning should be able to skip
+                    // them without reading them first.
+                    Text {
+                        x: Config.launcherEntryIndent
+                        width: sense.width - Config.launcherEntryIndent
+                        visible: text !== ""
+                        text: sense.modelData.examples
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 12
+                        font.italic: true
+                        color: Qt.alpha(Config.foregroundColor, 0.55)
+                    }
+
+                    // The synonym set, which is what a WordNet sense actually
+                    // is: the gloss defines a group of words, not just the one
+                    // that was looked up. Dimmest of the three, because it is
+                    // the line you read when the definition did not settle it.
+                    Text {
+                        x: Config.launcherEntryIndent
+                        width: sense.width - Config.launcherEntryIndent
+                        visible: text !== ""
+                        text: sense.modelData.synonyms
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 10
+                        color: Qt.alpha(Config.foregroundColor, 0.4)
+                    }
                 }
             }
         }
@@ -556,7 +717,15 @@ Item {
     Rectangle {
         id: rail
 
-        visible: LauncherService.scrollable
+        // One rail for both things that scroll, because it answers the same
+        // question about both: how far through this am I. The entry panel's
+        // half is in pixels where the list's is in results — a page of prose
+        // has no rows to count — and `list.y` serves for either, since the
+        // panel sits exactly where the list does.
+        readonly property bool panning:
+            entryPanel.contentHeight > entryPanel.height
+
+        visible: root.entryOpen ? rail.panning : LauncherService.scrollable
 
         anchors.right: parent.right
         anchors.rightMargin: 1
@@ -566,12 +735,18 @@ Item {
 
         // In units of results, not of lines, so the rail means the same thing
         // in a grid as in a list: how far through the whole set you are
-        readonly property real fraction:
-            LauncherService.pageSize / Math.max(1, LauncherService.count)
-        readonly property real progress: LauncherService.count > LauncherService.pageSize
-            ? LauncherService.windowStart
-                / (LauncherService.count - LauncherService.pageSize)
-            : 0
+        readonly property real fraction: root.entryOpen
+            ? entryPanel.visibleArea.heightRatio
+            : LauncherService.pageSize / Math.max(1, LauncherService.count)
+        readonly property real progress: root.entryOpen
+            ? (rail.panning
+                ? entryPanel.contentY
+                    / (entryPanel.contentHeight - entryPanel.height)
+                : 0)
+            : LauncherService.count > LauncherService.pageSize
+                ? LauncherService.windowStart
+                    / (LauncherService.count - LauncherService.pageSize)
+                : 0
 
         height: Math.max(16, root.listHeight * rail.fraction)
         y: list.y + (root.listHeight - rail.height) * rail.progress
@@ -588,6 +763,18 @@ Item {
     // mean something different here than anywhere else in the island — they
     // move the selection rather than cycling views, which is why the island's
     // cycle is also guarded in IslandService.cycle().
+    // One step of the entry panel, clamped.
+    //
+    // The clamp is not belt and braces: `contentY` is only bounded when the
+    // Flickable is *flicked*, so a key step past the end scrolls the page off
+    // into empty space and leaves it there.
+    function scrollEntry(pixels) {
+        const limit = Math.max(0, entryPanel.contentHeight - entryPanel.height);
+
+        entryPanel.contentY =
+            Math.max(0, Math.min(limit, entryPanel.contentY + pixels));
+    }
+
     function handleKey(event) {
         switch (event.key) {
         case Qt.Key_Escape:
@@ -639,11 +826,26 @@ Item {
         // instead of crawling through it one cell at a time.
         case Qt.Key_Up:
             IslandService.interact();
+
+            // In the entry panel the arrows scroll the page. There is no
+            // selection in a page of prose, so there is nothing else they
+            // could mean there.
+            if (root.entryOpen) {
+                root.scrollEntry(-Config.launcherEntryStep);
+                break;
+            }
+
             LauncherService.moveSelection(-LauncherService.columns);
             break;
 
         case Qt.Key_Down:
             IslandService.interact();
+
+            if (root.entryOpen) {
+                root.scrollEntry(Config.launcherEntryStep);
+                break;
+            }
+
             LauncherService.moveSelection(LauncherService.columns);
             break;
 
@@ -655,18 +857,30 @@ Item {
         // ends without taking anything away from text editing in the list
         // modes, where the same keys still reach the caret.
         case Qt.Key_PageDown:
-            if (!root.grid)
+            if (!root.grid && !root.entryOpen)
                 return;
 
             IslandService.interact();
+
+            if (root.entryOpen) {
+                root.scrollEntry(entryPanel.height);
+                break;
+            }
+
             LauncherService.page(1);
             break;
 
         case Qt.Key_PageUp:
-            if (!root.grid)
+            if (!root.grid && !root.entryOpen)
                 return;
 
             IslandService.interact();
+
+            if (root.entryOpen) {
+                root.scrollEntry(-entryPanel.height);
+                break;
+            }
+
             LauncherService.page(-1);
             break;
 

@@ -64,6 +64,23 @@ Singleton {
             ready: true
         },
         {
+            id: "dictionary",
+            name: "Dictionary",
+            // "?" is the one prefix that is worth a shift. The others are
+            // unshifted because picking an emoji or a clip is something you
+            // do in passing and the mode should cost one key; a word you do
+            // not know is a deliberate stop, and "?" is what the question
+            // already looks like. The alternatives left unshifted — "-",
+            // "[", "`" — say nothing about a dictionary, and a prefix that
+            // has to be remembered rather than recognised is the one nobody
+            // uses.
+            prefix: "?",
+            icon: "book-open",
+            accent: Config.skyColor,
+            hint: "Define a word",
+            ready: true
+        },
+        {
             id: "emoji",
             name: "Emoji",
             // "." rather than ":" — unshifted, so picking an emoji costs one
@@ -176,6 +193,29 @@ Singleton {
     // wallpaper would snap straight back to it.
     property bool pendingCurrent: false
 
+    // ---- the dictionary's entry panel -----------------------------------
+    //
+    // The one surface inside the launcher that is not a list of rows: every
+    // sense of one word in one part of speech, as a page of text that
+    // scrolls. The word and the part of speech while it is open, "" when it
+    // is not.
+    //
+    // A level rather than a mode, and deliberately not in the registry: a
+    // mode is something you can type your way into, and there is no prefix
+    // that could mean "the noun senses of the word I just typed". So it is
+    // reached from a row and left by the same Escape, Backspace, right click
+    // and backdrop that leave every other level — see `goBack`, which treats
+    // it as the innermost rung of the island's one back stack.
+    property string entryWord: ""
+    property string entryPos: ""
+
+    readonly property bool entryOpen: root.entryWord !== ""
+
+    // What the panel prints, and the whole of what it needs: the view
+    // renders these and asks nothing else of anything.
+    readonly property var entrySenses: root.entryOpen
+        ? DictionaryService.sensesFor(root.entryWord, root.entryPos) : []
+
     // ---- the shape of the result list -----------------------------------
     //
     // Most modes are a list: one result per row, `launcherMaxRows` of them on
@@ -274,6 +314,8 @@ Singleton {
             return root.matchActions(root.query);
         if (root.mode === "calculator")
             return root.matchCalculator(root.query);
+        if (root.mode === "dictionary")
+            return root.matchDictionary(root.query);
         if (root.mode === "emoji")
             return root.matchEmoji(root.query);
         if (root.mode === "shell")
@@ -327,6 +369,29 @@ Singleton {
             return "Clipboard history unavailable — is clipcatd running?";
         if (root.mode === "wallpaper" && WallpaperService.entries.length === 0)
             return "No images in " + Config.wallpaperDirectory;
+
+        // The dictionary owns all four of its nothings, because it has one
+        // the others do not: its answer arrives *after* the keystroke that
+        // asked for it, so an empty list can also mean "not back yet". Saying
+        // "no entry" during the quarter second before the subprocess returns
+        // would call every word unknown on the way to defining it.
+        if (root.mode === "dictionary") {
+            if (DictionaryService.unavailable)
+                return DictionaryService.missing
+                    ? "WordNet missing — rebuild to install it"
+                    : "WordNet could not be read: " + DictionaryService.lastError;
+
+            const line = root.query.trim();
+            const word = DictionaryService.normalise(line);
+
+            if (line === "")
+                return "Type a word";
+            if (word !== "" && (DictionaryService.busy
+                    || !DictionaryService.known(word)))
+                return "Looking up “" + word + "”…";
+
+            return "No entry for “" + line + "”";
+        }
 
         // Waiting for input, rather than having found nothing
         if (root.query === "") {
@@ -478,7 +543,8 @@ Singleton {
                 id: "recent:" + mode + ":" + entry.text,
                 label: entry.text,
                 // The calculator keeps its result here, so a past calculation
-                // reads as one. The shell has nothing honest to put under a
+                // reads as one, and the dictionary keeps the sense that was
+                // copied. The shell has nothing honest to put under a
                 // command, so it says where the row came from instead.
                 sublabel: String(entry.note ?? "") !== "" ? entry.note : "Earlier",
                 icon: "rotate-ccw",
@@ -529,6 +595,89 @@ Singleton {
             // sublabel above is prose and the wrong thing to parse back out.
             expression: line
         }].concat(past);
+    }
+
+    // One row per part of speech the word has, then the words looked up
+    // before.
+    //
+    // *Not* one row per sense, which is what this mode did first. A word is
+    // two questions of very different sizes — "noun or verb here?" is a
+    // two-word answer, "what does it mean?" is a paragraph — and putting the
+    // second in the first's rows gave eight rows of elided sentence where two
+    // words were wanted. So the list answers the first and Enter opens the
+    // second: see `openEntry` and the entry panel in LauncherView.
+    //
+    // Nothing here starts a lookup. DictionaryService watches the mode and
+    // the query itself and fills its cache behind this, which only reads it —
+    // a subprocess spawned from inside the `results` binding would be a side
+    // effect of evaluating a property, once per keystroke.
+    function matchDictionary(query) {
+        const line = String(query ?? "").trim();
+        const word = DictionaryService.normalise(line);
+        const past = root.matchRecent("dictionary", line);
+
+        if (word === "")
+            return past;
+
+        const parts = DictionaryService.parts(word);
+
+        const out = parts.map(part => ({
+            kind: "entry",
+            id: "entry:" + word + ":" + part.pos,
+            label: part.pos,
+            // How many meanings are behind the row, and the words they share
+            // — which is as much as a subtitle can say about a paragraph, and
+            // enough to tell the noun you meant from the one you did not.
+            sublabel: [
+                part.count === 1 ? "1 sense" : part.count + " senses",
+                part.preview
+            ].filter(text => text !== "").join("  ·  "),
+            icon: "book-open",
+            badge: "",
+            word: word,
+            pos: part.pos
+        }));
+
+        // Then the words it might have been.
+        //
+        // Below the entry when there is one and the whole list when there is
+        // not, which is the same rule the rest of the mode follows: what you
+        // asked for first, what you might have meant after. It is also what
+        // makes the mode usable for a word you cannot spell — `wn` knows a
+        // headword or nothing, so "definately" is an empty list until
+        // something ranks it against the words that exist.
+        //
+        // Fewer of them while an entry is showing: the suggestions are then a
+        // footnote to an answer rather than the answer.
+        const suggestions = DictionaryService.suggest(word,
+            parts.length > 0 ? Config.launcherSuggestionsAside
+                             : root.fetchLimit);
+
+        for (let i = 0; i < suggestions.length; i++) {
+            out.push({
+                kind: "word",
+                id: "word:" + suggestions[i],
+                label: suggestions[i],
+                // Said out loud, because a row that looks like a result and
+                // behaves like a correction is a row that gets activated by
+                // accident
+                sublabel: "Look this up instead",
+                icon: "search",
+                badge: "",
+                // Put in the field rather than looked up behind the scenes,
+                // like a history row: the correction becomes the query, so
+                // the next thing typed carries on from the right word
+                fill: suggestions[i]
+            });
+        }
+
+        // History under both, unlike the shell mode: a word you looked up
+        // before is a way back *into* the mode, and the word being typed now
+        // outranks it.
+        for (let i = 0; i < past.length; i++)
+            out.push(past[i]);
+
+        return out;
     }
 
     function matchEmoji(query) {
@@ -623,7 +772,7 @@ Singleton {
             }));
     }
 
-    // The themes, as rows carrying their own swatch.
+    // The themes, as rows carrying their own palette.
     //
     // The *current* one is marked rather than hidden or reordered: a list that
     // moved the active theme to the top would move every other row every time
@@ -637,12 +786,18 @@ Singleton {
                 label: theme.name,
                 sublabel: theme.id === ThemeService.theme
                     ? "Current" : (theme.dark ? "Dark" : "Light"),
-                icon: theme.icon,
+                // No icon. The row used to draw one filled circle with a glyph
+                // on it, on the reasoning that a shape per row scans faster
+                // than a column of coloured discs. At ten themes the glyphs
+                // had run out of things to say — four were plain shapes
+                // standing in for "a grey base" — while the single circle
+                // could only ever show a theme's colour, never its palette.
+                icon: "",
                 badge: "",
-                // Drawn as a filled circle in the row's icon slot — the colour
-                // *is* the description, so the row shows one rather than
-                // naming it. LauncherRow reads this and nothing else does.
-                swatch: theme.swatch !== undefined ? String(theme.swatch) : "",
+                // Four bands of the theme's own ramp, in the row's icon slot.
+                // The palette *is* the description. LauncherRow reads this and
+                // nothing else does.
+                palette: ThemeService.palette(theme.id),
                 themeId: theme.id
             }));
     }
@@ -702,6 +857,11 @@ Singleton {
     // base view and Apps only: inside another mode the characters belong to
     // that mode's query, or you could never type "=" into the calculator.
     function setQuery(text) {
+        // Typing is a new question. The entry panel closes rather than
+        // sitting over a list it no longer belongs to — it is the senses of
+        // the word that *was* in the field.
+        root.closeEntry();
+
         if (root.mode === root.baseMode || root.mode === "apps") {
             const mode = root.modeForPrefix(text.charAt(0));
             if (mode !== null) {
@@ -720,6 +880,7 @@ Singleton {
     // list, which onResultsChanged clamps once the list settles.
     function applyMode(id, query) {
         root.pendingCurrent = false;
+        root.closeEntry();
         root.mode = id;
         root.query = query ?? "";
         root.windowStart = 0;
@@ -747,6 +908,8 @@ Singleton {
             WindowsService.refresh();
         else if (id === "clipboard")
             ClipboardService.refresh();
+        else if (id === "dictionary")
+            DictionaryService.prepare();
         else if (id === "wallpaper") {
             WallpaperService.load();
             // Open with the keyboard on the wallpaper that is up, so the
@@ -754,10 +917,10 @@ Singleton {
             root.pendingCurrent = true;
         }
 
-        // The two modes that keep a history. Read here rather than wherever
-        // the rows are built, for the reason above: a file read inside the
+        // The modes that keep a history. Read here rather than wherever the
+        // rows are built, for the reason above: a file read inside the
         // `results` binding would be a side effect of evaluating a property.
-        if (id === "calculator" || id === "shell")
+        if (id === "calculator" || id === "shell" || id === "dictionary")
             HistoryService.load();
     }
 
@@ -793,6 +956,15 @@ Singleton {
     // stack with its own keys, so Backspace and the backdrop reach them
     // through the same path everything else uses.
     function goBack() {
+        // The entry panel is the innermost level there is, and it is not on
+        // the trail — it is not a mode. Closing it returns to the rows it was
+        // opened from with the query still in the field, which is what back
+        // means everywhere else in here.
+        if (root.entryOpen) {
+            root.closeEntry();
+            return true;
+        }
+
         if (root.modeStack.length === 0)
             return false;
 
@@ -816,6 +988,47 @@ Singleton {
         const at = order.indexOf(root.mode);
         const next = ((at + delta) % order.length + order.length) % order.length;
         root.enterMode(order[next], "");
+    }
+
+    // ---- the entry panel ------------------------------------------------
+
+    // Open it on one part of speech of one word.
+    //
+    // The word is remembered *here*, which is the rule the calculator's
+    // history follows: a history is what you used, not what you passed
+    // through, and opening an entry is the keystroke where you decided this
+    // was the word. The first sense goes under it, because "dog" with a
+    // definition beneath is a recognisable row and "dog" alone is not.
+    function openEntry(word, pos) {
+        root.entryWord = word;
+        root.entryPos = pos;
+
+        const senses = DictionaryService.sensesFor(word, pos);
+
+        HistoryService.remember("dictionary", word,
+            senses.length > 0 ? senses[0].definition : "");
+    }
+
+    function closeEntry() {
+        root.entryWord = "";
+        root.entryPos = "";
+    }
+
+    // The entry as plain text, for the clipboard: the word and its part of
+    // speech, then one numbered sense per line with its examples under it.
+    // What is on screen, in the shape a note or a message wants it.
+    function entryText() {
+        const senses = root.entrySenses;
+        const lines = [root.entryWord + " · " + root.entryPos];
+
+        for (let i = 0; i < senses.length; i++) {
+            lines.push((i + 1) + ". " + senses[i].definition);
+
+            if (senses[i].examples !== "")
+                lines.push("   " + senses[i].examples);
+        }
+
+        return lines.join("\n");
     }
 
     function rememberSelection() {
@@ -912,6 +1125,16 @@ Singleton {
     // IslandService.finishLauncher). Closing first means the island is already
     // collapsing while the thing starts, rather than sitting open over it.
     function activate(index) {
+        // Enter in the dictionary's entry panel. There is no selected row
+        // there — it is a page of text — so the one thing Enter can mean is
+        // "take this with me": the whole entry goes to the clipboard and the
+        // launcher finishes, exactly as the calculator's result does.
+        if (root.entryOpen) {
+            ClipboardService.copy(root.entryText());
+            IslandService.finishLauncher();
+            return;
+        }
+
         const item = root.results[index ?? root.selectedIndex];
         if (!item)
             return;
@@ -933,6 +1156,24 @@ Singleton {
             // not the thirty on the way to it
             HistoryService.remember("calculator", item.expression, item.value);
             IslandService.finishLauncher();
+            return;
+
+        // A word the fuzzy search thinks you meant. It goes in the field
+        // rather than being looked up behind your back — the same thing a
+        // history row does, and for the same reason: the correction becomes
+        // the query, so what you type next carries on from the right word.
+        // The lookup then happens because the query changed, which is the one
+        // path every other keystroke takes.
+        case "word":
+            root.setQuery(item.fill);
+            return;
+
+        // A part of speech of a word: open its senses. Navigation and not a
+        // terminal action — the launcher stays up and Escape comes back to
+        // the rows — which is the same thing entering a mode is, and the
+        // reason the panel is a level rather than a view somewhere else.
+        case "entry":
+            root.openEntry(item.word, item.pos);
             return;
 
         // Typed into whatever you were writing in, not copied — see
@@ -1019,6 +1260,14 @@ Singleton {
     // button on them. Everywhere else this falls through to the primary action
     // rather than doing nothing, so the key never feels broken.
     function activateSecondary(index) {
+        // Nothing behind the entry panel is addressable while it is up, so
+        // Shift+Enter there means what Enter means rather than reaching a row
+        // the panel is covering.
+        if (root.entryOpen) {
+            root.activate(index);
+            return;
+        }
+
         const item = root.results[index ?? root.selectedIndex];
         if (!item)
             return;
@@ -1070,6 +1319,7 @@ Singleton {
         // yesterday.
         root.modeStack = [];
         root.selectionMemory = {};
+        root.closeEntry();
 
         root.mode = modeId !== undefined && modeId !== "" ? modeId : root.baseMode;
         root.query = "";

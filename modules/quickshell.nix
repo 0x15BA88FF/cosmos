@@ -3,11 +3,36 @@ mkFeature args {
   name = "quickshell";
   system = { lib, ... }: {
     services.udisks2.enable = lib.mkDefault true;
+
+    # The lock screen's PAM stack: /etc/pam.d/cosmos-lock, which is the name
+    # files/quickshell/lock/services/Auth.qml gives its PamContext.
+    #
+    # An empty attrset is the whole declaration — the default stack is `unix`
+    # auth, which verifies against /etc/shadow through the setuid
+    # `unix_chkpwd` helper and therefore works from an unprivileged client. The
+    # lock is not setuid and must not become so.
+    #
+    # Declaring it is not optional in the way an unused PAM service would be.
+    # A missing stack does not mean "no stack": PAM falls through to
+    # /etc/pam.d/other, which on NixOS is `pam_deny` for auth, so the lock
+    # would take the session and then refuse every correct password. That is
+    # not a hypothetical — it is what /etc/pam.d/hyprlock not existing did to
+    # the Hyprland session before this commit (see modules/hyprland.nix).
+    security.pam.services.cosmos-lock = { };
   };
   user = { pkgs, ... }: {
     packages = with pkgs; [
       cava
       udisks2
+      # WordNet, for the launcher's dictionary mode: `wn <word> -over` is one
+      # local process over a local database, so a definition needs no network.
+      #
+      # A package rather than a linked data file, unlike the emoji names
+      # below, because the data is only useful through the binary that indexes
+      # it — 36MB of synsets across four files, which is not something to
+      # parse in QML. The binary carries the path to its own database, so
+      # nothing here has to point it at one.
+      wordnet
       # notify-send, for the clock panel's timers and alarms: an alert that
       # only exists inside the island is one you miss while looking at
       # something else, and this shell *is* the notification daemon — so a
@@ -24,6 +49,18 @@ mkFeature args {
     ];
     files = {
       ".config/quickshell/default" = ../files/quickshell/default;
+
+      # The lock screen: a second Quickshell *configuration* rather than a
+      # module of the first, which shell.qml there explains — ext-session-lock
+      # is fail-secure, so a lock sharing a process with the island would let
+      # an island reload strand the session with no way back but a TTY.
+      #
+      # Started as `quickshell -n -c lock` by whichever idle daemon is running
+      # (modules/hyprland.nix, modules/sway.nix). It speaks the generic
+      # protocol, so it is one lock for both compositors rather than the
+      # hyprlock/swaylock pair it replaces.
+      ".config/quickshell/lock" = ../files/quickshell/lock;
+
       "Pictures/Wallpapers" = ../files/quickshell/wallpapers;
 
       # Emoji names for the launcher's emoji mode, from the Unicode
@@ -38,6 +75,21 @@ mkFeature args {
       # nothing should be editing it.
       ".local/share/cosmos/emoji-test.txt" =
         "${pkgs.unicode-emoji}/share/unicode/emoji/emoji-test.txt";
+
+      # WordNet's database, for the dictionary mode's *fuzzy* search only —
+      # the definitions come from the `wn` binary above, which carries this
+      # path compiled in and is handed nothing from here.
+      #
+      # What the shell wants out of it is the first column of the four index
+      # files: the 147,000 words WordNet knows, which is the list a
+      # misspelling is ranked against. `wn` cannot answer that — it knows a
+      # headword or nothing — so the only way to suggest the word that was
+      # meant is to read the index, and the only way to read it is to know
+      # where it is.
+      #
+      # A link rather than a second copy: it is the same store path the
+      # package already brings in, so this costs a symlink and nothing else.
+      ".local/share/cosmos/wordnet/dict" = "${pkgs.wordnet}/dict";
     };
   };
 }

@@ -9,7 +9,7 @@ Item {
 
     property int size: 40
     property real value: 0
-    property color accent: "#ff5a1f"
+    property color accent: Config.cpuColor
     property string iconName: "cpu"
     property string valueText: ""
     property string unitText: "%"
@@ -119,7 +119,10 @@ Item {
         Icon {
             name: root.iconName
             size: Math.round(root.size * 0.36)
-            color: "white"
+            // The glyph inside the ring. `white` here was the contrast bug
+            // in the status view: fine on a near-black pill, invisible on a
+            // light one, and unreachable by any theme either way.
+            color: Config.foreground
             x: Math.round(root.cx - width / 2)
             y: Math.round(root.implicitHeight * 0.475 - height / 2)
         }
@@ -129,7 +132,7 @@ Item {
             y: root.height - height
             value: root.valueText
             unit: root.unitText
-            color: "white"
+            color: Config.foreground
             valueSize: Math.round(11.5 * root.u)
         }
     }

@@ -80,11 +80,12 @@ files/quickshell/default/
 │                              AlertsModule  (order matters: IslandDim before
 │                              IslandModule so the dim is created first)
 ├── config/Config.qml          Singleton: all shared sizes, colours, durations, pins
-├── services/                  31 singletons. State lives here, not in views.
+├── services/                  50 singletons. State lives here, not in views.
 │   ├── IslandService.qml      ** island visibility, view selection, pin, peek, idle **
 │   ├── LauncherService.qml    the omni launcher's mode registry, query, selection, results
 │   ├── EmojiService.qml       emoji, parsed from Unicode's emoji-test.txt (see below)
 │   ├── CalculatorService.qml  arithmetic — a real parser, deliberately not eval()
+│   ├── DictionaryService.qml  definitions from `wn`, plus the fuzzy match over WordNet's headwords
 │   ├── CommandService.qml     $PATH executables (cached per session) + running commands
 │   ├── WindowsService.qml     open windows from Hyprland, focus-order first
 │   ├── ClipboardService.qml   wl-copy; shared by the emoji and calculator modes
@@ -246,8 +247,9 @@ Two rules for the height terms:
 Measured reference geometry (1366x768, scale 1): window **640x708**, constant across every state —
 closed, the centre open, the centre closed, toasts up — at screen x 363. Pill 200x36 at window
 (220,8) on the default view; 200x9 at (220,-9) as the closed notch; 426x58 at (107,8) on the status
-view; 428x660 at (107,8) with the notification centre open. Toast stack 364 wide at window x 138,
-y 8 with the island closed and y 56 with it open.
+view; 428x660 at (107,8) with the notification centre open. Toast stack 344 wide at window x 148,
+y 8 with the island closed and y 56 with it open. (It was 364 at x 138 before the cards took the
+control centre's width — `Config.cardWidth`.)
 
 `mask` is the **input region only**; it does not clip rendering. It was measured correct — do not
 "fix" it (DI-019).
@@ -755,12 +757,36 @@ ring discovers its targets at all:
 | Declaration | On | Means |
 |---|---|---|
 | `keyboardSkip: true` | target | not a target, skip the subtree |
+| `holdEnabled: false` | target | has `beginHold`/`endHold` but is an ordinary click *this time* |
 | `keyboardRadius` | target | the corner the ring should trace |
 | `keyboardAdjust(direction)` | target | a continuous control: the arrows move its value *once engaged* |
 | `keyboardScroll(direction)` | target | at the edge of a windowed list: scroll the window instead of handing the move on |
 | `keyboardSpatial: true` | view root | the arrows mean directions on screen, resolved geometrically |
 | `keyboardPageStep(item, dir)` | view root | a sideways move with nothing in its row: page, and answer with the tile that arrives |
 | `keyboardReveal(item)` / `keyboardRetarget(item)` | view root | bring a target into view / answer which target now stands where one stood |
+
+**A hold is duck-typed, so a row that holds only *sometimes* has to say so.** `isHoldItem()` asks
+whether a target has `beginHold`/`endHold`, and a press on one arms a hold instead of calling
+`primaryAction` — the release only ends it. QML cannot declare a function conditionally, so
+`ControlGroupView`'s rows carry the hold machinery on every row and gate the *pointer* on
+`row.confirm` in `onPressed`. The keyboard had no such gate and read all of them as holds:
+**Enter on the power, screenshot and screen-record option lists did nothing at all**, while the
+mouse worked, for as long as those lists existed. `holdEnabled: row.confirm` is the keyboard's
+half of the same gate. `!== false`, so a component that is always a hold (`HoldToConfirmButton`)
+declares nothing.
+
+**A level swap must leave and enter the ring on *state*, never on the cross-fade.** The ring walks
+on `visible`, and the control centre's two levels cross-fade over `durationStandard` — so the
+outgoing level is still `visible` for 250ms after it is gone, and the incoming one, whose opacity
+is animating up from 0, is *not* visible on the frame it is asked for. A walk triggered by the
+level opening therefore collected the page that was leaving and nothing of the list arriving, and
+the selection sat on a control behind the list. Measured on a device list: the ring held the
+hidden page's fifteen controls, Enter activated one of them, and it corrected only when
+`selectionSettle` finally fired — 270ms later at best, and seventeen seconds later in one Wi-Fi
+run, because every `ringContents` change restarts that timer. The fix is on both sides and neither
+touches the fade: the first level takes `keyboardSkip: root.detailOpen`, and each second level
+takes `visible: <its state> || opacity > 0.001`. `selectionSettle` stays as the backstop it was
+meant to be rather than the thing correctness depends on.
 
 **Arrow keys mean directions on screen, not steps through the collection** — on a surface that says
 `keyboardSpatial`. The control centre is the only one: its tiles are a 2-column grid, so walking it
@@ -887,6 +913,7 @@ so the modifier never feels dead.
 | Apps | `Space` | desktop entries, prefix matches first | launch | `DesktopEntries` |
 | Actions | `/` | action catalogue, flat and searchable | run | `ActionsService` |
 | Calculator | `=` | one row: the result, or what is wrong | copy the result | `CalculatorService` |
+| Dictionary | `?` | one row per part of speech, then fuzzy “did you mean” rows | open its senses as a page | `DictionaryService` |
 | Emoji | `.` | name and keyword matches | copy the glyph | `EmojiService` |
 | Shell | `\` | the typed line, then `$PATH` completions | run detached (Shift+Enter: in `Config.terminal`) | `CommandService` |
 | Windows | `]` | open windows, most-recently-focused first | focus | `WindowsService` |
@@ -895,8 +922,49 @@ so the modifier never feels dead.
 | Wallpaper | `,` | images, one scrolling strip | set the wallpaper | `WallpaperService` |
 
 Each prefix is also the key half of a Hyprland bind — `Super+Space`, `Super+/`, `Super+=`,
-`Super+.`, `Super+\`, `Super+]`, `Super+;`, `Super+,` — so the same key that enters a mode from
-the text field opens it directly from the desktop. (Theme has no bind yet; its prefix works.)
+`Super+?`, `Super+.`, `Super+\`, `Super+]`, `Super+;`, `Super+,` — so the same key that enters a
+mode from the text field opens it directly from the desktop. (Theme has no bind yet; its prefix
+works.) Every prefix but the dictionary's is unshifted, because a mode reached in passing should
+cost one key; `?` is worth the shift for being the character the question is already written with.
+
+**The dictionary is two surfaces, because a word is two questions of different sizes.** "Noun or
+verb here?" is a two-word answer and "what does it mean?" is a paragraph, so the list answers the
+first — one 40px row per part of speech, with the sense count and the shared synonyms underneath —
+and Enter on a row opens the second: `LauncherService.entryWord`/`entryPos`, rendered by the entry
+panel in `LauncherView` as a scrolling page of numbered senses with WordNet's own usage examples.
+It was built the other way round first, one row per sense with the gloss as the label, and that
+put eight elided sentences on screen where two words were wanted.
+
+**The entry panel is a level, not a mode.** A mode is something you can type your way into, and no
+prefix could mean "the noun senses of the word I just typed". So it is not in the registry: it is
+the innermost rung of the island's one back stack, and `goBack()` closes it before it touches the
+mode trail — the same Escape, Backspace, right click and backdrop that leave everything else.
+Typing closes it too (`setQuery`), because a new query is a new question. Enter inside it copies
+the whole entry and finishes, since a page of prose has no selected row for Enter to act on. It
+never resizes the island's window: the panel is capped at `Config.launcherEntryHeight`, which is
+exactly the height `launcherMaxHeight` already reserves for eight rows (DI-003).
+
+**The search is fuzzy, and `wn` has no part in that.** It knows a headword or nothing, so
+"definately" is an empty list to it — and half of what a dictionary is for is the word you cannot
+spell. `DictionaryService.lemmas` is WordNet's own 147,000 headwords, read once per session from
+the first column of its four index files (`Config.wordnetDictDir`, linked by
+`modules/quickshell.nix`), and `suggest()` ranks the typed text against them: prefix,
+word-start-in-a-phrase, substring, **one typo** (a substituted letter or two adjacent swapped),
+then subsequence either way. The typo bands rank *above* the subsequence ones, and that ordering is
+load-bearing — the other way round, "recieve" answered with "protective cover" (which contains
+r,e,c,i,e,v,e in order) and left "receive" below the fold. Suggestions are rows of their own
+(`kind: "word"`) that put the word in the field rather than looking it up behind your back, so the
+correction becomes the query and the ordinary path takes it from there.
+
+**It is also the only mode whose answer arrives after the keystroke that asked for it**, because
+it comes from a subprocess (`wn <word> -over`) — so an empty list here has one meaning it has
+nowhere else: *not back yet*. `DictionaryService.busy` is what keeps "Looking up “dog”…" on screen
+during the quarter second before "No entry for “dog”" would be a lie. Lookups are debounced
+(`Config.dictionaryLookupDelay`), cached per word — including the words with no entry, which is
+what tells "asked, nothing there" from "not asked yet" — and started by the service *watching* the
+mode and the query, never from inside the `results` binding, where a fork would be a side effect
+of evaluating a property. `wn`'s exit status is the *number of senses it found*, so nothing reads
+it as success: a missing binary is `ToolsService.has("wn")` and a missing database is stderr.
 
 **The theme is a mode and not a control-centre tile**, which is the one mode here that arrived by
 leaving somewhere else. A tile cycled three themes and its chevron opened a group restating the same
@@ -1784,6 +1852,14 @@ Conventions that matter here:
   implementation: a `settled` flag, a 300ms `settle` timer armed on readiness, and a 100ms
   `announce` coalescer for bursts. `AlertsModule` additionally suppresses all pushes for the first
   8 seconds.
+- **A card the shell's own UI would duplicate must be suppressed, not pushed.** The OSDs watch
+  their device rather than the keybind that moved it, which is what makes a keybind, `wpctl` and an
+  application all pop the same card — and it is also why a control centre slider used to pop one
+  over the panel the user was already watching. A control that writes a level calls
+  `AlertService.suppress(key)` as it writes (`ControlView`'s three sliders and two mute toggles do),
+  which drops that key's pushes for `suppressWindow` (600ms) — long enough for the device's round
+  trip plus the view's 100ms coalescer, and re-armed by every step of a drag. Nothing suppresses on
+  a keybind's behalf, so keybinds keep their OSD.
 - Add an `alert-<name>` IPC function so it can be fired without the hardware.
 
 ### Implementing animations consistently
@@ -2105,7 +2181,7 @@ Both render `NotificationCard`, and that is all they share.
 | Opens the island | **no** | yes (`forceVisible`) |
 | Background | **none** — bare cards | full surface, header, divider, scrollbar |
 | Shadow | one per card | one, the pill's |
-| Width | 364 (`notificationToastWidth`) | 428 (`notificationPanelWidth`) |
+| Width | 344 (`notificationToastWidth` = `cardWidth`) | 428 (`notificationPanelWidth`) |
 | Input region | its own `Region { item: toastStack }` | the pill's `hoverCatcher` |
 | Flag | `NotificationService.toastActive` | `NotificationService.panelOpen` = `island.notificationOpen` |
 

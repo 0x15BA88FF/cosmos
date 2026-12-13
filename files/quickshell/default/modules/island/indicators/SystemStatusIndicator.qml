@@ -12,9 +12,12 @@ Item {
     implicitWidth: 24
     implicitHeight: 24
 
-    readonly property color cpuColor: "#5eb1ff"
-    readonly property color memColor: "#b78cff"
-    readonly property color alertColor: "#ff6b6b"
+    // The same accents the status view's gauges wear, so CPU is one colour
+    // in this shell rather than two. It used to be blue here and orange
+    // there, with both hardcoded.
+    readonly property color cpuColor: Config.cpuColor
+    readonly property color memColor: Config.ramColor
+    readonly property color alertColor: Config.dangerColor
 
     readonly property bool charging: BatteryService.charging
     readonly property bool hasBattery: BatteryService.present
@@ -98,8 +101,8 @@ Item {
 
     readonly property color batColor: {
         if (batShown <= 0.15 && !charging) return alertColor;
-        if (batShown <= 0.30 && !charging) return "#ffb454";
-        return "#7be0a4";
+        if (batShown <= 0.30 && !charging) return Config.warningColor;
+        return Config.batteryColor;
     }
 
     function tone(base, value) {

@@ -1,11 +1,13 @@
 import QtQuick
 
+import "../../config"
+
 Item {
     id: root
 
     property string value: ""
     property string unit: ""
-    property color color: "white"
+    property color color: Config.foreground
     property real valueSize: 12
     property real unitSize: valueSize * 0.74
     property real capHeight: 0.72

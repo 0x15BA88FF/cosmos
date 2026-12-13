@@ -3,7 +3,16 @@ pragma Singleton
 import Quickshell
 import QtQuick
 
+// The one import out of this directory, and it is safe in the one direction
+// that matters: `ThemeService` holds which theme is picked and reads `Themes`
+// for its values, and reads nothing from here. Were it to read `Config` back,
+// the colours below would be a cycle that resolves to `undefined` instead of
+// to an error — which is why the theme *list* moved out of this file.
+import "../services"
+
 Singleton {
+  id: root
+
   // Where the launcher's wallpaper mode looks for choices
   readonly property string wallpaperDirectory:
       Quickshell.env("HOME") + "/Pictures/Wallpapers"
@@ -149,9 +158,9 @@ Singleton {
   // Width of a floating toast card. The toasts are bare cards over the
   // desktop, so this is the card's own width — not the width of something
   // around it. (It was 388 while the pill morphed into the toast stack, with
-  // notificationPadding inset on each side; 364 keeps the cards the size they
-  // already were now that the pill is out of the picture.)
-  readonly property int notificationToastWidth: 364
+  // notificationPadding inset on each side, then 364 to keep the cards the
+  // size they already were once the pill was out of the picture.)
+  readonly property int notificationToastWidth: cardWidth
   // Width the pill morphs to for the notification centre. Fixed, so the morph
   // has a stable target.
   readonly property int notificationPanelWidth: 428
@@ -268,6 +277,47 @@ Singleton {
   readonly property int launcherWallpaperRows: 3
   readonly property real launcherWallpaperAspect: 16 / 9
   readonly property int launcherWallpaperRadius: 10
+
+  // How many "did you mean" rows the dictionary offers *alongside* an answer.
+  //
+  // When the word was found, the suggestions are a footnote and the entry is
+  // the point, so they are kept to a handful — eight near-misses under a word
+  // that exists would bury it. When it was not found they are the whole list
+  // and take the ordinary result limit instead.
+  readonly property int launcherSuggestionsAside: 4
+
+  // The dictionary mode's entry panel: what Enter on one of its rows opens.
+  //
+  // A panel rather than taller rows, because the two things a dictionary is
+  // asked for are different sizes. *Which* meaning is a list — one row per
+  // part of speech, 40px like every other row in the launcher. The meaning
+  // itself is a page: a definition is a sentence, every sense has one, and
+  // WordNet's usage examples are often longer than the gloss. So the list
+  // stays a list and the entry gets the whole surface, scrolling.
+  //
+  // It takes the full height `launcherMaxHeight` already reserves for eight
+  // rows, so opening an entry does not resize the island's window — the panel
+  // is a page of text inside a surface that was already that tall.
+  readonly property int launcherEntryHeight:
+      launcherMaxRows * launcherRowHeight
+      + (launcherMaxRows - 1) * launcherRowSpacing
+
+  // Inside the panel: the margin the text keeps from the surface's edges, the
+  // gap between one sense and the next, and the indent its examples and
+  // synonyms sit at under the definition they belong to.
+  //
+  // The padding is the panel's and not the launcher's, because the launcher's
+  // own is tuned to nest the indicator circle in the corner — which is
+  // tighter than a page of prose wants to sit, and a row of text that starts
+  // where a row's icon starts reads as a row that lost its icon.
+  readonly property int launcherEntryPadding: 8
+  readonly property int launcherEntrySpacing: 10
+  readonly property int launcherEntryIndent: 14
+
+  // One Up/Down in the panel. A line of its own text rather than a row
+  // height: the thing being scrolled is prose, so the key should move it by
+  // about a line of prose.
+  readonly property int launcherEntryStep: 18
 
   // Breathing room between tiles. The emoji grid has none — its cells are
   // selection beds around a glyph and gaps would read as misalignment — but a
@@ -461,6 +511,49 @@ Singleton {
   readonly property string alarmStatePath: cosmosStateDir + "/alarms.json"
   readonly property string taskStatePath: cosmosStateDir + "/tasks.json"
 
+  // The chosen wallpaper, here rather than in `Quickshell.stateDir` where it
+  // started. Two reasons, and the first is a bug this path fixes:
+  //
+  // `Quickshell.stateDir` is per *configuration*, keyed by a hash of the path
+  // the shell was launched from — so switching between a store symlink and a
+  // `my.liveFilesRoot` checkout silently moves the shell to a fresh state
+  // directory and the wallpaper reverts to the default. There are three such
+  // directories under ~/.local/state/quickshell/by-shell on this machine, each
+  // holding a different wallpaper: that is three times the choice was lost.
+  //
+  // Second, the lock screen is a separate configuration and so gets a
+  // different hash again. A wallpaper only the island can find is one the lock
+  // cannot put on screen.
+  readonly property string wallpaperStatePath: cosmosStateDir + "/wallpaper"
+
+  // The theme, written out *resolved* — the id, and the colours it came to.
+  //
+  // Here rather than in `Quickshell.stateDir` for the reason the wallpaper is
+  // (that path is per-configuration), and carrying the whole token set rather
+  // than just the id for a second reason: **the lock screen is a different
+  // Quickshell configuration and cannot import this one.** Measured —
+  // `import "../default/config"` from there logs `Module path … is outside
+  // of the config folder` and every lookup comes back `undefined`.
+  //
+  // A symlinked singleton *is* resolved (also measured), but a relative link
+  // across the two trees only survives `my.liveFilesRoot`: installed, each
+  // configuration is its own store path and `../../shared` escapes it.
+  //
+  // So the island publishes its colours and the lock reads them. No shared
+  // code, nothing to keep in step, and it keeps working for a theme whose
+  // values were computed rather than written — a wallpaper-derived one, say.
+  readonly property string themeStatePath: cosmosStateDir + "/theme.json"
+
+  // Locking the screen, in one place because two things ask for it: the
+  // catalogue's `power.lock` action and the closed-lid mode, which locks on
+  // the way down (TogglesService).
+  //
+  // `files/quickshell/lock`, a second Quickshell *configuration*, and the
+  // same command both idle daemons run (modules/hyprland.nix,
+  // modules/sway.nix). `-n` exits immediately when a lock is already up,
+  // which is what makes it safe to call from a place that cannot know.
+  readonly property string lockCommand: "quickshell -n -c lock"
+
   // ---- the task list -----------------------------------------------------
   //
   // A row is one line of text with a check on the left and a delete on the
@@ -570,6 +663,26 @@ Singleton {
   // where the re-measurement happened (see ControlToggle).
   readonly property int controlWidth: 320
   readonly property int controlPadding: 12
+
+  // What the control centre actually measures on screen: its view's own
+  // width plus the padding the slot insets it by (320 + 2*12 = 344), which
+  // is the number IslandModule arrives at as the pill's width while the
+  // control slot is active — see IslandModule.activeSlotWidth.
+  //
+  // Derived rather than written out, so it cannot drift from the panel it
+  // is named after.
+  readonly property int controlPanelWidth: controlWidth + controlPadding * 2
+
+  // The width shared by every card that floats under the pill rather than
+  // inside it: the alert stack's cards, the OSDs riding that stack, and the
+  // notification toasts.
+  //
+  // It is the control centre's width because that is the panel the cards
+  // most often hang beneath — change the volume from the panel's slider and
+  // the OSD used to pop a narrower pill directly below a wider one, two
+  // edges where there should be one. Pinned to a *panel* width and not to
+  // the pill's live width, which breathes with whichever view is open.
+  readonly property int cardWidth: controlPanelWidth
 
   // A panel corner rather than a capsule one, like the launcher and the
   // notification centre, and the same radius — see IslandModule.panelCorner
@@ -967,57 +1080,119 @@ Singleton {
   readonly property int notificationToastDuration: 5000
   readonly property int notificationLowToastDuration: 3000
 
-  // ---- the themes on offer ------------------------------------------------
+  // ---- colour -------------------------------------------------------------
   //
-  // **The list a person edits to add a theme**, which is why it is here and not
-  // in ThemeService: the service owns *which* one is picked (a session fact),
-  // this owns what exists (a configuration fact). Adding a colour scheme is
-  // appending an entry; the launcher's theme mode lists whatever is in here and
-  // needs nothing changed.
+  // **Every colour in the shell comes through here, and none of them are
+  // written here.** Three layers sit behind this block: `Tailwind` holds the
+  // primitives, `config/Themes.qml` turns a Tailwind scale into shadcn's
+  // semantic roles, and `ThemeService` holds which theme is picked. This is
+  // just the names views bind to.
   //
-  // `dark` is what a palette would be selected by. `swatch` is the colour the
-  // launcher draws beside the name — a theme is a thing you recognise by
-  // looking at it, so the row shows one rather than describing it. Both are
-  // recorded now so the entries are more than labels.
+  // The list of themes moved out of this file to `Themes.all`. It used to live
+  // here with a note saying nothing applied it yet and that, when theming
+  // became real, "each entry grows the palette it names and Config's own
+  // colours below become reads of the active one". That is what these are.
   //
-  // **Nothing applies these yet.** ThemeService is honest about being a stub,
-  // and this is the shape the stub is pointed at: when theming becomes real,
-  // each entry grows the palette it names and `Config`'s own colours below
-  // become reads of the active one. The entries and the launcher rows do not
-  // change when that happens, which is the whole reason for splitting it this
-  // way now.
-  readonly property var themes: [
-      { id: "dark",    name: "Dark",    icon: "moon",     dark: true,  swatch: "#18181b" },
-      { id: "dim",     name: "Dim",     icon: "sun-dim",  dark: true,  swatch: "#3f3f46" },
-      { id: "light",   name: "Light",   icon: "sun",      dark: false, swatch: "#fafafa" },
-      { id: "nord",    name: "Nord",    icon: "snowflake", dark: true, swatch: "#5e81ac" },
-      { id: "gruvbox", name: "Gruvbox", icon: "leaf",     dark: true,  swatch: "#d79921" },
-      { id: "rose",    name: "Rosé",    icon: "flower",   dark: true,  swatch: "#eb6f92" }
-  ]
-
-  readonly property color backgroundColor: "#000"
-  readonly property color foregroundColor: "#fff"
-
-  readonly property color dangerColor: "#ef4444"
-
-  readonly property color greenColor: "#22c55e"
-  readonly property color amberColor: "#ffb454"
-  readonly property color blueColor: "#5b6cff"
-
-  // Volume OSD accent: the speaker icon and the bar's fill
-  readonly property color purpleColor: "#8b7cf7"
-
-  // Two more accents, added for the launcher: each of its six modes carries
-  // its own, and the five above could not cover six modes without reusing
-  // dangerColor for something that is not a danger.
+  // ---- the shadcn roles ---------------------------------------------------
   //
-  // A mode's accent is worn by exactly one thing — the indicator circle beside
-  // the launcher's input. Rows, selection, caret and text all stay monochrome,
-  // so entering a mode recolours one 24px circle and nothing else. The accent
-  // identifies the mode; it is not a theme.
-  readonly property color tealColor: "#2dd4bf"
-  readonly property color pinkColor: "#f472b6"
-  readonly property color orangeColor: "#fb923c"
+  // Named exactly as shadcn names them, so a component described anywhere in
+  // those terms reads straight across. Pairs go together: whatever sits *on*
+  // `card` is `cardForeground`, and reaching for `foreground` over a card is
+  // the mistake the pairing exists to stop.
+  property color background: ThemeService.tokens.background
+  property color foreground: ThemeService.tokens.foreground
+
+  property color card: ThemeService.tokens.card
+  property color cardForeground: ThemeService.tokens.cardForeground
+
+  property color popover: ThemeService.tokens.popover
+  property color popoverForeground: ThemeService.tokens.popoverForeground
+
+  property color primary: ThemeService.tokens.primary
+  property color primaryForeground: ThemeService.tokens.primaryForeground
+
+  property color secondary: ThemeService.tokens.secondary
+  property color secondaryForeground: ThemeService.tokens.secondaryForeground
+
+  property color muted: ThemeService.tokens.muted
+  property color mutedForeground: ThemeService.tokens.mutedForeground
+
+  // Hover, throughout. shadcn's own components spell it `hover:bg-accent`, and
+  // this shell had been spelling it `Qt.alpha(foregroundColor, 0.12)` at a few
+  // dozen call sites, each of which was a colour no theme could reach.
+  property color accent: ThemeService.tokens.accent
+  property color accentForeground: ThemeService.tokens.accentForeground
+
+  property color destructive: ThemeService.tokens.destructive
+  property color destructiveForeground: ThemeService.tokens.destructiveForeground
+
+  property color border: ThemeService.tokens.border
+  property color input: ThemeService.tokens.input
+
+  // The keyboard selection ring — IslandModule.selectionRing. shadcn carries a
+  // token for exactly this and this shell had built the subsystem without one.
+  property color ring: ThemeService.tokens.ring
+
+  // The two roles shadcn has no word for, because a web component library
+  // never has to draw the thing behind itself.
+  property color scrim: ThemeService.tokens.scrim
+  property color shadowColor: ThemeService.tokens.shadow
+
+  // ---- the accents --------------------------------------------------------
+  //
+  // Identity colours: the launcher's six mode circles, the OSD bars, the
+  // status colours. A theme may override any of them and the three authored
+  // ones do, because Tailwind's sky-400 in a Gruvbox panel is the one thing
+  // that gives away a skin.
+  property color dangerColor: ThemeService.accents.danger
+  property color successColor: ThemeService.accents.success
+  property color warningColor: ThemeService.accents.warning
+  property color infoColor: ThemeService.accents.info
+
+  property color volumeColor: ThemeService.accents.volume
+  property color backlightColor: ThemeService.accents.backlight
+
+  property color appsColor: ThemeService.accents.apps
+  property color actionsColor: ThemeService.accents.actions
+  property color shellColor: ThemeService.accents.shell
+  property color emojiColor: ThemeService.accents.emoji
+  property color dictionaryColor: ThemeService.accents.dictionary
+  property color themeColor: ThemeService.accents.theme
+
+  // The system status gauges and the status indicator's arcs. Tone-aware
+  // like every other accent, which is the whole point: these were literals
+  // chosen against a near-black pill and they did not survive a light theme.
+  property color cpuColor: ThemeService.accents.cpu
+  property color gpuColor: ThemeService.accents.gpu
+  property color ramColor: ThemeService.accents.ram
+  property color diskColor: ThemeService.accents.disk
+  property color batteryColor: ThemeService.accents.battery
+  property color tempColor: ThemeService.accents.temp
+  property color networkColor: ThemeService.accents.network
+
+  // ---- the names the shell was written against ----------------------------
+  //
+  // Kept, and kept deliberately rather than as a migration shim that someone
+  // will "finish" later. There are 485 colour reads across this tree and 335
+  // of them say `foregroundColor`; rewriting all of them in one pass would be
+  // a change nobody could review against a screenshot. These are one line each
+  // and they make the whole shell themed today, which is the point.
+  //
+  // What they are *not* is a licence to keep writing `Qt.alpha(foregroundColor,
+  // 0.16)` in new code. That idiom is what made the shell untheme-able: an
+  // alpha over an unknown background is a colour no token can move. New code
+  // says `border`, `muted`, `accent`.
+  readonly property color foregroundColor: root.foreground
+  readonly property color backgroundColor: root.background
+
+  readonly property color greenColor: root.successColor
+  readonly property color amberColor: root.warningColor
+  readonly property color blueColor: root.infoColor
+  readonly property color purpleColor: root.volumeColor
+  readonly property color tealColor: root.appsColor
+  readonly property color pinkColor: root.shellColor
+  readonly property color orangeColor: root.emojiColor
+  readonly property color skyColor: root.dictionaryColor
 
   // Battery alert thresholds as fractions of full charge
   readonly property real batteryLowLevel: 0.20
@@ -1033,7 +1208,17 @@ Singleton {
   readonly property real bluetoothLowLevel: 0.20
 
   readonly property int frameBorder: 4
-  readonly property color frameColor: "#000"
+  // The frame around the screen (modules/frame).
+  //
+  // **Deliberately outside the theme system**, and the one colour in this
+  // file that is a literal. The frame is not a surface of the shell — it is
+  // the edge of the display, and what it wants to be is the same black as
+  // the bezel it continues. A frame that changed colour with the theme drew
+  // attention to itself every time, which is the opposite of its job.
+  //
+  // Change it here. It is a plain property with no binding behind it, so
+  // this line is the whole of it.
+  readonly property color frameColor: "#000000"
 
   // Terminal the launcher's shell mode opens a command in (Shift+Enter).
   // Matches the `terminal` in files/hyprland/hyprland.lua
@@ -1048,6 +1233,31 @@ Singleton {
   // rather than as short as it will go — a quarter second nobody notices
   // against an emoji that lands in the wrong window.
   readonly property int typeFocusDelay: 250
+
+  // WordNet's database directory, linked here from the `wordnet` package by
+  // modules/quickshell.nix.
+  //
+  // Only the *index* files are read from it, and only their first column: the
+  // 147,000 words WordNet knows, which is what the dictionary mode's fuzzy
+  // search ranks a misspelling against. The definitions come from `wn`
+  // itself, which carries this path compiled in and needs nothing from here —
+  // so this exists for the one thing the binary cannot answer, "which word
+  // did you mean".
+  //
+  // Absent until the system is rebuilt, which leaves the mode exact-only
+  // rather than broken (DictionaryService.loadIndex).
+  readonly property string wordnetDictDir:
+      Quickshell.env("HOME") + "/.local/share/cosmos/wordnet/dict"
+
+  // How long the dictionary mode waits for the typing to stop before asking
+  // WordNet, in milliseconds.
+  //
+  // Every other mode answers a keystroke from something already in memory;
+  // this one answers it with a subprocess, so without a wait "dictionary" is
+  // ten `wn` runs of which nine are for prefixes nobody asked about. Long
+  // enough to cover the gap between two keys typed in one word, short enough
+  // that the definition is there by the time the eye has left the field.
+  readonly property int dictionaryLookupDelay: 220
 
   // Unicode's emoji-test.txt, linked here from the `unicode-emoji` package by
   // modules/quickshell.nix. Absent until the system is rebuilt, which the
@@ -1078,4 +1288,351 @@ Singleton {
   readonly property var pinnedApps: pins
       .map(id => DesktopEntries.applications.values.find(app => app.id === id))
       .filter(Boolean)
+  // ---- changing theme is a transition, not a cut --------------------------
+  //
+  // One `Behavior` per role, here on the singleton, which is the whole of it:
+  // every colour in the shell is a binding onto one of these, so animating
+  // them animates all 485 reads at once. No view knows this is happening and
+  // no view had to be told.
+  //
+  // This is a dividend of the token layer rather than a feature bolted onto
+  // it. There is nowhere to hang a `Behavior` on a `Qt.alpha(foregroundColor,
+  // 0.16)` written inline in a delegate; there is exactly one place to hang
+  // one on `border`.
+  //
+  // **Gated until the shell has loaded.** A `Behavior` fires on the first
+  // binding evaluation too, so without the gate every surface would fade up
+  // from transparent on startup — a quarter-second of the shell assembling
+  // itself in front of the user. This flips on once, after the first frame
+  // has been painted in the real colours.
+  property bool themeTransitions: false
+
+  Component.onCompleted: Qt.callLater(function() { root.themeTransitions = true; })
+
+  // Slower than `durationStandard`, which is the vocabulary for one panel
+  // morphing. Re-colouring the whole desktop is a larger gesture than any
+  // single surface makes, and at 250ms it reads as a glitch rather than as a
+  // change of clothes.
+  readonly property int themeTransitionDuration: 420
+
+  Behavior on background {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on foreground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on card {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on cardForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on popover {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on popoverForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on primary {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on primaryForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on secondary {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on secondaryForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on muted {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on mutedForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on accent {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on accentForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on destructive {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on destructiveForeground {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on border {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on input {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on ring {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on scrim {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on shadowColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on dangerColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on successColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on warningColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on infoColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on volumeColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on backlightColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on appsColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on actionsColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on shellColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on emojiColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on dictionaryColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on themeColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on cpuColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on gpuColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on ramColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on diskColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on batteryColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on tempColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
+  Behavior on networkColor {
+    enabled: root.themeTransitions
+    ColorAnimation {
+      duration: root.themeTransitionDuration
+      easing.type: root.easingStandard
+    }
+  }
+
 }

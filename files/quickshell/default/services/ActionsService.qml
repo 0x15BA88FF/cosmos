@@ -4,6 +4,8 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 
+import "../config"
+
 // Reading the action catalogue: looking a node up, listing a group, and
 // performing one by name.
 //
@@ -96,7 +98,52 @@ Singleton {
             return;
         }
 
-        action.perform();
+        root.perform(action);
+    }
+
+    // Running a node, with the one thing a node cannot do for itself.
+    //
+    // An action marked `dismiss` hides the island *and waits for it to
+    // actually go* before running. The waiting is the point: `takeScreenshot`
+    // spawns `grim` immediately, the island fades over `durationStandard`,
+    // and a screenshot fired on the same tick catches the panel mid-fade —
+    // so hiding without waiting would look like the fix had not worked.
+    //
+    // Only the dismissing actions pay the delay, and only when the island is
+    // actually up: the same action from a keybind with nothing on screen runs
+    // straight through.
+    function perform(action): void {
+        if (action === null)
+            return;
+
+        if (!action.dismiss || !IslandService.shown) {
+            action.perform();
+            return;
+        }
+
+        IslandService.hide();
+        settle.pending = action;
+        settle.restart();
+    }
+
+    // The gap between asking the island to go and it being gone. A little
+    // past the fade, because the compositor still has to present the frame
+    // that does not contain it.
+    Timer {
+        id: settle
+
+        property var pending: null
+
+        interval: Config.durationStandard + 80
+        repeat: false
+
+        onTriggered: {
+            const action = settle.pending;
+            settle.pending = null;
+
+            if (action !== null)
+                action.perform();
+        }
     }
 
     // Run an action by id from anywhere — a launcher row, a keybind, a script.
@@ -111,7 +158,7 @@ Singleton {
         if (action === null || !action.runnable || !action.ready || !action.shown)
             return false;
 
-        action.perform();
+        root.perform(action);
         return true;
     }
 

@@ -12,6 +12,7 @@ singleton ClipboardService 1.0 ClipboardService.qml
 singleton EmojiService 1.0 EmojiService.qml
 singleton CalculatorService 1.0 CalculatorService.qml
 singleton CommandService 1.0 CommandService.qml
+singleton DictionaryService 1.0 DictionaryService.qml
 singleton WindowsService 1.0 WindowsService.qml
 singleton WorkspacesService 1.0 WorkspacesService.qml
 singleton NetworkService 1.0 NetworkService.qml

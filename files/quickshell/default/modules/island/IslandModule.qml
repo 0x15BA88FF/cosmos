@@ -974,9 +974,27 @@ PanelWindow {
     }
 
     // Hold-to-confirm buttons expose beginHold/endHold instead of acting on
-    // activation; everything else activates on release
+    // activation; everything else activates on release.
+    //
+    // `holdEnabled` is how an item that *has* the two functions says it does
+    // not want them used this time. A component cannot declare a function
+    // conditionally, so a row that is press-and-hold for some of its contents
+    // and an ordinary click for the rest — ControlGroupView's, where only the
+    // destructive actions confirm — carries them for every row and gates them
+    // on a property instead.
+    //
+    // Measured, and the reason this is here: without the gate the keyboard read
+    // *every* row of a group as hold-to-confirm, so a press armed a hold and the
+    // release only ended it. `primaryAction` was never reached and Enter on the
+    // power, screenshot and screen-record option lists did nothing at all, while
+    // the pointer — which gates its own press on `row.confirm` — worked.
+    //
+    // `!== false` rather than `=== true`, so the components that are always a
+    // hold (HoldToConfirmButton) need declare nothing. Same shape as
+    // isInertItem's question about `interactive`.
     function isHoldItem(item) {
         return item !== null
+            && item.holdEnabled !== false
             && typeof item.beginHold === "function"
             && typeof item.endHold === "function";
     }
@@ -1622,6 +1640,22 @@ PanelWindow {
                 emojiTyped: EmojiService.lastTyped,
                 emojiTypeExit: EmojiService.lastTypeExit,
                 emojiTypeError: EmojiService.lastTypeError,
+                // The dictionary mode's lookup, which is the one mode whose
+                // rows arrive after the keystroke that asked for them: this
+                // is how "the subprocess is still out" is told apart from
+                // "the word has no entry" from a script. `dictionary state`
+                // has the rest of it.
+                dictionaryWord: DictionaryService.asked,
+                dictionaryBusy: DictionaryService.busy,
+                dictionarySenses:
+                    DictionaryService.definitions(DictionaryService.asked).length,
+                dictionaryUnavailable: DictionaryService.unavailable,
+                // The entry panel, which is the one surface in the launcher
+                // that is neither a row nor a cell: "" for both when the list
+                // is what is showing
+                entryWord: LauncherService.entryWord,
+                entryPos: LauncherService.entryPos,
+                entryShown: LauncherService.entrySenses.length,
                 pathExecutables: CommandService.executables.length,
                 windowRows: WindowsService.windows.length,
                 clipHistory: ClipboardService.history.length,

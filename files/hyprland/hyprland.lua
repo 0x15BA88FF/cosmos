@@ -65,25 +65,40 @@ hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 --
 -- One bind per mode, on the same key as the mode's prefix inside the launcher:
 -- Super+Space for Apps, Super+/ for Actions, Super+= for Calculator,
--- Super+. for Emoji, Super+\ for Shell, Super+] for Windows,
--- Super+; for Clipboard and Super+, for Wallpaper. Pressing the same mode's
--- key again closes the launcher; a different one replaces the mode showing.
+-- Super+? for Dictionary, Super+. for Emoji, Super+\ for Shell,
+-- Super+] for Windows, Super+; for Clipboard, Super+' for Theme and
+-- Super+, for Wallpaper.
+--
+-- **This list is every mode LauncherService declares, and it has to stay
+-- that way.** Theme was the one that was missing: it had a prefix like the
+-- others and no bind, so it was the only mode reachable solely by opening
+-- the launcher first and typing at it. Adding a mode there means adding a
+-- line here.
+-- Pressing the same mode's key again closes the launcher; a different one
+-- replaces the mode showing.
+--
+-- `mods` is the Dictionary's alone and is what makes its prefix a "?" rather
+-- than the slash the key is called: the prefix is the character typed, so the
+-- bind that matches it has to hold Shift. No collision with the
+-- Super+Shift+<n> workspace binds below, which are digits.
 --
 -- Tapping Super on its own opens the base view, which lists the modes.
 local launcherModes = {
 	{ id = "apps", key = "Space", label = "Apps" },
 	{ id = "actions", key = "slash", label = "Actions" },
 	{ id = "calculator", key = "equal", label = "Calculator" },
+	{ id = "dictionary", key = "slash", mods = "SHIFT", label = "Dictionary" },
 	{ id = "emoji", key = "period", label = "Emoji" },
 	{ id = "shell", key = "backslash", label = "Shell" },
 	{ id = "windows", key = "bracketright", label = "Windows" },
 	{ id = "clipboard", key = "semicolon", label = "Clipboard" },
+	{ id = "theme", key = "apostrophe", label = "Theme" },
 	{ id = "wallpaper", key = "comma", label = "Wallpaper" },
 }
 
 for _, mode in ipairs(launcherModes) do
 	hl.bind(
-		mainMod .. " + " .. mode.key,
+		mainMod .. " + " .. (mode.mods and (mode.mods .. " + ") or "") .. mode.key,
 		hl.dsp.exec_cmd("quickshell ipc call launcher toggleMode " .. mode.id),
 		{ description = "Shell: Launcher (" .. mode.label .. ")" }
 	)
@@ -352,20 +367,36 @@ hl.gesture({
 	direction = "horizontal",
 	action = "workspace",
 })
--- hl.gesture({
---   fingers = 4,
---   direction = "up",
---   action = function()
---     hl.dispatch(hl.dsp.global("quickshell:overviewWorkspacesToggle"))
---   end,
--- })
--- hl.gesture({
---   fingers = 4,
---   direction = "down",
---   action = function()
---     hl.dispatch(hl.dsp.global("quickshell:overviewWorkspacesToggle"))
---   end,
--- })
+-- Four fingers down pulls the island open, four fingers up puts it away.
+--
+-- The direction is the literal one: the island hangs from the top edge, so
+-- dragging down brings it out and pushing up sends it back. Two gestures
+-- rather than one toggle for the same reason the keybinds are not toggles
+-- either — a gesture that does the opposite of what you meant because the
+-- island was already open is worse than one that does nothing.
+--
+-- No collision with the four-finger horizontal workspace swipe above: that is
+-- the other axis, and Hyprland resolves a gesture by finger count *and*
+-- direction.
+--
+-- These replaced two commented-out stubs that called
+-- `quickshell:overviewWorkspacesToggle`, a global shortcut belonging to a
+-- different shell entirely — this one registers none, and reaches its island
+-- over IPC like every launcher bind above.
+hl.gesture({
+	fingers = 4,
+	direction = "down",
+	action = function()
+		hl.dispatch(hl.dsp.exec_cmd("quickshell ipc call island display"))
+	end,
+})
+hl.gesture({
+	fingers = 4,
+	direction = "up",
+	action = function()
+		hl.dispatch(hl.dsp.exec_cmd("quickshell ipc call island hide"))
+	end,
+})
 
 hl.config({
 	gestures = {

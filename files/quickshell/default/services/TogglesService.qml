@@ -25,6 +25,7 @@ Singleton {
 
     property bool nightLight: false
     property bool alwaysAwake: false
+    property bool lidAwake: false
 
     // ---- night light -----------------------------------------------------
     //
@@ -148,6 +149,71 @@ Singleton {
         }
     }
 
+    // ---- awake with the lid shut -----------------------------------------
+    //
+    // Closing the lid suspends this machine, and a suspend takes the network
+    // with it — which is the whole problem: work left running over SSH, or an
+    // agent mid-task, does not survive the lid coming down. Measured, so that
+    // the next person does not have to guess which layer does it: nothing in
+    // modules/ sets a lid policy, so logind's default stands
+    // (`HandleLidSwitch` reads `suspend` over DBus) and the journal says
+    // "Lid closed." / "Suspending..." in the same second. The compositor and
+    // hypridle have nothing to do with it.
+    //
+    // A second inhibitor rather than more `--what=` on the one above, and the
+    // split is the point. `handle-lid-switch` is the only thing that stops
+    // logind acting on the lid; `idle:sleep`, which always-awake holds, also
+    // stops the screen dimming and locking while the lid is *open*. Folding
+    // them together would mean you could not keep the lid alive without
+    // giving up the idle lock, so each lock names one thing and the two
+    // compose.
+    //
+    // What this deliberately does *not* inhibit: hypridle still reaches its
+    // own timeout with the lid shut and still locks. That is wanted — the
+    // machine is awake and reachable, and the screen should not be open.
+    Process {
+        id: lidInhibit
+
+        running: root.lidAwake && ToolsService.has("systemd-inhibit")
+
+        command: [
+            "systemd-inhibit",
+            "--what=handle-lid-switch",
+            "--who=cosmos island",
+            "--why=Awake with the lid shut",
+            "--mode=block",
+            "sleep",
+            "infinity"
+        ]
+
+        // The flag follows the lock, not the other way round: if the holder
+        // dies the lid suspends again, and a tile still reading On would be
+        // the one lie this mode cannot afford to tell.
+        onExited: function(exitCode, exitStatus) {
+            root.lidAwake = false;
+        }
+    }
+
+    // Lock on the way down.
+    //
+    // With the mode off this is already handled and not by us: the lid
+    // suspends, and hypridle's `before_sleep_cmd` locks before it does
+    // (modules/hyprland.nix). The mode removes the suspend, so it has to put
+    // the lock back — otherwise a laptop that is shut, running and on the
+    // network opens straight into a live session.
+    //
+    // Keyed to `LidService.closed`, which honours the `lid-sim` IPC: closing
+    // the lid in simulation locks for real, which is deliberate — it is the
+    // only way to exercise this without a hinge.
+    Connections {
+        target: LidService
+
+        function onClosedChanged() {
+            if (root.lidAwake && LidService.closed)
+                CommandService.run(Config.lockCommand);
+        }
+    }
+
     // ---- power profile ---------------------------------------------------
 
     // The profile is power-profiles-daemon's, not ours. It used to be a plain
@@ -196,6 +262,7 @@ Singleton {
     // delegating to it, is reachable from both.
     function toggleNightLight() { root.nightLight = !root.nightLight; }
     function toggleAlwaysAwake() { root.alwaysAwake = !root.alwaysAwake; }
+    function toggleLidAwake() { root.lidAwake = !root.lidAwake; }
 
     IpcHandler {
         target: "toggles"
@@ -224,5 +291,10 @@ Singleton {
 
         function setAlwaysAwake(on: bool): void { root.alwaysAwake = on; }
         function toggleAlwaysAwake(): void { root.toggleAlwaysAwake(); }
+
+        // quickshell ipc call toggles setLidAwake true
+        function setLidAwake(on: bool): void { root.lidAwake = on; }
+        function toggleLidAwake(): void { root.toggleLidAwake(); }
+        function lidAwakeState(): bool { return root.lidAwake; }
     }
 }

@@ -1,0 +1,7 @@
+# Claude Code local state: per-machine settings and the worktrees it creates,
+# which are whole checkouts of this repo and must never land inside it.
+/.claude/
+
+# `nix build` output symlinks
+/result
+/result-*

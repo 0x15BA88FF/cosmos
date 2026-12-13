@@ -28,6 +28,15 @@ Singleton {
     // while initial device/service state settles
     property bool startupSuppressed: false
 
+    // How long a suppression lasts past the gesture that asked for it.
+    //
+    // A control writes the new level out to the device, and the OSD watching
+    // that device only learns of it when the change comes back as a property
+    // change — which it then coalesces over a 100ms breath before pushing.
+    // So the window has to outlive the round trip *and* that breath, or the
+    // echo of a drag's last step pops the card the gesture meant to silence
+    readonly property int suppressWindow: 600
+
     readonly property alias model: stackModel
 
     ListModel { id: stackModel }
@@ -38,8 +47,35 @@ Singleton {
     // manages which alerts show, in what order, for how long
     property var registry: ({})
 
+    // Deadlines, in epoch ms, for the keys whose OSD is currently held
+    // quiet.
+    //
+    // A change the user made from the shell's own UI — dragging a control
+    // centre slider, clicking the mute beside it — is already shown by the
+    // control that made it, and the OSDs watch their device rather than the
+    // keybind that moved it, so without this they pop a second copy of a
+    // fact the open panel is stating already. Nothing suppresses on behalf
+    // of a keybind or a script, which is what leaves those popping as before
+    property var suppressedUntil: ({})
+
     function register(key, view, priority) {
         registry[key] = { view: view, priority: priority ?? normal };
+    }
+
+    // Hold `key`'s OSD quiet for one suppression window. Meant to be called
+    // per step of a gesture rather than once around it: every call pushes
+    // the deadline out, so a drag of any length stays covered without the
+    // caller having to pair up a press and a release
+    function suppress(key) {
+        if (registry[key] === undefined)
+            console.warn("AlertService: suppressing unregistered alert '" + key + "'");
+
+        suppressedUntil[key] = Date.now() + suppressWindow;
+    }
+
+    function suppressed(key) {
+        const until = suppressedUntil[key];
+        return until !== undefined && Date.now() < until;
     }
 
     function timeoutFor(priority) {
@@ -53,6 +89,14 @@ Singleton {
     // e.g. an OSD that keeps refreshing
     function push(key) {
         if (startupSuppressed)
+            return;
+
+        // Dropped, not deferred: the card would be reporting a level the
+        // user is already watching move, and arriving late with it is worse
+        // than not arriving. This also declines to revive a card already on
+        // the stack, so an OSD a keybind put up plays out its own lifespan
+        // instead of being held open by a gesture that wants it gone
+        if (suppressed(key))
             return;
 
         const def = registry[key];

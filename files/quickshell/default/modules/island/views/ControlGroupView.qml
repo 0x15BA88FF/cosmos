@@ -360,6 +360,15 @@ Item {
                     // its proportions (see IslandModule.selectionRing)
                     property real keyboardRadius: Config.controlGroupRowRadius
 
+                    // Only the destructive rows are a hold. The hold machinery
+                    // below is declared for every row because a function cannot
+                    // be declared conditionally, and `onPressed` gates the
+                    // pointer on `row.confirm` — this is the same gate for the
+                    // keyboard, which otherwise reads the mere presence of
+                    // `beginHold`/`endHold` as "this row is a hold" and never
+                    // fires the ordinary rows at all (IslandModule.isHoldItem).
+                    property bool holdEnabled: row.confirm
+
                     // ---- the hold, for the destructive actions ------------
                     //
                     // Logging out, rebooting and shutting down throw away

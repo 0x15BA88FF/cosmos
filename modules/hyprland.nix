@@ -1,14 +1,36 @@
 { mkFeature, ... }@args:
 mkFeature args {
   name = "hyprland";
-  system = { pkgs, config, ... }: {
+  system = { cfg, pkgs, lib, config, ... }: {
     programs.hyprland.enable = true;
+
+    # hypridle's lock command below is the shell's lock screen, which needs
+    # quickshell's config dir linked and its `cosmos-lock` PAM stack declared.
+    # Named rather than assumed: a profile happening to enable both is not the
+    # same as this module being able to rely on it (S8).
+    my.quickshell.enable = lib.mkDefault true;
+    my.quickshell.users = lib.mkDefault cfg.users;
+
+    # Needed to authenticate *hyprlock*, which is still installed below as the
+    # fallback. This was missing, and its absence was not harmless: with no
+    # /etc/pam.d/hyprlock, PAM falls through to /etc/pam.d/other — `pam_deny`
+    # for auth on NixOS — so hyprlock took the session and then rejected every
+    # correct password. Locking the Hyprland session was a one-way trip to a
+    # TTY, which is also why it took moving the lock to notice.
+    security.pam.services.hyprlock = { };
 
     environment.etc."xdg/hypr/hypridle.conf".text =
       let
         hyprctl = "${config.programs.hyprland.package}/bin/hyprctl";
-        hyprlock = "${pkgs.hyprlock}/bin/hyprlock";
-        lock = "pidof hyprlock || ${hyprlock}";
+
+        # files/quickshell/lock, and the same command sway.nix uses: the lock
+        # speaks ext-session-lock-v1 rather than being a Hyprland program, so
+        # the two compositors no longer need a lock each.
+        #
+        # `-n` exits immediately when a lock is already up, which is exactly
+        # what the `pidof hyprlock ||` guard here used to do by hand. No `-d`:
+        # before_sleep_cmd must not return until the screen is actually locked.
+        lock = "${pkgs.quickshell}/bin/quickshell -n -c lock";
       in
       ''
         general {
@@ -49,6 +71,10 @@ mkFeature args {
       grim
       slurp
       hypridle
+      # No longer what hypridle locks with — see the system part — but kept as
+      # the fallback while the shell's lock earns trust. `hyprlock` from a
+      # terminal is the way back if the new one ever fails to come up, and it
+      # can authenticate now that its PAM stack exists.
       hyprlock
       hyprpicker
       hyprsunset

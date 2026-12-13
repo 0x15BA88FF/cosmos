@@ -135,6 +135,23 @@ QtObject {
     // This is about what the launcher *offers*, not about what exists.
     property bool listed: true
 
+    // Whether running this takes the island away with it.
+    //
+    // True for the actions that *own the screen* once they start: the
+    // screenshot and the recorder (which would otherwise photograph the
+    // panel that launched them), OCR and the colour picker (which hand the
+    // pointer to slurp), and the power actions (which end the session the
+    // panel is part of).
+    //
+    // False for everything that leaves you looking at the result — a toggle
+    // you may want to flip twice, a radio inside a group, a submenu. The
+    // test is not "is this important" but "is the island in the way now".
+    //
+    // ActionsService acts on this, not this file: a node is data, and the
+    // waiting that has to happen between hiding and running belongs with the
+    // thing that runs it.
+    property bool dismiss: false
+
     // Tooltip text; "" falls back to `label`. A separate property because
     // several tooltips name the state rather than the action ("Performance
     // mode: Balanced"), and that has to stay a binding.

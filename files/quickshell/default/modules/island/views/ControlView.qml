@@ -460,6 +460,20 @@ Item {
         x: root.detailOpen ? -Config.controlLevelSlide : 0
         visible: stack.opacity > 0.001
 
+        // Out of the keyboard ring the moment a second level opens, rather than
+        // when the fade finishes.
+        //
+        // `visible` has to stay on the opacity — the level is still on screen
+        // while it slides away — and the ring walks on `visible` alone, so
+        // without this opt-out the ring holds this level's fifteen controls for
+        // the whole cross-fade and the selection sits on one of them. Measured:
+        // Enter inside a freshly opened device list activated a control on the
+        // page behind it, which from the front looks like Enter doing nothing.
+        //
+        // The ring's own opt-out, the one the media card's seek track uses —
+        // see IslandModule.collectKeyboardItems.
+        property bool keyboardSkip: root.detailOpen
+
         Behavior on opacity {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
         }
@@ -768,7 +782,13 @@ Item {
                         value: BacklightService.level
                         icon: root.brightnessIcon()
 
-                        onMoved: level => BacklightService.setLevel(level)
+                        // The panel is showing this level move under the
+                        // cursor, so the OSD watching the same device must
+                        // not pop a second copy of it over the top
+                        onMoved: level => {
+                            AlertService.suppress("backlight");
+                            BacklightService.setLevel(level);
+                        }
                     }
 
                     // Active means the shift is *on*, which is this button
@@ -940,7 +960,10 @@ Item {
                         hasMenu: true
                         menuOpen: root.outputMenuOpen
 
-                        onMoved: level => VolumeService.setVolume(level)
+                        onMoved: level => {
+                            AlertService.suppress("volume");
+                            VolumeService.setVolume(level);
+                        }
                         onMenuRequested: {
                             IslandService.interact();
                             ControlService.toggleMenu("output");
@@ -968,6 +991,7 @@ Item {
 
                         onClicked: {
                             IslandService.interact();
+                            AlertService.suppress("volume");
                             VolumeService.toggleMuted();
                         }
 
@@ -1035,7 +1059,10 @@ Item {
                         hasMenu: true
                         menuOpen: root.inputMenuOpen
 
-                        onMoved: level => VolumeService.setSourceVolume(level)
+                        onMoved: level => {
+                            AlertService.suppress("mic");
+                            VolumeService.setSourceVolume(level);
+                        }
                         onMenuRequested: {
                             IslandService.interact();
                             ControlService.toggleMenu("input");
@@ -1061,6 +1088,7 @@ Item {
 
                         onClicked: {
                             IslandService.interact();
+                            AlertService.suppress("mic");
                             VolumeService.toggleSourceMuted();
                         }
 
@@ -1135,7 +1163,15 @@ Item {
 
         opacity: root.groupShown ? 1 : 0
         x: root.groupShown ? 0 : Config.controlLevelSlide
-        visible: groupView.opacity > 0.001
+        // Visible from the frame the level is asked for, not from the frame
+        // its fade has got off the ground.
+        //
+        // The ring skips anything that is not `visible`, and an opacity
+        // animating up from 0 is not visible on its first frame — so a walk
+        // triggered by the level opening found the level that was *leaving*
+        // and nothing of the one arriving. The `|| opacity` half is what keeps
+        // it on screen while it fades back out.
+        visible: root.groupShown || groupView.opacity > 0.001
 
         Behavior on opacity {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
@@ -1160,7 +1196,8 @@ Item {
 
         opacity: wifiView.open ? 1 : 0
         x: wifiView.open ? 0 : Config.controlLevelSlide
-        visible: wifiView.opacity > 0.001
+        // Visible from the frame the level is asked for — see groupView
+        visible: wifiView.open || wifiView.opacity > 0.001
 
         Behavior on opacity {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }
@@ -1180,7 +1217,8 @@ Item {
 
         opacity: bluetoothView.open ? 1 : 0
         x: bluetoothView.open ? 0 : Config.controlLevelSlide
-        visible: bluetoothView.opacity > 0.001
+        // Visible from the frame the level is asked for — see groupView
+        visible: bluetoothView.open || bluetoothView.opacity > 0.001
 
         Behavior on opacity {
             NumberAnimation { duration: Config.durationStandard; easing.type: Config.easingStandard }

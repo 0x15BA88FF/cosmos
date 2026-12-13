@@ -5,7 +5,8 @@ import "../../../config"
 import "../../../services"
 import "../../common"
 
-// The mode alerts: gaming mode, night light, always awake and do not disturb
+// The mode alerts: gaming mode, night light, always awake, the closed-lid
+// mode and do not disturb
 // switching on or off. Each toggle owns one alert, not one per state — the
 // card reads the live state, so toggling again updates the same card in
 // place instead of stacking its other state as a second alert. Every trigger
@@ -19,6 +20,7 @@ Item {
     readonly property bool gaming: GamingModeService.active
     readonly property bool nightLight: TogglesService.nightLight
     readonly property bool alwaysAwake: TogglesService.alwaysAwake
+    readonly property bool lidAwake: TogglesService.lidAwake
     readonly property bool dnd: NotificationService.dnd
 
     property bool gamingSeeded: false
@@ -27,6 +29,8 @@ Item {
     property bool wasNight: false
     property bool awakeSeeded: false
     property bool wasAwake: false
+    property bool lidSeeded: false
+    property bool wasLid: false
     property bool dndSeeded: false
     property bool wasDnd: false
 
@@ -76,6 +80,22 @@ Item {
 
         root.wasAwake = now;
         AlertService.push("always-awake");
+    }
+
+    onLidAwakeChanged: {
+        const now = root.lidAwake;
+
+        if (!root.lidSeeded) {
+            root.lidSeeded = true;
+            root.wasLid = now;
+            return;
+        }
+
+        if (now === root.wasLid)
+            return;
+
+        root.wasLid = now;
+        AlertService.push("lid-awake");
     }
 
     onDndChanged: {
@@ -139,6 +159,22 @@ Item {
     }
 
     Component {
+        id: lidCard
+
+        StateCard {
+            active: root.lidAwake
+            icon: "lid-closed"
+            activeIcon: "lid-open"
+            inactiveIcon: "lid-closed"
+            title: "Closed Lid"
+            activeDetail: "stays awake and online"
+            inactiveDetail: "suspends as usual"
+            activeColor: Config.amberColor
+            inactiveColor: Config.blueColor
+        }
+    }
+
+    Component {
         id: dndCard
 
         StateCard {
@@ -158,6 +194,7 @@ Item {
         AlertService.register("gaming-mode", gamingCard, AlertService.normal);
         AlertService.register("night-light", nightCard, AlertService.low);
         AlertService.register("always-awake", awakeCard, AlertService.low);
+        AlertService.register("lid-awake", lidCard, AlertService.low);
         AlertService.register("do-not-disturb", dndCard, AlertService.normal);
     }
 

@@ -50,6 +50,15 @@ Item {
         return TogglesService.alwaysAwake ? "On" : "Off";
     }
 
+    // The status says what the *lid* does, not what the toggle is, because
+    // that is the question being asked. "On" over a tile called Closed lid
+    // reads as "the lid is closed", which is the one thing it never means.
+    readonly property string lidAwakeStatus: {
+        if (!ToolsService.has("systemd-inhibit"))
+            return "Unavailable";
+        return TogglesService.lidAwake ? "Stays awake" : "Suspends";
+    }
+
     // ---- the power-profile tile -------------------------------------------
 
     readonly property string powerProfileIcon:
@@ -98,6 +107,25 @@ Item {
             interactive: ToolsService.has("systemd-inhibit")
 
             onActivated: TogglesService.toggleAlwaysAwake()
+        }
+
+        // Into one of the two slots this page was keeping spare.
+        //
+        // Beside Always awake rather than folded into it: that one is about
+        // the idle timer, this one is about the hinge, and they are held by
+        // two separate logind inhibitors so either can be on alone — see
+        // TogglesService for why that split is the whole point.
+        ControlToggle {
+            x: grid.cellX(6); y: grid.cellY(6)
+            width: grid.cellWidth
+
+            icon: "lid-closed"
+            label: "Closed lid"
+            status: root.lidAwakeStatus
+            active: TogglesService.lidAwake
+            interactive: ToolsService.has("systemd-inhibit")
+
+            onActivated: TogglesService.toggleLidAwake()
         }
 
         // One of three, cycled by the tile and named by the group behind it.

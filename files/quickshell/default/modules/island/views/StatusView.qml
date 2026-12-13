@@ -1,5 +1,6 @@
 import QtQuick
 
+import "../../../config"
 import "../../../services"
 import "../../common"
 
@@ -48,7 +49,7 @@ Item {
             revealActive: root.active
             title: "CPU"
             value: SystemStats.cpu
-            accent: Thresholds.color(SystemStats.cpu, "#ff5a1f")
+            accent: Thresholds.color(SystemStats.cpu, Config.cpuColor)
             glow: Thresholds.glow(SystemStats.cpu)
             iconName: "cpu"
             valueText: root.fixed(SystemStats.cpu)
@@ -67,7 +68,7 @@ Item {
             shown: SystemStats.hasGpu
             title: SystemStats.gpuKind === "intel" ? "iGPU" : "GPU"
             value: SystemStats.gpu
-            accent: Thresholds.color(SystemStats.gpu, "#2ee59d")
+            accent: Thresholds.color(SystemStats.gpu, Config.gpuColor)
             glow: Thresholds.glow(SystemStats.gpu)
             iconName: "gpu"
             valueText: root.fixed(SystemStats.gpu)
@@ -90,7 +91,7 @@ Item {
             revealActive: root.active
             title: "Memory"
             value: SystemStats.ram
-            accent: Thresholds.color(SystemStats.ram, "#f5e72a")
+            accent: Thresholds.color(SystemStats.ram, Config.ramColor)
             glow: Thresholds.glow(SystemStats.ram)
             iconName: "memory-stick"
             valueText: root.fixed(SystemStats.ram)
@@ -114,7 +115,7 @@ Item {
                 shown: stat !== null
                 title: "Disk " + modelData
                 value: stat ? stat.percent : 0
-                accent: Thresholds.color(stat ? stat.percent : 0, "#5ab0ff")
+                accent: Thresholds.color(stat ? stat.percent : 0, Config.diskColor)
                 glow: stat ? Thresholds.glow(stat.percent) : false
                 iconName: "hard-drive"
                 valueText: root.fixed(stat ? stat.percent : 0)
@@ -145,7 +146,7 @@ Item {
             shown: SystemStats.hasBattery
             title: "Battery"
             value: SystemStats.batPercent
-            accent: Thresholds.batteryColor(SystemStats.batPercent, SystemStats.charging, "#3ddc84")
+            accent: Thresholds.batteryColor(SystemStats.batPercent, SystemStats.charging, Config.batteryColor)
             glow: !SystemStats.charging && SystemStats.batPercent <= 10
             iconName: SystemStats.charging ? "zap" : "battery"
             valueText: root.fixed(SystemStats.batPercent)
@@ -164,7 +165,7 @@ Item {
             shown: root.showTemp
             title: "Temperature"
             value: SystemStats.cpuTemp
-            accent: Thresholds.tempColor(SystemStats.cpuTemp, "#ff8a5c")
+            accent: Thresholds.tempColor(SystemStats.cpuTemp, Config.tempColor)
             glow: Thresholds.glow(SystemStats.cpuTemp)
             iconName: "thermometer"
             valueText: root.fixed(SystemStats.cpuTemp)
@@ -184,7 +185,7 @@ Item {
             shown: root.showNet
             title: "Network"
             value: Math.min(100, SystemStats.netDown / root.netScale * 100)
-            accent: "#9d8cff"
+            accent: Config.networkColor
             glow: false
             iconName: "network"
             valueText: root.fixed(SystemStats.netDown, SystemStats.netDown < 10 ? 1 : 0)

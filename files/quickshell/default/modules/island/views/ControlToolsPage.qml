@@ -120,8 +120,12 @@ Item {
             hasMore: true
             expanded: ControlService.group === "capture.screenshot"
 
-            onActivated: RecorderService.takeScreenshot(
-                RecorderService.screenshotMode)
+            // Through the catalogue rather than straight at the service, and
+            // not for tidiness: `capture.screenshot.shoot` is this exact call
+            // and carries `dismiss`, so routing through it is what takes the
+            // island out of the frame before grim fires. Calling the service
+            // directly photographed the panel that asked for the photograph.
+            onActivated: ActionsService.run("capture.screenshot.shoot")
 
             onOptions: ControlService.toggleGroup("capture.screenshot")
 
@@ -164,7 +168,9 @@ Item {
             hasMore: true
             expanded: ControlService.group === "capture.video"
 
-            onActivated: RecorderService.toggleVideo()
+            // Same as the screenshot tile above: the node is this call plus
+            // `dismiss`.
+            onActivated: ActionsService.run("capture.video.record")
             onOptions: ControlService.toggleGroup("capture.video")
 
             Tooltip { content: videoTip }

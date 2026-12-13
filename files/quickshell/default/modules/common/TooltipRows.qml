@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 
+import "../../config"
+
 // Rich tooltip content: an accented title over a two-column key/value grid.
 // Hand this to a Tooltip's `content` through a Component:
 //
@@ -21,7 +23,7 @@ ColumnLayout {
 
     // Shown uppercased, in `accent`
     property string title: ""
-    property color accent: "white"
+    property color accent: Config.foreground
 
     // [{ k, v }, ...]. A row whose `v` is empty is dropped, so a caller can
     // build the list with conditional entries and not worry about holes.
@@ -76,8 +78,9 @@ ColumnLayout {
 
                 text: modelData
                 font.pixelSize: 12
-                // Keys are dimmed, values are not
-                color: index % 2 ? "white" : "#a9a8b6"
+                // Keys are dimmed, values are not — the muted/foreground
+                // pairing, rather than white against a grey nobody else used
+                color: index % 2 ? Config.foreground : Config.mutedForeground
                 Layout.fillWidth: index % 2 === 0
                 Layout.alignment: index % 2 ? Qt.AlignRight : Qt.AlignLeft
             }

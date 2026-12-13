@@ -59,19 +59,34 @@ Singleton {
 
             IslandAction {
                 actionId: "power.lock"
+                dismiss: true
                 icon: "lock"
                 label: "Lock"
-                hint: "Lock the session with hyprlock"
-                ready: ToolsService.has("hyprlock")
+                hint: "Lock the screen"
 
-                // The same command the compositor's own idle and sleep hooks
-                // use (modules/hyprland.nix), including the guard: hyprlock
-                // started twice leaves a second locker stacked on the first.
-                onTriggered: CommandService.run("pidof hyprlock || hyprlock")
+                // The shell's own lock — `files/quickshell/lock`, a second
+                // Quickshell *configuration* rather than another program — and
+                // the same command both idle daemons run (modules/hyprland.nix,
+                // modules/sway.nix). It speaks ext-session-lock-v1, so this one
+                // line is the lock on either compositor.
+                //
+                // `-n` is the guard, and it is the same guard as before by a
+                // better route: it exits immediately when a lock is already up,
+                // which is what `pidof hyprlock ||` was doing by hand. This
+                // action was the last thing in the repo still reaching for
+                // hyprlock, so pressing Lock in the control centre brought up
+                // the old locker while every other route brought up this one.
+                //
+                // No `ready:` gate any more. `ToolsService.has("hyprlock")` was
+                // right while this shelled out to another program; the lock is
+                // part of this repo now and runs on the binary already running
+                // this shell, so there is nothing left that could be absent.
+                onTriggered: CommandService.run(Config.lockCommand)
             }
 
             IslandAction {
                 actionId: "power.suspend"
+                dismiss: true
                 icon: "pause"
                 label: "Suspend"
                 hint: "Sleep to RAM"
@@ -84,6 +99,7 @@ Singleton {
             // click. The hold is the confirmation; there is no dialog.
             IslandAction {
                 actionId: "power.logout"
+                dismiss: true
                 kind: "confirm"
                 icon: "log-out"
                 label: "Log out"
@@ -94,6 +110,7 @@ Singleton {
 
             IslandAction {
                 actionId: "power.hibernate"
+                dismiss: true
                 kind: "confirm"
                 icon: "monitor-pause"
                 label: "Hibernate"
@@ -109,6 +126,7 @@ Singleton {
 
             IslandAction {
                 actionId: "power.reboot"
+                dismiss: true
                 kind: "confirm"
                 icon: "rotate-ccw"
                 label: "Reboot"
@@ -118,6 +136,7 @@ Singleton {
 
             IslandAction {
                 actionId: "power.shutdown"
+                dismiss: true
                 kind: "confirm"
                 icon: "power"
                 label: "Shut down"
@@ -156,6 +175,7 @@ Singleton {
                 // `actions run capture.screenshot.shoot` reach for.
                 IslandAction {
                     actionId: "capture.screenshot.shoot"
+                    dismiss: true
                     onRow: false
                     icon: "camera"
                     label: "Screenshot"
@@ -231,6 +251,7 @@ Singleton {
                 // else, and not a lit video glyph.
                 IslandAction {
                     actionId: "capture.video.record"
+                    dismiss: true
                     // The Screen recording tile is this button, so the group
                     // behind that tile must not draw a second copy of it — see
                     // IslandAction.onRow. It still names its glyph, because the
@@ -343,6 +364,7 @@ Singleton {
             // of a paragraph is.
             IslandAction {
                 actionId: "capture.ocr"
+                dismiss: true
                 onRow: false
                 icon: "scan-text"
                 label: "OCR"
@@ -360,6 +382,7 @@ Singleton {
 
             IslandAction {
                 actionId: "capture.picker"
+                dismiss: true
                 onRow: false
                 icon: "pipette"
                 label: "Colour picker"
@@ -421,6 +444,7 @@ Singleton {
         // which the session holds open.
         IslandAction {
             actionId: "speech"
+            dismiss: true
             onRow: false
             icon: "speech"
             activeIcon: "square"
@@ -721,27 +745,31 @@ Singleton {
             onTriggered: TogglesService.toggleAlwaysAwake()
         }
 
-        // The theme, as one way *in* rather than a group of entries.
-        //
-        // The three hardcoded nodes that were here are gone, and the reason is
-        // that there are six themes now and there will be more:
-        // `Config.themes` is the list a person edits, and a catalogue group
-        // restating three of them would be a second list to keep in step — the
-        // exact duplication the catalogue exists to remove.
-        //
-        // So this node opens the launcher's theme mode, which lists whatever
-        // Config has. It keeps the themes reachable from the actions mode and
-        // from `actions run theme`, and a keybind that wants one directly still
-        // has `ipc call theme set <id>`.
         IslandAction {
-            actionId: "theme"
-            icon: "palette"
-            label: "Theme"
-            hint: "Pick a colour scheme"
-            tooltip: "Theme: " + ThemeService.themeName
+            actionId: "lid-awake"
+            onRow: false
+            kind: "toggle"
+            icon: "lid-closed"
+            label: "Closed lid"
+            hint: "Keep running when the lid shuts"
+            active: TogglesService.lidAwake
+            ready: ToolsService.has("systemd-inhibit")
 
-            onTriggered: IslandService.openLauncher("theme", false)
+            onTriggered: TogglesService.toggleLidAwake()
         }
+
+        // **There is no theme node here, deliberately.**
+        //
+        // There were three hardcoded ones once; they became a single node that
+        // opened the launcher's theme mode, and now that is gone too. An entry
+        // in the actions mode whose whole behaviour is "leave the actions mode
+        // and enter a different one" is a signpost occupying a slot, and the
+        // mode it points at is a key away: Super+' goes straight there, the
+        // same as every other launcher mode (files/hyprland/hyprland.lua).
+        //
+        // The themes stay reachable three ways without it — Super+', the "'"
+        // prefix typed into the launcher, and `ipc call theme set <id>` for a
+        // keybind that wants one directly.
 
         // Tailscale. The tooltip carries the detail because "connected" on its
         // own cannot be told apart from a toggle that is lying: which tailnet

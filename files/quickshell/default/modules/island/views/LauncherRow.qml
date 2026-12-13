@@ -160,70 +160,87 @@ Rectangle {
                 }
             }
 
-            // A theme's own colour, filled, with its glyph on top.
+            // A theme's palette, as four bands in a disc.
             //
-            // The colour *is* the description — a colour scheme is a thing you
+            // The palette *is* the description — a colour scheme is a thing you
             // recognise by looking at it, which is the same argument that makes
             // the wallpaper mode a grid of pictures and the emoji mode a grid of
-            // glyphs. The glyph stays because six circles of colour with names
-            // beside them would make the list harder to scan than one with a
-            // shape per row, and it is drawn in black or white against the
-            // swatch so it is legible on a near-white Light and a near-black
-            // Dark alike.
-            Rectangle {
+            // glyphs. This replaced a single filled circle carrying the theme's
+            // icon: one circle can show a theme's colour but not its palette,
+            // and by ten themes the glyphs had stopped meaning anything (four
+            // of them were bare shapes standing in for "a grey base").
+            //
+            // The bands are ground, surface, line, signature — see
+            // Themes.paletteFor, which derives them so a new theme previews
+            // correctly without anyone drawing one.
+            //
+            // **Canvas, because `clip` cannot do this.** Clipping is to the
+            // bounding box and not to the rounded shape, so a Row of coloured
+            // rectangles inside a `radius`-ed parent comes out square at the
+            // corners — the same trap the lock's menu hit from the other side.
+            // An arc path as the clip region is what actually rounds it.
+            Canvas {
                 id: swatch
 
                 anchors.centerIn: parent
 
-                readonly property string fill: String(root.item.swatch ?? "")
-                readonly property bool shown: swatch.fill !== ""
-
-                // Rec. 601 luma of the swatch, which decides whether the glyph
-                // on it is black or white: a near-white Light and a near-black
-                // Dark both have to be legible, and the only thing that can
-                // answer that is the colour itself. Read off this item's own
-                // `color`, which is a real colour with r/g/b in 0..1 — the
-                // `fill` string it came from has no components to weigh.
-                readonly property real luma: 0.299 * swatch.color.r
-                    + 0.587 * swatch.color.g + 0.114 * swatch.color.b
+                readonly property var bands: root.item.palette ?? []
+                readonly property bool shown: swatch.bands.length > 0
 
                 visible: swatch.shown
                 width: 22
                 height: 22
-                radius: width / 2
-                color: swatch.shown ? swatch.fill : "transparent"
 
-                // A hairline, so a swatch the colour of the panel still reads
-                // as a disc rather than as a hole
-                border.width: 1
-                border.color: Qt.alpha(Config.foregroundColor, 0.25)
+                // The rows are rebuilt when the list is, so this repaints on
+                // content rather than on every frame. The theme's *own* colours
+                // are what each band shows, so a theme transition does not move
+                // them — only the hairline below follows the active theme, and
+                // it is a sibling precisely so this canvas never repaints for it.
+                onBandsChanged: swatch.requestPaint()
 
-                // A Loader, and `active` is what gates it — not `visible`.
-                //
-                // `Icon` resolves its path through a FileView whether or not it
-                // is visible, so an Icon under this (invisible) swatch on every
-                // app and emoji row — both of which carry `icon: ""` — asks the
-                // icon set for ".svg" and logs the failed read. Measured: it
-                // doubled the standing count of those warnings. The same reason
-                // the artwork above is a Loader, said in the same file.
-                Loader {
-                    anchors.centerIn: parent
+                onPaint: {
+                    const ctx = swatch.getContext("2d");
+                    ctx.reset();
 
-                    active: swatch.shown && String(root.item.icon ?? "") !== ""
+                    const n = swatch.bands.length;
+                    if (n === 0)
+                        return;
 
-                    sourceComponent: Component {
-                        Icon {
-                            name: root.item.icon ?? ""
-                            size: 12
+                    const r = swatch.width / 2;
 
-                            // Opaque on purpose, like every other Icon in the
-                            // shell — see the note below on why a colour
-                            // carrying alpha cannot be handed to one.
-                            color: swatch.luma > 0.5
-                                ? Config.backgroundColor : Config.foregroundColor
-                        }
+                    ctx.beginPath();
+                    ctx.arc(r, r, r, 0, Math.PI * 2);
+                    ctx.clip();
+
+                    // Bands overlap by a pixel on purpose: at 22px across four
+                    // of them the edges land on fractions, and rounding each
+                    // one independently leaves hairline gaps of whatever is
+                    // behind the canvas.
+                    const w = swatch.width / n;
+                    for (let i = 0; i < n; i++) {
+                        ctx.fillStyle = String(swatch.bands[i]);
+                        ctx.fillRect(Math.floor(i * w), 0,
+                                     Math.ceil(w) + 1, swatch.height);
                     }
                 }
+            }
+
+            // The hairline, so a band the colour of the panel still reads as a
+            // disc rather than as a hole. A sibling of the canvas rather than a
+            // stroke inside it: as a token it animates through a theme change
+            // for free, where a stroke would mean repainting the canvas on
+            // every frame of the transition.
+            Rectangle {
+                anchors.centerIn: parent
+
+                visible: swatch.shown
+                width: swatch.width
+                height: swatch.height
+                radius: width / 2
+
+                color: "transparent"
+                border.width: 1
+                border.color: Config.border
             }
 
             // The glyph fallback, and the mode list's own icons. Covers every

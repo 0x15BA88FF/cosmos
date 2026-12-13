@@ -65,8 +65,22 @@ Singleton {
         // wallpaper that appears a frame late is a visible flash of the
         // default
         const value = String(file.text() || "").trim();
-        if (value !== "")
+        if (value !== "") {
             root.chosen = value;
+            return;
+        }
+
+        // Nothing at the stable path yet. Before falling back to the shipped
+        // default, look where the choice used to be kept — see
+        // Config.wallpaperStatePath. Adopting it is what keeps this move from
+        // reading, to the one person it affects, as the wallpaper resetting
+        // itself one more time.
+        const legacy = String(legacyFile.text() || "").trim();
+        if (legacy === "")
+            return;
+
+        root.chosen = legacy;
+        file.setText(legacy);
     }
 
     // Where the wallpaper in use sits in `entries`, or -1 if it is not one of
@@ -170,7 +184,7 @@ Singleton {
     FileView {
         id: file
 
-        path: Quickshell.stateDir + "/wallpaper"
+        path: Config.wallpaperStatePath
 
         // Read synchronously on the first `text()`, so `readChoice` is a
         // complete read and not the start of one
@@ -182,7 +196,30 @@ Singleton {
         printErrors: false
     }
 
+    // Where the choice used to live, read once on first run and never written.
+    // `Quickshell.stateDir` still resolves to whichever per-configuration
+    // directory *this* launch hashes to, so this finds the choice only when
+    // the shell is started the same way it was when the choice was made —
+    // which is the common case, and the best a hashed path can offer.
+    FileView {
+        id: legacyFile
+
+        path: Quickshell.stateDir + "/wallpaper"
+
+        blockLoading: true
+        watchChanges: false
+
+        // Expected to be missing on every run after the first
+        printErrors: false
+    }
+
     // The wallpaper is up before anything asks for it, so unlike the
-    // launcher's modes this does not wait to be prepared
-    Component.onCompleted: root.load()
+    // launcher's modes this does not wait to be prepared.
+    //
+    // The directory is ours to create, as it is for the alarms and the task
+    // list: FileView writes a file, not a tree.
+    Component.onCompleted: {
+        Quickshell.execDetached(["mkdir", "-p", Config.cosmosStateDir]);
+        root.load();
+    }
 }

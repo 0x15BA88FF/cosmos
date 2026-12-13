@@ -25,19 +25,25 @@ import QtQuick
 Singleton {
     id: root
 
-    // The tools worth asking about: every program the catalogue gates on.
-    // Adding an action that shells out means adding its program here.
+    // The tools worth asking about: every program the catalogue gates on, and
+    // `wn`, which the launcher's dictionary mode gates on for the same
+    // reason. Adding an action or a mode that shells out means adding its
+    // program here.
     readonly property var watched: [
         "grim",
         "slurp",
         "hyprpicker",
         "wf-recorder",
         "hyprsunset",
-        "hyprlock",
         "pw-record",
         "systemd-inhibit",
         "tailscale",
-        "tesseract"
+        "tesseract",
+        // WordNet, for the launcher's dictionary mode. Not an action's
+        // program — the one entry here that a *mode* asks about — because
+        // "no entry for dog" and "wn is not installed" are the same empty
+        // list otherwise, and the second one is not about the word.
+        "wn"
     ]
 
     // Names found on PATH. Empty until the first probe finishes, which is why

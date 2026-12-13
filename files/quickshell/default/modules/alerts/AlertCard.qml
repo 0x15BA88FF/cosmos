@@ -36,15 +36,19 @@ Item {
 
     readonly property int pad: 10
     // Alert cards own their shared width; heights remain content-driven.
-    readonly property int cardWidth: 250
+    // The width is the control centre's (Config.cardWidth), which the
+    // notification toasts also take, so a card under the pill lines up with
+    // the panel it hangs beneath instead of being a narrower pill below a
+    // wider one.
+    readonly property int cardWidth: Config.cardWidth
 
     // A simple one-liner card is an island-pill-sized pill
     readonly property int pillHeight: 36
 
-    // Every alert shares one width — the island's pill width while it hosts
-    // the actions row — so no card ends up a different size than its
-    // neighbour. Only the height varies per content so far; wider content
-    // (notifications with more lines, later) will add height, never width
+    // Every alert shares one width, so no card ends up a different size
+    // than its neighbour. Only the height varies per content so far; wider
+    // content (notifications with more lines, later) adds height, never
+    // width
     readonly property int contentWidth: card.cardWidth - card.pad * 2
 
     implicitWidth: card.cardWidth

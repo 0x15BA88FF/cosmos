@@ -12,7 +12,7 @@ Item {
     property string title: ""
     property var rows: []
     property real value: 0
-    property color accent: "white"
+    property color accent: Config.foreground
     property string iconName: "cpu"
     property string valueText: ""
     property string unitText: "%"
