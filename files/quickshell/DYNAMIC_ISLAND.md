@@ -1949,7 +1949,8 @@ The seven reported issues reduce to four architectural causes:
   longer warn; the same teardown dereference had reappeared in the Wi-Fi and Bluetooth pickers and
   is now guarded there. Verified by driving both pickers and the notification centre over IPC with
   a clean log.
-- **DI-022** — Quickshell's hot reload misses `modules/common/` edits. Tooling, not the island.
+- **DI-022** — a `modules/common/` edit reloads but runs the *previous* file. Tooling, not the
+  island, and upstream: a `qmldir` was tried and makes no difference. Workaround in §9.
 
 **Three fixed failure modes worth knowing, because they were all misleading:**
 
@@ -2270,10 +2271,16 @@ Two things it had to work around, both worth knowing:
 
 ### Editing shared components: force a reload
 
-Quickshell's watcher reliably picks up edits to `IslandModule.qml`, but **was measured missing edits
-to `modules/common/`** (DI-022). Two consecutive measurements of a changed `Tooltip.qml` reported
-the previous version's behaviour and produced a wrong conclusion before it was caught. After editing
-anything under `modules/common/`:
+Editing anything under `modules/common/` triggers a reload that **does not use the edited file**
+(DI-022). Re-measured directly: a `console.info` added to `Icon.qml` produced a
+`Reloading configuration...` / `Configuration Loaded` pair in the log and then zero output, while
+the same build after `touch shell.qml` logged it 130 times, once per `Icon` in the scene. So the
+watcher is not blind — it fires, and the reload serves the previous contents of that file.
+
+Giving `modules/common/` a `qmldir` was tried as a fix and does not change it: with all fifteen
+components declared, an edit still produced a reload that ran the old file. The `qmldir` in
+`services/` is there because singletons require one, not for reload behaviour. Treat this as
+upstream. After editing anything under `modules/common/`:
 
 ```sh
 touch files/quickshell/default/shell.qml && sleep 3
