@@ -6,7 +6,7 @@ import QtQuick
 //
 // This exists because two separate investigations into island hover/input
 // problems reached the wrong conclusion for want of instrumentation (see
-// DI-019 in DYNAMIC_ISLAND_ISSUES.md). Measuring is cheap; guessing is not.
+// DI-019 in files/quickshell/DYNAMIC_ISLAND.md). Measuring is cheap; guessing is not.
 //
 // A Scope, not an Item: it must never be part of the scene graph. An item
 // layered over the island's content intercepts pointer events even when it

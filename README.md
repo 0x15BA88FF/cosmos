@@ -12,6 +12,16 @@ Read `RULES.md` before changing anything.
 - `files/<feature>/` — raw config linked into `$HOME` (data; may nest).
 - `scripts/audit.sh` — rule checks.
 
+## Documentation
+
+- [`RULES.md`](RULES.md) — placement, structure and refactor rules. The source of truth; read it
+  before changing anything.
+- [`AGENTS.md`](AGENTS.md) — repo shape, the `mkFeature` pattern, and how to verify a change.
+- [`files/quickshell/DYNAMIC_ISLAND.md`](files/quickshell/DYNAMIC_ISLAND.md) — the Dynamic Island
+  shell: how it is built, the invariants it rests on, and what the `DI-NNN` citations in its QML
+  stand for. It sits beside the code it describes, and is not linked into `$HOME` — under
+  `files/quickshell/` only `default/`, `lock/` and `wallpapers/` are.
+
 ## Add a feature
 
 1. Create `modules/<name>.nix` with a `mkFeature` module (see the module pattern in `AGENTS.md`).

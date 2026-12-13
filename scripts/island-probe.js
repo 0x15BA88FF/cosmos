@@ -4,7 +4,7 @@
 //
 // Wraps the `islandDebug` IPC target (modules/island/IslandDebug.qml) with the
 // measurement recipes that actually catch island bugs. Every diagnosis in
-// DYNAMIC_ISLAND_ISSUES.md was produced with these.
+// files/quickshell/DYNAMIC_ISLAND.md was produced with these.
 //
 // Usage:
 //   node scripts/island-probe.js geom                 one-shot geometry dump

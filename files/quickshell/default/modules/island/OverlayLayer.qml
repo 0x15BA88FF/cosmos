@@ -27,7 +27,7 @@ Item {
 
     // Set while the panel is mid-transition. The control a tooltip describes
     // is sliding away, so the bubble hides rather than chasing it across the
-    // conveyor (see Q4 in DYNAMIC_ISLAND_REFACTOR.md).
+    // conveyor (see files/quickshell/DYNAMIC_ISLAND.md).
     property bool suppressed: false
 
     // ---- latched request --------------------------------------------------

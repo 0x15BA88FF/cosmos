@@ -5,11 +5,13 @@ anything in `files/quickshell/default/modules/island`, `modules/alerts`, `module
 `modules/common`, or `services/IslandService.qml`.**
 
 This describes the system **as it is today**, not as it is proposed to become. Where the current
-design is known to be wrong, it says so and links to the issue.
+design is known to be wrong, it says so.
 
-- Issues and evidence: [`DYNAMIC_ISLAND_ISSUES.md`](DYNAMIC_ISLAND_ISSUES.md)
-- Architecture plan: [`DYNAMIC_ISLAND_REFACTOR.md`](DYNAMIC_ISLAND_REFACTOR.md)
-- Repo-wide rules: [`RULES.md`](RULES.md), [`AGENTS.md`](AGENTS.md)
+- Repo-wide rules: [`RULES.md`](../../RULES.md), [`AGENTS.md`](../../AGENTS.md)
+
+> **`DI-NNN` identifiers are citations, not links.** They name findings from the issue tracker and
+> refactor plan this document outlived. The numbers stay stable because 25 of them are cited from
+> the QML itself; what each one established is recorded here, in the section it belongs to.
 
 > **Before you "fix" a hover, tooltip or input bug, read DI-006, DI-008 and DI-019.** Two separate
 > investigations have already drawn the wrong conclusion about the Wayland input region. The region
@@ -1929,8 +1931,7 @@ Three hard rules, each earned:
 
 ## 7. Known issues and limitations
 
-Full tracker: [`DYNAMIC_ISLAND_ISSUES.md`](DYNAMIC_ISLAND_ISSUES.md). The seven reported issues
-reduce to four architectural causes:
+The seven reported issues reduce to four architectural causes:
 
 | Cause | Summary | Issues | State |
 |---|---|---|---|
@@ -1971,7 +1972,7 @@ reduce to four architectural causes:
   workaround failed to commit new input regions.
 - **`mask` is input-only** and does not clip rendering.
 - **A cursor warp delivers enter/leave but not motion within a surface** — relevant when testing
-  hover programmatically (see the recipe in `DYNAMIC_ISLAND_ISSUES.md`).
+  hover programmatically.
 - On this Hyprland build the config is Lua, so `hyprctl dispatch movecursor X Y` is a **syntax
   error that fails silently**. Use `hyprctl dispatch 'hl.dsp.cursor.move({x=X,y=Y})'` (absolute).
 - Qt reference for hover and overlapping pointer areas:
@@ -1982,8 +1983,6 @@ reduce to four architectural causes:
 ---
 
 ## 8. Refactoring status
-
-Plan: [`DYNAMIC_ISLAND_REFACTOR.md`](DYNAMIC_ISLAND_REFACTOR.md).
 
 **Current state: complete.** All eight phases have landed and §2–§8 above describe the result.
 All seven originally reported issues are fixed, along with DI-008 through DI-020.
@@ -2001,9 +2000,25 @@ All seven originally reported issues are fixed, along with DI-008 through DI-020
 | 7 — animation vocabulary, guards | **done** — DI-002/015 |
 
 **Still open by decision: DI-014** (no transition-complete signal; six `duration + 20` timers).
-Read its entry before "fixing" it — replacing those timers was considered and declined with
-reasons. Also open: DI-021 (pre-existing notification delegate errors) and DI-022 (a hot-reload
-tooling quirk).
+Replacing them was considered and declined; the reasoning is kept here so it is not relitigated
+without new information:
+
+- The timers work, and their robustness is precisely that they are unconditional. One fires after
+  `duration + 20` whatever else happened, so the pill always parks, the backdrop always unmaps and
+  the reserved height is always released.
+- The replacement — deriving "the transition finished" by watching animated values converge on
+  their targets — adds a failure mode the timers do not have. If a value never settles exactly the
+  signal never fires and the pill never parks, which is a worse bug than the one being fixed.
+- Nothing user-visible hangs on it. Every reported issue that did trace partly to the missing
+  lifecycle (DI-001's desynchronised position and opacity, DI-004's late size target) was fixed
+  directly instead, by making the panel clip and resolving size targets up front.
+
+Genuinely unaddressed: interrupting a transition mid-flight is emergent rather than defined, and
+`AlertCard.removeTimer` and `IslandService.resetView` still carry hand-written guards for exactly
+that. Revisit if a bug actually traces here — that is the evidence this currently lacks.
+
+Also open: DI-021 (pre-existing notification delegate errors) and DI-022 (a hot-reload tooling
+quirk, not the island).
 
 ### Decisions already made
 
@@ -2022,8 +2037,8 @@ tooling quirk).
 
 ### Open decisions
 
-None outstanding. All five design questions were settled on 2026-12-02 — see
-`DYNAMIC_ISLAND_REFACTOR.md` §6 for the reasoning behind each.
+None outstanding. All five design questions were settled on 2026-12-02; the decisions they
+produced are recorded in §8 below.
 
 ### Deprecated patterns and their replacements
 
@@ -2053,7 +2068,7 @@ replaced it, so future work does not reintroduce it.
   and how the fix was verified. Never reuse an ID.
 - **An issue moves to `FIXED` only after runtime verification**, never because a change was expected
   to fix it.
-- An architectural decision → the log in §8 here *and* in `DYNAMIC_ISLAND_REFACTOR.md` §8.
+- An architectural decision → the log in §8 here.
 - A structural change → update §2–§5 of this guide in the same commit. A guide that describes an
   architecture the code no longer has is worse than no guide.
 
