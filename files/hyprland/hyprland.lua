@@ -223,13 +223,16 @@ hl.gesture({
 --     hl.dispatch(hl.dsp.global("quickshell:overviewWorkspacesToggle"))
 --   end,
 -- })
--- hl.gesture({
---   fingers = 4,
---   direction = "down",
---   action = function()
---     hl.dispatch(hl.dsp.global("quickshell:overviewWorkspacesToggle"))
---   end,
--- })
+-- Four fingers down is Super+I by another name: the committed island, with
+-- the backdrop dimmed. `toggle` is what that bind calls, so the gesture
+-- reuses it rather than growing a second way in.
+hl.gesture({
+	fingers = 4,
+	direction = "down",
+	action = function()
+		hl.dispatch(hl.dsp.exec_cmd("quickshell ipc call island toggle"))
+	end,
+})
 
 hl.config({
 	gestures = {
