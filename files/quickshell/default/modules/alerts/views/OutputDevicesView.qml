@@ -86,12 +86,10 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.connected ? "headphones"
                     : "unplug"
-                size: 16
                 color: root.connected ? Config.greenColor : Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

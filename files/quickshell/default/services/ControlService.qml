@@ -254,18 +254,22 @@ Singleton {
         pickClose.restart();
     }
 
-    // Leaving the control center takes the list and the page with it. The timer
-    // has to go too: a pick 180ms before the panel closed would otherwise fire
-    // into the next time it opens and close a list the user had just asked for.
+    // Leaving the control center takes the list with it. The timer has to go
+    // too: a pick 180ms before the panel closed would otherwise fire into the
+    // next time it opens and close a list the user had just asked for.
     //
-    // Back to Connect rather than to wherever it was left, and that is a
-    // deliberate difference from the clock panel — which lands on whatever is
-    // *running*. Nothing in this panel runs: it is a place you go to change one
-    // thing, and the radios are what it is opened for far more often than the
-    // rest, so the page a fresh visit starts on is the one with them on it.
+    // `page` is deliberately left alone. This used to reset it to Connect on
+    // every call — called on every open *and* every close — so the panel
+    // forgot which page you were on even within the same island session: open
+    // on Tools, back out, open again, and it was Connect again. A page is
+    // where you are in this panel, not a transient expansion like the device
+    // lists and groups `closeInline` drops, so it survives the same way the
+    // keyboard ring's own per-context focus memory does (see
+    // IslandModule.focusMemory) — until something asks for a specific one
+    // (`showPage`, `openPage` from the capture indicator), the panel opens
+    // wherever it was left.
     function reset(): void {
         pickClose.stop();
-        root.page = 0;
         root.closeInline();
     }
 

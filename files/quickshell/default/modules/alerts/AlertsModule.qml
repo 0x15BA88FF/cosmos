@@ -44,9 +44,7 @@ Item {
     PowerProfileView {}
     LidClosedView {}
     LidOpenView {}
-    WifiView {}
-    WiredView {}
-    InternetView {}
+    ConnectivityView {}
     AirplaneModeView {}
     BluetoothView {}
     HotspotView {}

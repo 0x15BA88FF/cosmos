@@ -43,11 +43,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "screen-share"
-                size: 16
                 color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -78,11 +76,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "screen-share-off"
-                size: 16
                 color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

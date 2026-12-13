@@ -28,6 +28,15 @@ Item {
     property string label: ""
     property string status: ""
 
+    // The glyph's own tint while the row is *not* the one that is on — a
+    // Wi-Fi row's signal strength, say. Separate from `accentColor`, which
+    // only ever applies to the active row's filled circle: a row can want to
+    // say something about itself through colour while it is still merely one
+    // of the choices, which is a question accentColor was never asked before
+    // (every other caller is monochrome here, so the default reproduces
+    // exactly what every row drew before this existed).
+    property color glyphColor: Config.foregroundColor
+
     // Whether this row is the one that is *on* — the network we are joined to,
     // the headset that is connected. Fills the glyph's circle, the same white
     // disc with a dark glyph every other active control in this panel wears.
@@ -162,7 +171,7 @@ Item {
                 Icon {
                     name: root.glyph
                     size: Config.controlGroupGlyphSize
-                    color: root.active ? Config.backgroundColor : Config.foregroundColor
+                    color: root.active ? Config.backgroundColor : root.glyphColor
 
                     Behavior on color {
                         ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }

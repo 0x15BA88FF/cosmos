@@ -221,19 +221,33 @@ Item {
         return (network.known ? "Saved · " : "") + security + " · " + strength;
     }
 
-    // Three steps of strength, which is what the icon set can say: the full
-    // glyph, two arcs, one arc. A fourth state for "nothing at all" would be a
-    // lone dot, which reads as a rendering failure rather than a weak signal.
+    // Always the full glyph. This used to swap between three icons of
+    // shrinking weight — the full arc set, two arcs, one — and a row with the
+    // lightest one sat in the list looking like it was drawn smaller and off
+    // true from its neighbours, because it was: three glyphs with three
+    // different amounts of ink in the same box read as three different sizes
+    // even though every one of them fills the same bounds. Every row draws
+    // the identical icon now, so every circle in the list weighs the same;
+    // strength is read off `strengthColor` instead.
     function glyphFor(network): string {
+        return "wifi";
+    }
+
+    // Three steps of strength, read as colour instead of as which arcs are
+    // drawn — see glyphFor. Green for a network worth joining without a
+    // second thought, amber for one that still works, and a plain dim tone
+    // for a weak one: dim rather than a danger red, because a weak signal is
+    // not a fault, merely a fact worth noticing at a glance.
+    function strengthColor(network) {
         if (!network)
-            return "wifi";
+            return Config.foregroundColor;
 
         if (network.signalStrength >= 0.66)
-            return "wifi";
+            return Config.greenColor;
         if (network.signalStrength >= 0.33)
-            return "wifi-high";
+            return Config.amberColor;
 
-        return "wifi-low";
+        return Qt.alpha(Config.foregroundColor, 0.45);
     }
 
     // The gesture: join it, or leave it if we are on it.
@@ -379,6 +393,7 @@ Item {
                 height: Config.controlGroupRowHeight
 
                 glyph: root.glyphFor(row.network)
+                glyphColor: root.strengthColor(row.network)
                 label: row.ssid
                 status: root.statusFor(row.network)
                 active: row.network?.connected ?? false

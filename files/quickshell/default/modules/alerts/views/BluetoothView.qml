@@ -126,11 +126,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.connected ? "bluetooth" : "bluetooth-off"
-                size: 16
                 color: root.connected ? Config.greenColor : Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -163,11 +161,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "battery-low"
-                size: 16
                 color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

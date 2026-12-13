@@ -200,6 +200,12 @@ Item {
             // is the resting case and says nothing, and a tile that read "On"
             // when half the pointers were dead would be the lie this control
             // used to tell by saying "No backend yet".
+            // Named while there is one to name, counted once there is more
+            // than one: "touchpad off" says something a glance can use,
+            // where "touchpad + screen off" is already the same word twice
+            // and the next device added behind this tile would keep this
+            // line growing with it, not what an 81px tile has room for (see
+            // the page-level note above).
             status: {
                 if (!InputDevicesService.probed)
                     return "…";
@@ -210,7 +216,12 @@ Item {
                 if (InputDevicesService.hasTouchscreen && !InputDevicesService.screenInput)
                     off.push("screen");
 
-                return off.length === 0 ? "All on" : off.join(" + ") + " off";
+                if (off.length === 0)
+                    return "All on";
+                if (off.length === 1)
+                    return off[0] + " off";
+
+                return off.length + " inputs off";
             }
 
             // Lit when something is switched off, which is the state you want
