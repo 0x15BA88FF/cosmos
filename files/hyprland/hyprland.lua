@@ -367,27 +367,26 @@ hl.gesture({
 	direction = "horizontal",
 	action = "workspace",
 })
--- Four fingers down pulls the island open, four fingers up puts it away.
+-- Four fingers down opens the island, four fingers up puts it away.
 --
 -- The direction is the literal one: the island hangs from the top edge, so
--- dragging down brings it out and pushing up sends it back. Two gestures
--- rather than one toggle for the same reason the keybinds are not toggles
--- either — a gesture that does the opposite of what you meant because the
--- island was already open is worse than one that does nothing.
+-- dragging down brings it out and pushing up sends it back.
+--
+-- Down calls `toggle`, the call Super+I is bound to, which commits the
+-- island. The dim backdrop reads `IslandService.committed`, so committing is
+-- precisely what makes the gesture arrive dimmed where the ambient `display`
+-- did not. The cost of reusing that one call rather than inventing a second
+-- way in: a second swipe down closes an island already open. Up stays the
+-- deliberate way to put it away.
 --
 -- No collision with the four-finger horizontal workspace swipe above: that is
 -- the other axis, and Hyprland resolves a gesture by finger count *and*
 -- direction.
---
--- These replaced two commented-out stubs that called
--- `quickshell:overviewWorkspacesToggle`, a global shortcut belonging to a
--- different shell entirely — this one registers none, and reaches its island
--- over IPC like every launcher bind above.
 hl.gesture({
 	fingers = 4,
 	direction = "down",
 	action = function()
-		hl.dispatch(hl.dsp.exec_cmd("quickshell ipc call island display"))
+		hl.dispatch(hl.dsp.exec_cmd("quickshell ipc call island toggle"))
 	end,
 })
 hl.gesture({

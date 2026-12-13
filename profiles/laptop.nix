@@ -10,6 +10,7 @@
   my.flatpak.enable = true;
   my.obs-studio.enable = true;
 
+  my.cursor-theme.users = lib.mkDefault config.my.accounts;
   my.sway.users = lib.mkDefault config.my.accounts;
   my.hyprland.users = lib.mkDefault config.my.accounts;
   my.quickshell.users = lib.mkDefault config.my.accounts;
