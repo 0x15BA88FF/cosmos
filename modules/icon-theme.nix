@@ -1,6 +1,11 @@
 { mkFeature, ... }@args:
 let
-  # The one place the theme is named, as in cursor-theme.nix.
+  # The one place the theme is named, as in cursor-theme.nix. It is also the
+  # name already sitting in dconf under
+  # org.gnome.desktop.interface/icon-theme, set there by hand before the
+  # package existed -- so every GTK app was asking for a theme that was not
+  # installed and silently falling back to Adwaita. This module is the half
+  # that was missing.
   theme = "Papirus-Dark";
 in
 mkFeature args {
@@ -16,20 +21,21 @@ mkFeature args {
 
       files =
         let
-          # GTK reads the icon theme from settings.ini. gsettings would be the
-          # other route and is not available here: there is no dconf daemon in
-          # this session, and `gsettings` is not installed.
+          # GTK's own fallback, for apps that do not reach the settings portal
+          # -- which is what answers for GNOME apps here, reading the dconf
+          # value above. The two agree deliberately: a disagreement would show
+          # up as Nautilus and a GTK3 dialog disagreeing about an icon.
           settings = pkgs.writeText "settings.ini" ''
             [Settings]
             gtk-icon-theme-name=${theme}
           '';
         in
         {
-          # GTK 3 and GTK 4 read their own copy. Nautilus is GTK 4; Thunar and
-          # the portals are GTK 3, so both are wanted.
+          # Nautilus is GTK 4; the portals and GTK 3 dialogs read the other.
           #
           # Only settings.ini is claimed here. The gtk.css beside it in each
-          # directory is hand-written and unmanaged, and stays that way.
+          # directory is hand-written and unmanaged, and stays that way --
+          # core.nix's tmpfiles `r` rule only removes an *empty* directory.
           ".config/gtk-3.0/settings.ini" = settings;
           ".config/gtk-4.0/settings.ini" = settings;
         };
