@@ -412,11 +412,24 @@ hl.config({
 		gaps_out = 8,
 		gaps_workspaces = 50,
 
+		-- 1px, and now visible on both sides of the focus line. The border is
+		-- the quiet half of the focus cue — the loud half is the glow below —
+		-- but it only reads as a cue if the unfocused state is a *dimmer*
+		-- edge rather than no edge. `rgba(31313600)` is alpha 00: an
+		-- unfocused window had no outline at all, so the border said nothing
+		-- until you already knew which window was focused. That gets worse
+		-- once the windows are translucent, because a pane with no rim has no
+		-- edge to read against whatever shows through it.
+		--
+		-- So: a faint neutral rim on everything, the accent on the focused
+		-- one, and the accent at an alpha that survives being one pixel wide.
+		-- 0x55 was a smudge. The gradient keeps the brighter value from
+		-- looking like a flat sticker by falling off along the diagonal.
 		border_size = 1,
 
 		col = {
-			active_border = "rgba(0DB7D455)",
-			inactive_border = "rgba(31313600)",
+			active_border = { colors = { "rgba(0DB7D4E6)", "rgba(0DB7D47A)" }, angle = 45 },
+			inactive_border = "rgba(FFFFFF1A)",
 		},
 		resize_on_border = true,
 
@@ -435,9 +448,45 @@ hl.config({
 		rounding_power = 2.5,
 		rounding = 18,
 
+		-- Glass, and the loud half of "which window has focus".
+		--
+		-- The borders above say the same thing, but a one-pixel line at the
+		-- edge of the screen is something you have to go looking for, and a
+		-- window that is visibly further back than the one beside it is not.
+		-- That was the complaint: the border alone was carrying a cue that
+		-- needs to be readable from the middle of the screen.
+		--
+		-- The ten points *between* these two is the cue, not either number
+		-- on its own. 0.94 is close enough to opaque that the focused window
+		-- stays comfortable to read — text at 0.8 over a busy wallpaper is
+		-- genuinely harder to read, frosted or not — and the drop to 0.84 is
+		-- enough to see across a tiled split without hunting for a border.
+		--
+		-- Fullscreen opts out completely. A fullscreen window has nothing
+		-- behind it but the wallpaper, so transparency there buys no depth
+		-- and costs a blur pass over the entire screen; video and games are
+		-- also exactly the content that must not be tinted by the desktop.
+		active_opacity = 0.94,
+		inactive_opacity = 0.84,
+		fullscreen_opacity = 1.0,
+
 		blur = {
 			enabled = true,
-			xray = true,
+			-- Windows blur what is actually behind them now, which is the
+			-- difference between glass and a frosted sticker.
+			--
+			-- `xray = true` makes the blur sample the wallpaper only and
+			-- ignore every window underneath. That costs nothing while no
+			-- window is blurred — and until the `no_blur` rule below went
+			-- away, none was — but with the windows themselves translucent
+			-- it makes a dialog floating over its parent show blurred
+			-- *wallpaper*, so the glass is lying about what is behind it.
+			--
+			-- This does not touch the shell: every layer carries its own
+			-- `xray = true` from the `namespace = ".*"` layer rule further
+			-- down, which is what keeps the bar and island sampling the
+			-- wallpaper rather than the window that happens to be under them.
+			xray = false,
 			special = false,
 			new_optimizations = true,
 			size = 10,
@@ -447,10 +496,22 @@ hl.config({
 			contrast = 0.89,
 			vibrancy = 0.5,
 			vibrancy_darkness = 0.5,
-			popups = false,
+			-- A window's menus and tooltips are rendered at the window's own
+			-- alpha, so the moment the windows went translucent these became
+			-- see-through too. Blurring them is what keeps a context menu
+			-- from being a pane of plain glass with text floating on it.
+			popups = true,
 			popups_ignorealpha = 0.6,
 			input_methods = true,
 			input_methods_ignorealpha = 0.8,
+			-- Load-bearing for the frosted look, and the default — named
+			-- because it is easy to reach for when glass looks washed out.
+			-- With this off, the blurred backdrop is itself faded by the
+			-- window's alpha, so a 0.94 window gets 6% of a blur and 94% of
+			-- a sharp background showing through. On, the backdrop is fully
+			-- blurred and the window's alpha only decides how much of it you
+			-- see.
+			ignore_opacity = true,
 		},
 		shadow = {
 			enabled = true,
@@ -459,9 +520,36 @@ hl.config({
 			render_power = 4,
 			color = "rgba(00000020)",
 		},
+		-- The focus halo: the accent bleeding into the gap around whichever
+		-- window is focused. It renders like a shadow, so the tiled windows
+		-- that gave up their shadow further down still get this — `no_glow`
+		-- and `no_shadow` are separate rules.
+		--
+		-- `range` is slightly over the 8px a tiled split leaves between two
+		-- windows (gaps_in = 4 each side), so the halo fills the gap and is
+		-- then clipped by the neighbour rather than fading out in open air.
+		-- Floating windows, which have room, get the full soft falloff.
+		--
+		-- `color_inactive` is fully transparent on purpose: the point is that
+		-- exactly one window on the screen is glowing. An unfocused glow,
+		-- however faint, would make this another thing to compare rather
+		-- than something you see without looking.
+		glow = {
+			enabled = true,
+			range = 12,
+			render_power = 3,
+			color = "rgba(0DB7D480)",
+			color_inactive = "rgba(00000000)",
+		},
 		-- Dim
+		--
+		-- 0.05 was inside the noise floor — it dimmed nothing you could see,
+		-- which is part of why the borders were doing all the work alone.
+		-- 0.15 reads as "that pane is in shade" and still stacks under the
+		-- opacity gap above instead of fighting it; much past 0.2 and an
+		-- unfocused window starts looking disabled rather than unfocused.
 		dim_inactive = true,
-		dim_strength = 0.05,
+		dim_strength = 0.15,
 		dim_special = 0.2,
 	},
 	animations = {
@@ -550,6 +638,23 @@ hl.animation({
 	leaf = "border",
 	enabled = true,
 	speed = 10,
+	bezier = "emphasizedDecel",
+})
+-- The other two halves of the focus cue, on the same curve as the border so
+-- the halo, the dim and the border all arrive together and focus moves as one
+-- gesture instead of three. A touch slower than the border: the glow is a
+-- soft thing and reads better easing in than snapping on, and `fadeDim`
+-- crossing a tiled split at border speed is a visible flash.
+hl.animation({
+	leaf = "fadeGlow",
+	enabled = true,
+	speed = 7,
+	bezier = "emphasizedDecel",
+})
+hl.animation({
+	leaf = "fadeDim",
+	enabled = true,
+	speed = 7,
 	bezier = "emphasizedDecel",
 })
 
@@ -669,8 +774,20 @@ hl.config({
 -- Disable blur for xwayland context menus
 hl.window_rule({ match = { class = "^()$", title = "^()$" }, no_blur = true })
 
--- Disable blur for every window
-hl.window_rule({ match = { class = ".*" }, no_blur = true })
+-- There used to be a `no_blur` for `class = ".*"` here, which is to say for
+-- every window there is. It was harmless while the windows were all opaque —
+-- Hyprland only blurs behind the translucent parts of a window, so with no
+-- opacity set there was nothing for it to disable. Now that the decoration
+-- block makes every window slightly see-through it was the one line standing
+-- between that and glass, and it won: transparency with no blur behind it is
+-- just a window you can see your wallpaper through.
+--
+-- Worth knowing what it now costs, because it is the one setting here that
+-- is not free: blur runs at size 10 / 3 passes, and every translucent window
+-- is another region of the screen being blurred per frame. `new_optimizations`
+-- caches the static background, so the usual case is cheap, but if this ever
+-- shows up as heat or dropped frames, `passes` is the dial — 2 looks nearly
+-- identical and costs a third less.
 
 -- Floating
 hl.window_rule({ match = { title = "^(Open File)(.*)$" }, center = true })
@@ -773,6 +890,24 @@ hl.window_rule({
 hl.window_rule({ match = { title = ".*\\.exe" }, immediate = true })
 hl.window_rule({ match = { title = ".*minecraft.*" }, immediate = true })
 hl.window_rule({ match = { class = "^(steam_app).*" }, immediate = true })
+
+-- --- Glass opt-outs ---
+--
+-- The same three matches as the tearing rules above, for the same reason:
+-- these are windows whose content *is* the picture. Glass is a desktop
+-- affordance — it says "there is a desktop behind this" — and a game does
+-- not want the desktop showing through it, tinted by it, or dimmed because
+-- focus briefly went somewhere else. The blur it would ask for every frame
+-- is the exact thing `immediate` exists to avoid.
+--
+-- `fullscreen_opacity = 1.0` already covers these whenever they are actually
+-- fullscreen. This is for the windowed and borderless cases, which is how
+-- most of them run under a tiling compositor.
+for _, match in ipairs({ { title = ".*\\.exe" }, { title = ".*minecraft.*" }, { class = "^(steam_app).*" } }) do
+	hl.window_rule({ match = match, opacity = 1.0 })
+	hl.window_rule({ match = match, no_blur = true })
+	hl.window_rule({ match = match, no_dim = true })
+end
 
 -- No shadow for tiled windows
 hl.window_rule({ match = { float = 0 }, no_shadow = true })
