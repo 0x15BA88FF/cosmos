@@ -1,8 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-import "../../../config"
-import "../../common"
+import "../../config"
 
 // An alert's leading glyph, in a disc tinted with its own colour — the same
 // vocabulary the control centre's rows and tiles use for theirs, so a glyph
@@ -10,11 +9,17 @@ import "../../common"
 // card, and sits in a shape that echoes the card's own rounded corners
 // instead of fighting them.
 //
-// Every alert in this directory draws exactly one glyph, 16px, as the first
-// child of its card's RowLayout — so this is that shape and nothing else:
-// a name and a colour are all a card ever supplies, and the disc is a fixed
-// size rather than a property, because there has never been a second one to
-// need it.
+// Every alert card draws exactly one glyph, 16px, as the first child of its
+// RowLayout — so this is that shape and nothing else: a name and a colour
+// are all a card ever supplies, and the disc is a fixed size rather than a
+// property, because there has never been a second one to need it.
+//
+// It lives here rather than beside the alert views because StateCard and
+// LevelCard draw the same glyph for the alerts that delegate to them, and a
+// card in this directory cannot reach back into `modules/alerts/views`.
+// AlertCard's vertical padding is cut to suit `diameter`, so changing the
+// size here without changing it there makes a one-line card taller than the
+// pill it is meant to be.
 Item {
     id: root
 

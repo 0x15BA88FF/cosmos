@@ -227,8 +227,8 @@ Item {
 
             Tooltip {
                 text: RecorderService.audioRecording
-                    ? "Stop recording · ~/Recordings"
-                    : "Record audio · ~/Recordings"
+                    ? "Stop recording · ~/Audio/recordings"
+                    : "Record audio · ~/Audio/recordings"
             }
         }
 

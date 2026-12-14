@@ -25,11 +25,9 @@ RowLayout {
 
     spacing: 10
 
-    Icon {
+    AlertIcon {
         name: card.iconName
-        size: 16
         color: card.accent
-        Layout.alignment: Qt.AlignVCenter
     }
 
     // Track with a fill that eases to the new level so fast key repeats

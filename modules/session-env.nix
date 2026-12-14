@@ -16,6 +16,10 @@ mkFeature args {
 
       # libX11 compiles in ~/.compose-cache as the default.
       XCOMPOSECACHE = "$HOME/.cache/X11/xcompose";
+
+      # No desktop use, so no separate Desktop folder for xdg-user-dirs-update
+      # and file pickers to keep recreating.
+      XDG_DESKTOP_DIR = "$HOME";
     };
   };
 }

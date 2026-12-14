@@ -353,11 +353,19 @@ PanelWindow {
 
         // Already focused (the click that committed it also granted focus):
         // nothing to grab, just release Exclusive again. Otherwise leave
-        // focusSettled false so Exclusive takes it.
+        // focusSettled false so Exclusive takes it, and arm the same watchdog
+        // that recovers a focus *loss* — because sometimes the compositor
+        // just never grants the Exclusive request this triggers, and nothing
+        // else would ever retry it: without this, keyboardActive stays false
+        // forever and onKeyboardActiveChanged's false branch (where
+        // focusRegain normally gets restarted) never fires, since it only
+        // fires on a true-to-false transition.
         if (island.keyboardActive)
             focusStepDown.restart();
-        else
+        else {
             island.focusSettled = false;
+            focusRegain.restart();
+        }
     }
 
     // Release Exclusive once focus has actually arrived
@@ -379,8 +387,32 @@ PanelWindow {
         interval: 80
         repeat: false
         onTriggered: {
-            if (island.wantsKeyboard && !island.keyboardActive)
+            if (!island.wantsKeyboard || island.keyboardActive)
+                return;
+
+            // The common case: focus was granted once (focusSettled is true
+            // from focusStepDown) and then stolen. Dropping it back to false
+            // is a real change, so the WlrLayershell.keyboardFocus binding
+            // re-evaluates to Exclusive and the compositor sees a fresh
+            // request.
+            if (island.focusSettled) {
                 island.focusSettled = false;
+                return;
+            }
+
+            // focusSettled is already false, which means the *original*
+            // Exclusive request — from the moment the island opened — never
+            // landed, and never will just by sitting there: assigning the
+            // same false to an already-false property is a no-op in QML, so
+            // WlrLayershell.keyboardFocus would stay Exclusive with nothing
+            // telling Hyprland to try again. Bounce it off OnDemand and back
+            // so the binding genuinely changes value twice, which is what
+            // actually re-sends the request.
+            island.focusSettled = true;
+            Qt.callLater(function() {
+                if (island.wantsKeyboard && !island.keyboardActive)
+                    island.focusSettled = false;
+            });
         }
     }
 
@@ -2617,9 +2649,22 @@ PanelWindow {
         // Whether this slot should be on screen. The active slot always is;
         // a cycle member mid-slide also is, because its neighbour is coming
         // in past it and both are visible for the length of the slide.
+        //
+        // That neighbour only earns `shown` while the conveyor is actually
+        // moving (conveyor !== conveyorTarget), not merely whenever it is
+        // parked one step away — which, at rest, is exactly where it always
+        // sits. Without this, closing an overlay (the launcher, say) flips
+        // overlayActive false on every slot in the same frame, so the
+        // neighbour's "<= 1" distance comes true immediately and it fades
+        // in right alongside the view actually being returned to — and the
+        // pill's clip, mid-shrink back to the compact height, hasn't caught
+        // up yet to hide it. Gating on the conveyor's own motion keeps the
+        // neighbour parked (and clipped) for an overlay close, which never
+        // moves it, while leaving a real cycle slide untouched.
         readonly property bool shown: slot.active
             || (slot.cycleMember && !slot.overlayActive
-                && Math.abs(slot.distance) <= 1)
+                && Math.abs(slot.distance) <= 1
+                && island.conveyor !== island.conveyorTarget)
 
         // The panel sizes itself from the ACTIVE slot, resolved the instant
         // the view changes rather than derived from the animated conveyor.

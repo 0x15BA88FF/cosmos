@@ -406,7 +406,7 @@ Singleton {
                 actionId: "audio.start"
                 icon: "mic"
                 label: "Start recording"
-                hint: "Record audio to ~/Recordings"
+                hint: "Record audio to ~/Audio/recordings"
                 shown: !RecorderService.audioRecording
                 ready: ToolsService.has("pw-record")
 

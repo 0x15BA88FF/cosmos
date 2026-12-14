@@ -217,8 +217,8 @@ Singleton {
             return;
 
         root.audioCommand = ["sh", "-c",
-            'mkdir -p "$HOME/Recordings"'
-            + ' && exec pw-record "$HOME/Recordings/$(' + root.stamp + ').wav"'];
+            'mkdir -p "$HOME/Audio/recordings"'
+            + ' && exec pw-record "$HOME/Audio/recordings/$(' + root.stamp + ').wav"'];
 
         root.audioPaused = false;
         root.audioRecording = true;

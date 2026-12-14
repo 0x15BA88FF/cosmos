@@ -31,12 +31,13 @@ RowLayout {
         ? (root.activeIcon !== "" ? root.activeIcon : root.icon)
         : (root.inactiveIcon !== "" ? root.inactiveIcon : root.icon)
 
-    Icon {
+    // The disc is dimmed as a whole while inactive rather than only its
+    // glyph, so the tint fades with the thing it is tinting and an off state
+    // reads as one quiet shape instead of a pale glyph in a bright circle
+    AlertIcon {
         name: root.shownIcon
-        size: 16
         color: root.active ? root.activeColor : root.inactiveColor
         opacity: root.active ? 1 : 0.45
-        Layout.alignment: Qt.AlignVCenter
     }
 
     Text {

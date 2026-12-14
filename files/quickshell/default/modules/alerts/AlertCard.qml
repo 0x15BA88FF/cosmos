@@ -34,7 +34,18 @@ Item {
     // fade as the closing animation and is removed once it is done
     property bool flying: false
 
-    readonly property int pad: 10
+    // One inset on both axes, so the gap above the content reads as the same
+    // gap as the one beside it. Cut from 10 to suit AlertIcon's 24px disc,
+    // which replaced a bare 16px glyph: at 10 a one-line card came out 44
+    // tall against a 36px pill and every alert looked inflated. At 6 the
+    // arithmetic lands exactly — 24 + 6 * 2 is pillHeight — so a one-line
+    // card is the island's pill rather than merely close to it, which is
+    // what pillHeight's floor was always describing.
+    //
+    // This is also what the disc buys horizontally: it carries its own
+    // breathing room around the glyph, so the left edge needs less inset
+    // than a bare glyph did, and the glyph's optical centre stays put.
+    readonly property int pad: 6
     // Alert cards own their shared width; heights remain content-driven.
     // The width is the control centre's (Config.cardWidth), which the
     // notification toasts also take, so a card under the pill lines up with
