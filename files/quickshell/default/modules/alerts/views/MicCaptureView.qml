@@ -42,11 +42,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "mic"
-                size: 16
                 color: Config.purpleColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -77,11 +75,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "mic-off"
-                size: 16
                 color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

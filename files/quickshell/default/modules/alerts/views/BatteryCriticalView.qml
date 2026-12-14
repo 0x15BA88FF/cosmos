@@ -40,11 +40,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "battery-warning"
-                size: 16
                 color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

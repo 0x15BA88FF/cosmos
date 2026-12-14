@@ -86,11 +86,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.connected ? "mic" : "mic-off"
-                size: 16
                 color: root.connected ? Config.greenColor : Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

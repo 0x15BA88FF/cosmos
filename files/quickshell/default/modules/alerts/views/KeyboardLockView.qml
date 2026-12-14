@@ -71,11 +71,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "lock"
-                size: 16
                 color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

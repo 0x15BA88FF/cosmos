@@ -51,11 +51,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "alarm-clock"
-                size: 16
                 color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

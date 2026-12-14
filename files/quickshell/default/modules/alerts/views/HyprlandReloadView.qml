@@ -68,11 +68,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "rotate-ccw"
-                size: 16
                 color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -104,11 +102,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "rotate-ccw"
-                size: 16
                 color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

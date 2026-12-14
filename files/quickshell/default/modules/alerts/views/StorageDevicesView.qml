@@ -131,11 +131,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "usb"
-                size: 16
                 color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -166,11 +164,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "memory-stick"
-                size: 16
                 color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -201,11 +197,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "hard-drive"
-                size: 16
                 color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -236,11 +230,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "circle-check"
-                size: 16
                 color: Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -271,11 +263,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "triangle-alert"
-                size: 16
                 color: Config.dangerColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

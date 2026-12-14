@@ -42,12 +42,10 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "keyboard"
-                size: 16
                 color: root.active ? Config.greenColor : Config.foregroundColor
                 opacity: root.active ? 1 : 0.45
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

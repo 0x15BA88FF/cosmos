@@ -24,11 +24,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "lid-closed"
-                size: 16
                 color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

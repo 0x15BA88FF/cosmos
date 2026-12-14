@@ -170,11 +170,15 @@ Item {
                     radius: Config.controlGroupRowRadius
                     clip: true
 
+                    // Idle is transparent for now — no resting tint behind a
+                    // row, only the hover/press steps every list in the
+                    // island already uses — while other styles for this bed
+                    // get tried. Was a flat 0.04 alpha at rest.
                     color: area.pressed && !row.confirm
                         ? Qt.alpha(Config.foregroundColor, 0.16)
                         : area.containsMouse
                             ? Qt.alpha(Config.foregroundColor, 0.09)
-                            : Qt.alpha(Config.foregroundColor, 0.04)
+                            : "transparent"
 
                     Behavior on color {
                         ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }

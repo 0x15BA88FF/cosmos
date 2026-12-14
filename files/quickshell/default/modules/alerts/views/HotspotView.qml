@@ -67,11 +67,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "radio-tower"
-                size: 16
                 color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
@@ -102,11 +100,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "gauge"
-                size: 16
                 color: Config.amberColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

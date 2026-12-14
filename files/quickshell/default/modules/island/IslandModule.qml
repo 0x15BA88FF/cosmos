@@ -443,11 +443,24 @@ PanelWindow {
         if (keyboardActive) {
             refreshSelection(true);
 
-            // Not while the launcher owns the keyboard: taking focus back to
-            // keyHandler here would pull it out of the text field on the very
-            // frame the launcher opened, and every keystroke after that would
-            // be read as island navigation instead of text
-            if (!IslandService.launcherOpen)
+            // Not while the launcher — or a text field of this view's own,
+            // the Wi-Fi passphrase and the clock panel's task/alarm-label
+            // inputs — owns the keyboard: taking focus back to keyHandler
+            // here would pull it straight back out of whichever field just
+            // got it.
+            //
+            // This is the reason those fields read as unfocusable rather than
+            // merely unfocused: `keyboardActive` already counts a focused
+            // field (see its own definition above), so forceActiveFocus() on
+            // one of them — clicking the Wi-Fi picker's network, opening the
+            // alarm form — flips `keyboardActive` through this very handler.
+            // Without the field terms below, the branch ran anyway, and
+            // `Qt.callLater` handed the keyboard straight back to keyHandler
+            // on the next tick: the field looked focused for a frame and then
+            // silently lost every keystroke after, before the user had typed
+            // a single character.
+            if (!IslandService.launcherOpen && !clockView.inputFocused
+                    && !controlView.inputFocused)
                 Qt.callLater(function() { keyHandler.forceActiveFocus(); });
 
             focusRegain.stop();

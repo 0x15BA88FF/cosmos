@@ -26,11 +26,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.discharging ? "unplug" : "zap"
-                size: 16
                 color: root.discharging ? Config.dangerColor : Config.greenColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

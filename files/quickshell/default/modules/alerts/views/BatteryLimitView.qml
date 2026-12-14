@@ -31,11 +31,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: "battery-medium"
-                size: 16
                 color: Config.blueColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

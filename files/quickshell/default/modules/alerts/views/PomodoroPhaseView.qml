@@ -74,11 +74,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.onBreak ? "coffee" : "timer"
-                size: 16
                 color: root.onBreak ? Config.greenColor : Config.foregroundColor
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {

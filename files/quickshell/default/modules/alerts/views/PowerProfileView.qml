@@ -44,11 +44,9 @@ Item {
         RowLayout {
             spacing: 8
 
-            Icon {
+            AlertIcon {
                 name: root.icon()
-                size: 16
                 color: root.color()
-                Layout.alignment: Qt.AlignVCenter
             }
 
             Text {
