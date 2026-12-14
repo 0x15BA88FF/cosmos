@@ -412,25 +412,21 @@ hl.config({
 		gaps_out = 8,
 		gaps_workspaces = 50,
 
-		-- 1px, and now visible on both sides of the focus line. The border is
-		-- the quiet half of the focus cue — the loud half is the glow below —
-		-- but it only reads as a cue if the unfocused state is a *dimmer*
-		-- edge rather than no edge. `rgba(31313600)` is alpha 00: an
-		-- unfocused window had no outline at all, so the border said nothing
-		-- until you already knew which window was focused. That gets worse
-		-- once the windows are translucent, because a pane with no rim has no
-		-- edge to read against whatever shows through it.
+		-- No border at all. A drawn outline is the most 2D thing a window can
+		-- have — it is the convention for "diagram of a window" — and once
+		-- the shadow is doing the work of saying where the pane is, the line
+		-- only flattens it back out. The edge now comes from the glass: the
+		-- blur stops, and that is the edge.
 		--
-		-- So: a faint neutral rim on everything, the accent on the focused
-		-- one, and the accent at an alpha that survives being one pixel wide.
-		-- 0x55 was a smudge. The gradient keeps the brighter value from
-		-- looking like a flat sticker by falling off along the diagonal.
-		border_size = 1,
-
-		col = {
-			active_border = { colors = { "rgba(0DB7D4E6)", "rgba(0DB7D47A)" }, angle = 45 },
-			inactive_border = "rgba(FFFFFF1A)",
-		},
+		-- Size rather than colour, so there is no 1px strip of nothing in the
+		-- layout. The `col` block is gone with it; `active_border` is dead
+		-- config at size 0, and leaving it would read as a cue that is simply
+		-- not firing.
+		--
+		-- `resize_on_border` below still works: it grabs through
+		-- `extend_border_grab_area`, which is 15px and independent of whether
+		-- a border is drawn.
+		border_size = 0,
 		resize_on_border = true,
 
 		no_focus_fallback = true,
@@ -467,7 +463,7 @@ hl.config({
 		-- and costs a blur pass over the entire screen; video and games are
 		-- also exactly the content that must not be tinted by the desktop.
 		active_opacity = 0.94,
-		inactive_opacity = 0.84,
+		inactive_opacity = 0.78,
 		fullscreen_opacity = 1.0,
 
 		blur = {
@@ -513,12 +509,22 @@ hl.config({
 			-- see.
 			ignore_opacity = true,
 		},
+		-- Depth, and the whole focus cue now that the glow and the borders
+		-- are gone. A window is lit from above and casts onto the desktop:
+		-- the focused one sits higher, so its shadow is darker and further
+		-- down, and an unfocused one settles back toward the surface.
+		--
+		-- That is the same information the glow was carrying, said the way a
+		-- physical object says it. It needs real numbers to read as depth
+		-- though — range 20 at alpha 0x20 is a 12% wash that the eye files
+		-- as "slightly dirty edge" rather than "this is above that".
 		shadow = {
 			enabled = true,
-			range = 20,
-			offset = { 0, 2 },
-			render_power = 4,
-			color = "rgba(00000020)",
+			range = 40,
+			offset = { 0, 8 },
+			render_power = 3,
+			color = "rgba(00000073)",
+			color_inactive = "rgba(00000033)",
 		},
 		-- The focus halo: the accent bleeding into the gap around whichever
 		-- window is focused. It renders like a shadow, so the tiled windows
@@ -534,8 +540,17 @@ hl.config({
 		-- exactly one window on the screen is glowing. An unfocused glow,
 		-- however faint, would make this another thing to compare rather
 		-- than something you see without looking.
+		-- Off. It worked — you could not miss which window had focus — but a
+		-- cyan halo on the focused pane is a light source that is not in the
+		-- scene, and it reads as flashy next to glass that is otherwise
+		-- behaving like a physical material. The shadow above says the same
+		-- thing with the light that is already there.
+		--
+		-- Left configured rather than deleted: `enabled = true` is the whole
+		-- way back, and it is the right tool if a cue ever has to carry
+		-- across a busy screen rather than look calm.
 		glow = {
-			enabled = true,
+			enabled = false,
 			range = 12,
 			render_power = 3,
 			color = "rgba(0DB7D480)",
@@ -545,11 +560,15 @@ hl.config({
 		--
 		-- 0.05 was inside the noise floor — it dimmed nothing you could see,
 		-- which is part of why the borders were doing all the work alone.
-		-- 0.15 reads as "that pane is in shade" and still stacks under the
-		-- opacity gap above instead of fighting it; much past 0.2 and an
-		-- unfocused window starts looking disabled rather than unfocused.
+		--
+		-- 0.22 is deliberately past the point where it only reads as shade.
+		-- With no border and no glow there are three cues left and all of
+		-- them are depth: the unfocused pane is further back, so it is
+		-- dimmer, thinner, and casting less. Each one is quiet on its own,
+		-- which is the point — they are meant to add up to a position in
+		-- space rather than any one of them announcing itself.
 		dim_inactive = true,
-		dim_strength = 0.15,
+		dim_strength = 0.22,
 		dim_special = 0.2,
 	},
 	animations = {
@@ -909,8 +928,17 @@ for _, match in ipairs({ { title = ".*\\.exe" }, { title = ".*minecraft.*" }, { 
 	hl.window_rule({ match = match, no_dim = true })
 end
 
--- No shadow for tiled windows
-hl.window_rule({ match = { float = 0 }, no_shadow = true })
+-- Tiled windows used to have `no_shadow` here, which is to say the common
+-- case had no shadow: nothing under the pane, no contact with the wallpaper,
+-- and so nothing saying the window sits *above* the desktop rather than
+-- being painted onto it. That is what made them read as flat rectangles, and
+-- it is why the glow had to be so loud — it was substituting light for depth.
+--
+-- Worth knowing if this ever comes back: a shadow is a decoration object,
+-- attached when the window is mapped. Flipping the rule at runtime does
+-- nothing to windows that are already open, and a later `no_shadow = false`
+-- rule does not override an earlier `true` — the only way to not have it is
+-- to not write it.
 
 -- ######## Workspace rules ########
 hl.workspace_rule({ workspace = "special:special", gaps_out = 30 })
