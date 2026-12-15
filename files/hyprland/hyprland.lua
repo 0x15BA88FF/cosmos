@@ -46,18 +46,42 @@ for i = 1, 4 do
 	)
 end
 
-hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.float())
+-- Two dispatchers on one key: floating a tiled window leaves it wherever the
+-- layout had it, which is rarely where you want a window you just floated.
+-- Only the first carries the description, or the cheatsheet would list the
+-- same key twice.
+hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.float(), { description = "Window: Float and centre" })
 hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.center())
-hl.bind(mainMod .. " + CTRL + C", hl.dsp.window.center())
+hl.bind(mainMod .. " + CTRL + C", hl.dsp.window.center(), { description = "Window: Centre" })
 
 -- Resize windows
-hl.bind(mainMod .. " + SHIFT + CTRL + H", hl.dsp.window.resize({ x = -10, y = 0 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + J", hl.dsp.window.resize({ x = 0, y = 10 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + K", hl.dsp.window.resize({ x = 0, y = -10 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + L", hl.dsp.window.resize({ x = 10, y = 0 }))
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + H",
+	hl.dsp.window.resize({ x = -10, y = 0 }),
+	{ description = "Window: Resize narrower" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + J",
+	hl.dsp.window.resize({ x = 0, y = 10 }),
+	{ description = "Window: Resize taller" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + K",
+	hl.dsp.window.resize({ x = 0, y = -10 }),
+	{ description = "Window: Resize shorter" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + L",
+	hl.dsp.window.resize({ x = 10, y = 0 }),
+	{ description = "Window: Resize wider" }
+)
 
 -- Fullscreen toggle
-hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
+hl.bind(
+	mainMod .. " + F",
+	hl.dsp.window.fullscreen({ action = "toggle" }),
+	{ description = "Window: Fullscreen toggle" }
+)
 
 -- The omni launcher. It lives inside the dynamic island: the island morphs
 -- into it and back, so there is no launcher window any more and nothing here
@@ -66,8 +90,14 @@ hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 -- One bind per mode, on the same key as the mode's prefix inside the launcher:
 -- Super+Space for Apps, Super+/ for Actions, Super+= for Calculator,
 -- Super+? for Dictionary, Super+. for Emoji, Super+\ for Shell,
--- Super+] for Windows, Super+; for Clipboard, Super+' for Theme and
--- Super+, for Wallpaper.
+-- Super+] for Windows, Super+; for Clipboard, Super+' for Theme,
+-- Super+, for Wallpaper and Super+- for Keybinds.
+--
+-- Keybinds is the one that lists all of these, and everything else bound in
+-- this file. It reads `hyprctl binds -j` rather than this file, so a bind
+-- appears there by having a `description` and for no other reason — which is
+-- why every bind below has one, including the ones whose job looks obvious
+-- from the key.
 --
 -- **This list is every mode LauncherService declares, and it has to stay
 -- that way.** Theme was the one that was missing: it had a prefix like the
@@ -94,6 +124,7 @@ local launcherModes = {
 	{ id = "clipboard", key = "semicolon", label = "Clipboard" },
 	{ id = "theme", key = "apostrophe", label = "Theme" },
 	{ id = "wallpaper", key = "comma", label = "Wallpaper" },
+	{ id = "keybinds", key = "minus", label = "Keybinds" },
 }
 
 for _, mode in ipairs(launcherModes) do
@@ -165,38 +196,42 @@ hl.bind(
 	{ description = "Window: Move to scratch pad" }
 )
 
+-- The keys with a picture on them. They carry descriptions like everything
+-- else: the cheatsheet is the one place the full set is written down, and a
+-- laptop's function row is exactly where "wait, is there a key for that"
+-- happens — the mic mute is the one nobody finds by looking at the keyboard.
 hl.bind(
 	"XF86MonBrightnessUp",
 	hl.dsp.exec_cmd("brightnessctl s 5%+ && quickshell ipc call osd brightness"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Brightness up" }
 )
 hl.bind(
 	"XF86MonBrightnessDown",
 	hl.dsp.exec_cmd("brightnessctl s 5%- && quickshell ipc call osd brightness"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Brightness down" }
 )
 
 hl.bind(
 	"XF86AudioRaiseVolume",
 	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ -l 1.5 && quickshell ipc call osd volume"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Volume up" }
 )
 hl.bind(
 	"XF86AudioLowerVolume",
 	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && quickshell ipc call osd volume"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Volume down" }
 )
 
 hl.bind(
 	"XF86AudioMute",
 	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && quickshell ipc call osd volume"),
-	{ locked = true }
+	{ locked = true, description = "Setting: Mute output" }
 )
 
 hl.bind(
 	"XF86AudioMicMute",
 	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle && quickshell ipc call osd mic"),
-	{ locked = true }
+	{ locked = true, description = "Setting: Mute microphone" }
 )
 
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal), { description = "App: Terminal" })
