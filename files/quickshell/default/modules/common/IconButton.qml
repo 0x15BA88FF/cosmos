@@ -9,6 +9,30 @@ Item {
 
     property string icon: ""
 
+    // An optional word beside the glyph, which turns the circle into a
+    // capsule. Empty by default, so every existing call site is a circle
+    // exactly as it was — this component is used right across the island and
+    // the label is wanted in a handful of places, not everywhere.
+    //
+    // Why a property here rather than a Text next to each button that needs
+    // one: the capsule has to size itself from the word, and a caller laying
+    // out its own label would have to re-derive the glyph inset, the gap and
+    // the trailing pad to keep the two ends looking even. Those three numbers
+    // live here and in ControlTabs, which is the same capsule at a different
+    // call site, and nowhere else.
+    property string label: ""
+
+    property int labelSize: 10
+
+    // The gap between glyph and word, and the padding after the word. The
+    // trailing pad matches the leading inset a centred glyph already has, so
+    // the word sits the same distance from the capsule's end as the glyph does
+    // from its start — the rule ControlTabs states at length.
+    property int labelGap: 4
+    readonly property int labelPad: (root.implicitHeight - root.iconSize) / 2
+
+    readonly property bool hasLabel: root.label !== ""
+
     property int iconSize: 16
 
     // Tint of the button circle; overrides the default monochrome island
@@ -53,7 +77,12 @@ Item {
     // held left click fires the long action instead of a normal click
     property bool longClickEnabled: false
 
-    implicitWidth: 24
+    // A circle without a label, a capsule with one. Callers that set an
+    // explicit `width` keep it — the label only decides the *implicit* size,
+    // which is what an unsized caller lays out against.
+    implicitWidth: root.hasLabel
+        ? root.implicitHeight + root.labelGap + caption.implicitWidth + root.labelPad
+        : 24
     implicitHeight: 24
 
     // Press feedback shrinks the button instead of tinting the bg
@@ -62,18 +91,52 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: width / 2
+        // `height / 2` rather than `width / 2`: identical for the circle every
+        // existing caller draws, and the difference between a capsule and a
+        // lozenge once a label makes the button wider than it is tall.
+        radius: height / 2
         color: root.hovered ? root.hoverColor : root.buttonColor
         Behavior on color { ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard } }
     }
 
     Icon {
+        id: glyph
+
         name: root.icon
         size: root.iconSize
-        anchors.centerIn: parent
+        // Centred in the whole button when it is a circle; pinned to the
+        // leading end, centred in a square of the button's height, once a word
+        // follows it — which is what keeps the glyph in the same place whether
+        // or not it has one.
+        anchors.horizontalCenter: root.hasLabel ? undefined : parent.horizontalCenter
+        anchors.left: root.hasLabel ? parent.left : undefined
+        anchors.leftMargin: root.hasLabel ? (root.height - root.iconSize) / 2 : 0
+        anchors.verticalCenter: parent.verticalCenter
         color: root.iconColor
         rotation: root.iconRotation
         Behavior on rotation { NumberAnimation { duration: Config.durationSmooth; easing.type: Config.easingStandard } }
+    }
+
+    // The word, when there is one. Always instantiated — an empty Text costs
+    // nothing and measures zero, and `implicitWidth` above reads it, so a
+    // Loader here would hand the layout a width of zero on the way in.
+    //
+    // It takes `iconColor` rather than the foreground outright: a button whose
+    // circle is filled needs a dark glyph, and a word beside that glyph that
+    // did not invite itself to the same inversion would be the one part of the
+    // button still painted for the old background.
+    Text {
+        id: caption
+
+        visible: root.hasLabel
+        anchors.left: glyph.right
+        anchors.leftMargin: root.labelGap
+        anchors.verticalCenter: parent.verticalCenter
+
+        text: root.label
+        font.pixelSize: root.labelSize
+        font.bold: true
+        color: root.iconColor
     }
 
     MouseArea {

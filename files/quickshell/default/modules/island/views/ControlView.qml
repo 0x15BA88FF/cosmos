@@ -223,8 +223,14 @@ Item {
     readonly property int sliderCount:
         (root.hasBacklight ? 1 : 0) + (root.hasOutput ? 1 : 0) + (root.hasInput ? 1 : 0)
 
+    // Each slider is its name plus its pill, so the label height counts once
+    // per slider here. Missing it is not a cosmetic error: this is the number
+    // the panel is drawn at, so three uncounted labels clip the last slider
+    // off the bottom edge — measured, with the microphone pill half outside
+    // the panel's own rounded corner.
     readonly property real slidersHeight: root.sliderCount === 0 ? 0
-        : root.sliderCount * Config.controlSliderHeight
+        : root.sliderCount
+            * (Config.controlSliderHeight + Config.controlSliderLabelHeight)
           + (root.sliderCount - 1) * Config.controlSliderSpacing
 
     // The expanded list's contribution: its own target height, which already
@@ -525,13 +531,22 @@ Item {
                 // would have put "Shut down" one slip of the wrist from "Record
                 // screen". The danger tint is the second half of the same point.
                 IconButton {
+                    id: power
+
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
 
-                    width: Config.controlHeaderButtonSize
+                    // Sized from its own label, like the tab capsules it
+                    // shares the header with — `implicitWidth` is the capsule
+                    // measurement, so this is the one button here that is not
+                    // told its width.
+                    width: power.implicitWidth
                     height: Config.controlHeaderButtonSize
 
                     icon: "power"
+                    label: "Power"
+                    labelSize: Config.controlTabLabelSize
+                    labelGap: Config.controlTabLabelGap
                     iconSize: Config.controlHeaderGlyphSize
                     buttonColor: ControlService.group === "power"
                         ? Qt.alpha(Config.dangerColor, 0.45)
@@ -767,6 +782,26 @@ Item {
                 visible: root.hasBacklight
                 spacing: 0
 
+                // Names the pill under it. Indented to the knob's glyph rather
+                // than to the pill's edge, so the word starts where the icon
+                // starts at 0% and the two read as one column — see
+                // `controlSliderLabelSize` in Config for why it is above the
+                // pill and not in it.
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Config.controlKnobInset
+                        + (Config.controlKnobSize - Config.controlKnobIconSize) / 2
+
+                    height: Config.controlSliderLabelHeight
+                    verticalAlignment: Text.AlignVCenter
+
+                    text: "Brightness"
+                    font.pixelSize: Config.controlSliderLabelSize
+                    font.bold: true
+                    color: Config.foregroundColor
+                    opacity: Config.controlSliderLabelOpacity
+                }
+
                 Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -928,6 +963,21 @@ Item {
                 visible: root.hasOutput
                 spacing: 0
 
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Config.controlKnobInset
+                        + (Config.controlKnobSize - Config.controlKnobIconSize) / 2
+
+                    height: Config.controlSliderLabelHeight
+                    verticalAlignment: Text.AlignVCenter
+
+                    text: "Volume"
+                    font.pixelSize: Config.controlSliderLabelSize
+                    font.bold: true
+                    color: Config.foregroundColor
+                    opacity: Config.controlSliderLabelOpacity
+                }
+
                 Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -1025,6 +1075,21 @@ Item {
 
                 visible: root.hasInput
                 spacing: 0
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Config.controlKnobInset
+                        + (Config.controlKnobSize - Config.controlKnobIconSize) / 2
+
+                    height: Config.controlSliderLabelHeight
+                    verticalAlignment: Text.AlignVCenter
+
+                    text: "Microphone"
+                    font.pixelSize: Config.controlSliderLabelSize
+                    font.bold: true
+                    color: Config.foregroundColor
+                    opacity: Config.controlSliderLabelOpacity
+                }
 
                 Item {
                     anchors.left: parent.left

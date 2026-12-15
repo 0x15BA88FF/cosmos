@@ -803,13 +803,18 @@ Singleton {
   // both questions at once — where am I, and where else is there.
   //
   // A segment is a capsule as tall as the header, so the rail and the power
-  // button in the opposite corner are the same object at two widths. The
-  // selected one's width animates, which is safe here and nowhere near DI-004:
-  // the header's *height* is fixed, so a width that eases changes nothing the
-  // panel's own height is computed from.
+  // button in the opposite corner are the same object at two widths.
+  //
+  // Every segment names itself now, and the three words plus the power
+  // button's own label have to share `controlWidth`. 10px rather than 11 and a
+  // 4px label gap are what buy that: at 11px with a 6px gap the rail alone
+  // came to roughly 250 of 320, which left the power button its glyph and
+  // nothing else. Changing either of these back shrinks the room the power
+  // label has, so they move together — and the header is the one row in this
+  // panel with no slack in it.
   readonly property int controlTabGap: 4
-  readonly property int controlTabLabelGap: 6
-  readonly property int controlTabLabelSize: 11
+  readonly property int controlTabLabelGap: 4
+  readonly property int controlTabLabelSize: 10
 
   // The selected capsule's trailing padding, matched to the leading inset a
   // glyph centred in a `controlHeaderButtonSize` circle already has — so the
@@ -823,6 +828,21 @@ Singleton {
   // filled bar is the same fact twice.
   readonly property int controlSliderHeight: 36
   readonly property int controlSliderSpacing: 8
+
+  // A slider's name, above its pill.
+  //
+  // Above rather than inside: the knob travels the full width of the pill, so
+  // a word in there is crossed by it at some point in the range no matter
+  // where it is put — and a label you have to move the slider off is not one.
+  // The cost is honest: three sliders are 42px taller than they were, and
+  // `controlContentMaxHeight` below counts it.
+  //
+  // Dimmer and smaller than a tile's label. These name controls you can
+  // already identify by their icon and position; the word is for the first
+  // week, not for every glance after it.
+  readonly property int controlSliderLabelSize: 10
+  readonly property int controlSliderLabelHeight: 14
+  readonly property real controlSliderLabelOpacity: 0.55
 
   // The knob carries the icon and nothing else — it has no fill of its own, so
   // the only thing marking the position is the track fill ending underneath
@@ -1067,7 +1087,8 @@ Singleton {
       controlHeaderHeight + controlHeaderGap
       + controlPageHeight
       + controlSectionGap
-      + controlSliderHeight * 3 + controlSliderSpacing * 2
+      + (controlSliderHeight + controlSliderLabelHeight) * 3
+      + controlSliderSpacing * 2
       + controlMenuMaxHeight
 
   // The tallest of the panel's levels, since the surface reserves whichever is

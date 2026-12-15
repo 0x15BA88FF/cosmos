@@ -24,10 +24,22 @@ import "../../../services"
 // panel's dots, which *are* clickable, are aimed at a set of five views whose
 // names you learn once — a different trade on the same axis).
 //
-// Three icons with three labels would be about 210px of a 276px header, so only
-// the selected segment carries its word and the other two are bare glyphs. The
-// capsule eases between widths as the selection moves, which reads as one object
-// sliding along the rail rather than three buttons swapping styles.
+// **Every segment carries its word**, which it did not used to: only the
+// selected one was named and the other two were bare glyphs, on the grounds
+// that three icons with three labels came to about 210px of header. They do
+// fit, at 10px rather than 11 and with the gaps tightened — see
+// `controlTabLabelSize` — and the header was measured with the power button's
+// own new label in it, which is the tighter constraint.
+//
+// What the old shape cost: a tab rail where two of the three segments are
+// unnamed can only be read by the page you are already on. "What is on the
+// other two" was a question you answered by clicking, which is the one thing a
+// rail along the top of a panel exists to prevent.
+//
+// The capsule still eases between its lit and unlit colours as the selection
+// moves, but no longer between widths — every segment is now the width of its
+// own word, so there is nothing to animate and nothing that moves its
+// neighbours when the page changes.
 //
 // It renders ControlService's page list and owns nothing: the names, the order
 // and which one is up are all there, because a view can be unloaded and a
@@ -81,24 +93,16 @@ Item {
                 // proportions (see IslandModule.selectionRing)
                 readonly property real keyboardRadius: Config.controlHeaderButtonSize / 2
 
-                // A circle when it is not the one showing, and a capsule with
-                // room for the word when it is. The width is what animates, and
-                // the Row re-lays its children around it for free — one motion,
-                // and nothing the panel's *height* is computed from moves
-                // (which is what keeps this clear of DI-004).
-                width: Config.controlHeaderButtonSize + (tab.current
-                    ? Config.controlTabLabelGap + name.implicitWidth
-                      + Config.controlTabLabelPad
-                    : 0)
+                // Always a capsule with room for the word. Fixed per segment
+                // rather than animated: the width no longer depends on which
+                // page is up, so there is nothing to ease between — and a Row
+                // whose children all hold still is one less thing moving when
+                // the page changes.
+                width: Config.controlHeaderButtonSize
+                    + Config.controlTabLabelGap + name.implicitWidth
+                    + Config.controlTabLabelPad
 
                 height: Config.controlHeaderButtonSize
-
-                Behavior on width {
-                    NumberAnimation {
-                        duration: Config.durationStandard
-                        easing.type: Config.easingStandard
-                    }
-                }
 
                 Rectangle {
                     anchors.fill: parent
@@ -149,11 +153,16 @@ Item {
                     }
                 }
 
-                // Always in the scene and faded rather than hidden, because its
-                // `implicitWidth` is what the capsule above is sized from: a
-                // Text that is not visible still measures, but one that is
-                // destroyed and rebuilt would hand the Behavior a width of zero
-                // for a frame on the way in.
+                // The segment's name, on every segment. Its `implicitWidth` is
+                // what the capsule above is sized from.
+                //
+                // The colour is the only thing left that separates the current
+                // segment from the other two, so it carries the inversion the
+                // capsule does: dark on the lit one, foreground on the unlit
+                // ones. Both animate, because the page can change without this
+                // being clicked — a keybind, or the pager settling — and a
+                // word that snapped while its capsule faded would read as two
+                // separate things happening.
                 Text {
                     id: name
 
@@ -164,8 +173,19 @@ Item {
                     text: tab.describe !== null ? tab.describe.name : ""
                     font.pixelSize: Config.controlTabLabelSize
                     font.bold: true
-                    color: Config.backgroundColor
-                    opacity: tab.current ? 1 : 0
+                    color: tab.current ? Config.backgroundColor : Config.foregroundColor
+                    // The unlit segments sit back a step rather than matching
+                    // the lit one's weight: three equally loud words would make
+                    // the rail a row of three buttons again, with nothing
+                    // saying which page you are on.
+                    opacity: tab.current ? 1 : 0.7
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Config.durationQuick
+                            easing.type: Config.easingStandard
+                        }
+                    }
 
                     Behavior on opacity {
                         NumberAnimation {
