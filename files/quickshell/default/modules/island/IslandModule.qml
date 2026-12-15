@@ -1703,6 +1703,11 @@ PanelWindow {
                 entryShown: LauncherService.entrySenses.length,
                 pathExecutables: CommandService.executables.length,
                 windowRows: WindowsService.windows.length,
+                // The keybinds mode reads Hyprland's live bind table, so this
+                // is how "the cheatsheet is empty because hyprctl said
+                // nothing" is told apart from "because nothing matched" — the
+                // same distinction windowRows draws for the switcher.
+                bindRows: BindsService.binds.length,
                 clipHistory: ClipboardService.history.length,
                 clipUnavailable: ClipboardService.unavailable,
                 // The image index behind the clipboard thumbnails, which has
