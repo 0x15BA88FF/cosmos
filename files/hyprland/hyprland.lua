@@ -928,6 +928,27 @@ for _, match in ipairs({ { title = ".*\\.exe" }, { title = ".*minecraft.*" }, { 
 	hl.window_rule({ match = match, no_dim = true })
 end
 
+-- Pinned windows, for a reason the glass rules otherwise get backwards.
+--
+-- Pinning says "keep this one visible while I work on something else", so a
+-- pinned window is unfocused nearly all of the time it exists — which is
+-- precisely the state the decoration block makes recede. A picture-in-picture
+-- video is the case to think about: it was pinned in order to be watched, and
+-- it was being faded to 0.78 and dimmed 22% for the crime of not holding the
+-- keyboard. The depth cue is right for a pane you will come back to and wrong
+-- for one whose whole job is to stay readable in the corner.
+--
+-- Fully opaque rather than opaque-when-unfocused. A single `opacity` covers
+-- both states, and the alternative — translucent while focused, solid when not
+-- — would be the only window on screen getting *less* clear as you look at it.
+--
+-- `no_dim` is here for the same reason it is in the games list above and not
+-- because pinning implies it: dim and opacity are two halves of one effect,
+-- and taking only the transparency away would leave a pinned video visibly
+-- greyed the moment focus moved, which is the complaint this is answering.
+hl.window_rule({ match = { pin = 1 }, opacity = 1.0 })
+hl.window_rule({ match = { pin = 1 }, no_dim = true })
+
 -- Tiled windows used to have `no_shadow` here, which is to say the common
 -- case had no shadow: nothing under the pane, no contact with the wallpaper,
 -- and so nothing saying the window sits *above* the desktop rather than
