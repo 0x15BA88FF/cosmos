@@ -592,17 +592,10 @@ Item {
                 anchors.rightMargin: 2
                 anchors.verticalCenter: parent.verticalCenter
 
-                // Named as well as drawn. A bare check beside a password field
-                // is the one button in this panel whose meaning depends
-                // entirely on guessing what the tick commits to — and the
-                // field it sits beside anchors its right edge to this, so the
-                // word costs the input a few characters and nothing else.
-                width: join.implicitWidth
+                width: Config.controlPickerAuthHeight - 4
                 height: Config.controlPickerAuthHeight - 4
 
                 icon: "check"
-                label: "Join"
-                labelSize: Config.controlTabLabelSize
                 iconSize: 14
                 buttonColor: "transparent"
 
