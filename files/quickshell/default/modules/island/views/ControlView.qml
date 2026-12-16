@@ -347,8 +347,13 @@ Item {
     // The warmth needs the daemon as well as the backlight: a slider that
     // cannot reach hyprsunset would expand under the brightness and move
     // nothing, which is the shape of control this panel keeps refusing to draw.
+    // `nightLightAvailable` rather than `nightLightReady`: the warmth slider
+    // opens whenever this machine *has* night light, not only while the daemon
+    // happens to be answering. Setting a warmth with the effect off — or with
+    // the daemon briefly gone — is the normal way to use it, since the request
+    // is held and applied when there is something to apply it to.
     readonly property bool warmthMenuOpen: root.hasBacklight
-        && TogglesService.nightLightReady && ControlService.warmthMenuOpen
+        && TogglesService.nightLightAvailable && ControlService.warmthMenuOpen
 
     // ---- picking a device ------------------------------------------------
     //
@@ -789,6 +794,17 @@ Item {
                             AlertService.suppress("backlight");
                             BacklightService.setLevel(level);
                         }
+
+                        // The pills are the one shape in this panel that says
+                        // nothing in words — a tile carries its own name and
+                        // status line, a slider carries an icon in the knob.
+                        // The percentage rides along because the fill answers
+                        // "roughly where" and not "what level", and this is
+                        // the only surface in the shell that can say it.
+                        Tooltip {
+                            text: "Brightness · "
+                                + Math.round(BacklightService.level * 100) + "%"
+                        }
                     }
 
                     // Active means the shift is *on*, which is this button
@@ -812,7 +828,11 @@ Item {
                         iconSize: Config.controlSideToggleGlyphSize
                         active: TogglesService.nightLight
                         activeColor: Config.amberColor
-                        interactive: TogglesService.nightLightReady
+                        // Live whenever the machine has night light at all.
+                        // Gating this on the daemon being up made the button
+                        // dead between the daemon's lives, which also took
+                        // away the right click that opens the warmth slider.
+                        interactive: TogglesService.nightLightAvailable
 
                         onClicked: {
                             IslandService.interact();
@@ -840,11 +860,20 @@ Item {
                                     : Qt.alpha(Config.foregroundColor, 0.85)
                                 minContentWidth: 150
 
+                                // Two facts, not one. The setting is what you
+                                // asked for and the daemon is whether anything
+                                // is carrying it out — they used to share a
+                                // line, so a daemon that had died read as
+                                // "Off" and looked like the toggle had failed
+                                // to stick. The waiting state is a real and
+                                // normal one now: the request is held and
+                                // applied the moment hyprsunset is back.
                                 rows: [
-                                    { k: "State", v: !TogglesService.nightLightReady
-                                        ? "hyprsunset not running"
-                                        : TogglesService.nightLight ? "On" : "Off" },
+                                    { k: "State", v: TogglesService.nightLight ? "On" : "Off" },
                                     { k: "Warmth", v: TogglesService.nightLightTemperature + "K" },
+                                    { k: "hyprsunset", v: TogglesService.nightLightReady
+                                        ? "Running"
+                                        : "Not running · applies when it is" },
                                     { k: "Right click", v: "Set the warmth" }
                                 ]
                             }
@@ -905,7 +934,12 @@ Item {
                         // apply — so it stays adjustable and says it is not in
                         // effect.
                         dimmed: !TogglesService.nightLight
-                        interactive: TogglesService.nightLightReady
+                        // The same argument the line above makes about the
+                        // night light being off applies to the daemon being
+                        // down: the warmth is a stored setting either way, so
+                        // it stays adjustable and the request is applied when
+                        // there is something to apply it to.
+                        interactive: TogglesService.nightLightAvailable
 
                         // Setting the warmth is also asking for it. A slider you
                         // had to arm with a second control would be a setting
@@ -915,6 +949,18 @@ Item {
 
                             if (!TogglesService.nightLight)
                                 TogglesService.nightLight = true;
+                        }
+
+                        // Kelvin, which the pill cannot show and which is the
+                        // number anyone adjusting this is actually after. The
+                        // waiting line is the same one the toggle's tooltip
+                        // gives, because this slider can be set with no daemon
+                        // up and the request simply waits.
+                        Tooltip {
+                            text: "Night light warmth · "
+                                + TogglesService.nightLightTemperature + "K"
+                                + (TogglesService.nightLightReady ? ""
+                                   : "\nApplies when hyprsunset is running")
                         }
                     }
                 }
@@ -967,6 +1013,17 @@ Item {
                         onMenuRequested: {
                             IslandService.interact();
                             ControlService.toggleMenu("output");
+                        }
+
+                        // Says the gesture as well as the level: the output
+                        // list behind a right click is the least discoverable
+                        // thing in this panel, because nothing about a pill
+                        // suggests a second button does anything to it.
+                        Tooltip {
+                            text: "Volume · "
+                                + Math.round(VolumeService.sinkVolume * 100) + "%"
+                                + (VolumeService.sinkMuted ? " · muted" : "")
+                                + "\nRight click for outputs"
                         }
                     }
 
@@ -1066,6 +1123,20 @@ Item {
                         onMenuRequested: {
                             IslandService.interact();
                             ControlService.toggleMenu("input");
+                        }
+
+                        // "No level" is its own state and worth saying: the
+                        // default source here is routinely EasyEffects' virtual
+                        // node, which publishes no audio interface, and a
+                        // dimmed slider that will not move looks broken
+                        // without a line explaining that the input list is the
+                        // way out.
+                        Tooltip {
+                            text: "Microphone · "
+                                + (!root.sourceLive ? "no level from this device"
+                                   : Math.round(VolumeService.sourceVolume * 100) + "%"
+                                     + (VolumeService.sourceMuted ? " · muted" : ""))
+                                + "\nRight click for inputs"
                         }
                     }
 

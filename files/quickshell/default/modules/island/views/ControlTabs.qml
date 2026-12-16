@@ -44,10 +44,28 @@ Item {
     // The order comes from `ControlService.pages`, not from this — so a page
     // added there and not described here draws an empty capsule, which is a
     // loud failure rather than a silent reordering.
+    // `hint` is the tooltip, and it exists because the rail names only the
+    // page you are already on: the other two segments are bare glyphs, so
+    // "what is under this one" had no answer short of clicking it. The word
+    // alone would not be much of one either — these are categories, and which
+    // category a setting lives in is the thing worth saying.
+    //
+    // The three sentences are the division the panel is built on, stated in
+    // ControlView's own header note: what this machine talks to the outside
+    // with, what it does to itself, what you ask it to do.
     readonly property var labels: ({
-        "connect": { icon: "net", name: "Connect" },
-        "system": { icon: "gauge", name: "System" },
-        "tools": { icon: "bolt", name: "Tools" }
+        "connect": {
+            icon: "net", name: "Connect",
+            hint: "What this machine talks to the outside with"
+        },
+        "system": {
+            icon: "gauge", name: "System",
+            hint: "What it does to itself"
+        },
+        "tools": {
+            icon: "bolt", name: "Tools",
+            hint: "What you ask it to do"
+        }
     })
 
     implicitWidth: rail.implicitWidth
@@ -173,6 +191,19 @@ Item {
                             easing.type: Config.easingStandard
                         }
                     }
+                }
+
+                // Names the segment and says what is on it. A HoverHandler
+                // inside, so it coexists with the MouseArea below — hover is
+                // single-winner for a MouseArea but not for a handler, which
+                // is the same pairing the night light button already uses.
+                Tooltip {
+                    text: tab.describe !== null
+                        ? tab.describe.name + " · " + tab.describe.hint : ""
+                    // Nothing to say about the page already showing: its name
+                    // is printed on it, and a tooltip over the segment you
+                    // just clicked is in the way rather than informative.
+                    active: !tab.current
                 }
 
                 MouseArea {

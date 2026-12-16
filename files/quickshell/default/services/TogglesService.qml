@@ -55,11 +55,29 @@ Singleton {
     // candlelight, so this is the one setting here a person actually tunes.
     property int nightLightTemperature: Config.nightLightDefaultTemperature
 
-    // Whether the daemon is up and therefore whether any of this can work. A
-    // request against a socket that is not there fails silently, so the flag
-    // the view reads is "is there something to talk to", not "did we try".
+    // Whether the daemon is up and therefore whether a request can be *sent*
+    // right now. A request against a socket that is not there fails silently,
+    // so this is "is there something to talk to", not "did we try".
     readonly property bool nightLightReady:
         ToolsService.has("hyprsunset") && sunset.running
+
+    // Whether night light is a thing this machine can do at all, which is a
+    // different question and the one the controls should be gated on.
+    //
+    // The two were conflated, and the control paid for it: the view disabled
+    // itself on `nightLightReady`, so every moment the daemon was between
+    // lives — it had exited and Quickshell had not restarted it yet — the
+    // toggle went dead and took the warmth slider behind it with it, because
+    // the right click that opens that slider is on the same button.
+    //
+    // Gating on "installed" instead means the control is always live and the
+    // flags below are *intent*: set them whenever, and `onNightLightReadyChanged`
+    // applies them the moment there is a daemon to apply them to. That is what
+    // makes "turn it on now so it is on later" work, and it is the behaviour
+    // every other toggle in this panel already has — none of the others ask
+    // whether their backend happens to be answering before letting you press
+    // them.
+    readonly property bool nightLightAvailable: ToolsService.has("hyprsunset")
 
     // Held for the session rather than for the toggle. `--identity` is the
     // no-shift start: the daemon is up, holding the ramp, and changing nothing
@@ -71,13 +89,22 @@ Singleton {
         command: ["hyprsunset", "--identity"]
 
         // A daemon that exits on its own — a second instance already holding
-        // the ramp, or the compositor refusing it — takes the flag with it, so
-        // the control stops claiming a warmth nothing is applying. `running`
-        // is bound, so Quickshell restarts it; if that fails repeatedly the
-        // flag simply stays false and the tile says Unavailable.
-        onExited: function(exitCode, exitStatus) {
-            root.nightLight = false;
-        }
+        // the ramp, or the compositor refusing it — used to switch
+        // `nightLight` off here, on the reasoning that the control should stop
+        // claiming a warmth nothing is applying.
+        //
+        // It no longer does, because that reasoning confuses the setting with
+        // its effect. `nightLight` is what the user asked for; whether a daemon
+        // is currently alive to honour it is `nightLightReady`, and the tooltip
+        // reports both separately. Clearing the request on exit meant a daemon
+        // that died and restarted silently turned night light off and left the
+        // screen cold, with nothing in the panel saying why — and it made
+        // "switch it on now, for later" impossible, since the next blip erased
+        // the answer.
+        //
+        // `running` is bound, so Quickshell restarts it, and
+        // `onNightLightReadyChanged` re-applies the request when it comes back.
+        onExited: function(exitCode, exitStatus) {}
     }
 
     // One request, against the daemon above. Detached rather than tracked: it
