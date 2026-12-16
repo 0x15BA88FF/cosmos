@@ -44,28 +44,10 @@ Item {
     // The order comes from `ControlService.pages`, not from this — so a page
     // added there and not described here draws an empty capsule, which is a
     // loud failure rather than a silent reordering.
-    // `hint` is the tooltip, and it exists because the rail names only the
-    // page you are already on: the other two segments are bare glyphs, so
-    // "what is under this one" had no answer short of clicking it. The word
-    // alone would not be much of one either — these are categories, and which
-    // category a setting lives in is the thing worth saying.
-    //
-    // The three sentences are the division the panel is built on, stated in
-    // ControlView's own header note: what this machine talks to the outside
-    // with, what it does to itself, what you ask it to do.
     readonly property var labels: ({
-        "connect": {
-            icon: "net", name: "Connect",
-            hint: "What this machine talks to the outside with"
-        },
-        "system": {
-            icon: "gauge", name: "System",
-            hint: "What it does to itself"
-        },
-        "tools": {
-            icon: "bolt", name: "Tools",
-            hint: "What you ask it to do"
-        }
+        "connect": { icon: "net", name: "Connect" },
+        "system": { icon: "gauge", name: "System" },
+        "tools": { icon: "bolt", name: "Tools" }
     })
 
     implicitWidth: rail.implicitWidth
@@ -193,16 +175,19 @@ Item {
                     }
                 }
 
-                // Names the segment and says what is on it. A HoverHandler
-                // inside, so it coexists with the MouseArea below — hover is
-                // single-winner for a MouseArea but not for a handler, which
-                // is the same pairing the night light button already uses.
+                // The segment's name, and nothing more than that.
+                //
+                // Only the unselected segments have one, and the condition is
+                // the whole rule: a tooltip is for a control with no words on
+                // it. The selected segment is a glyph *and* its name, so it
+                // has nothing left to explain — the other two are bare glyphs,
+                // which is exactly the case a tooltip exists for.
+                //
+                // A HoverHandler inside, so it coexists with the MouseArea
+                // below: hover is single-winner for a MouseArea but not for a
+                // handler, the same pairing the night light button uses.
                 Tooltip {
-                    text: tab.describe !== null
-                        ? tab.describe.name + " · " + tab.describe.hint : ""
-                    // Nothing to say about the page already showing: its name
-                    // is printed on it, and a tooltip over the segment you
-                    // just clicked is in the way rather than informative.
+                    text: tab.describe !== null ? tab.describe.name : ""
                     active: !tab.current
                 }
 
