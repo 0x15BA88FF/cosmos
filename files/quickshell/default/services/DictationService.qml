@@ -198,6 +198,7 @@ Singleton {
         root.pointerLive = false;
         root.levelsLive = false;
         root.levelsError = "";
+        root.emptyBlocks = 0;
 
         // Setting the phase is what starts everything else: the cursor poll,
         // the level synthesis and whisper-stream itself are all bound to it,
@@ -447,6 +448,36 @@ Singleton {
     Process {
         id: whisper
 
+        // **The capture device, which is the whole reason this worked on
+        // nothing.**
+        //
+        // whisper-stream captures through SDL, and SDL left to itself picks
+        // its ALSA backend and opens ALSA's idea of the default device.
+        // Measured here: under that backend it enumerates two raw devices
+        // ("Stereo Microphone", "Digital Microphone") and opens whichever
+        // ALSA calls default — which on this machine is not the source
+        // anything else records from. Under the pulse backend it enumerates
+        // the PipeWire graph instead, EasyEffects and all.
+        //
+        // So the backend is pinned to pulse and the source is pinned to the
+        // same node cava is reading. Whatever the default input is, whisper,
+        // the level meter and the recorder are now all listening to it, and
+        // a session cannot end up transcribing a device the user is not
+        // talking into.
+        //
+        // The symptom when this was wrong is worth recognising: VAD fires on
+        // room noise, whisper returns "[inaudible]" or "[BLANK_AUDIO]", the
+        // artefact is stripped as the artefact it is, and the card shows
+        // nothing at all — identical to the engine not running.
+        environment: {
+            // PULSE_SOURCE only when there is a name to put in it: an empty
+            // one is not "use the default", it is a source called "".
+            const env = { SDL_AUDIODRIVER: "pulseaudio" };
+            if (root.micSource !== "")
+                env.PULSE_SOURCE = root.micSource;
+            return env;
+        }
+
         // `--step 0` selects voice-activity mode, which is what makes the
         // output parseable (see the note at the top of this file). `--length`
         // is how much audio one utterance may be; `-vth` is how loud it has to
@@ -533,14 +564,34 @@ Singleton {
         levels.energy = 1;
     }
 
+    // How many blocks in a row cleaned down to nothing. Whisper emits
+    // "[inaudible]" and "[BLANK_AUDIO]" when it hears something it cannot
+    // make out, and stripping those is right — but doing it silently makes a
+    // session that is mis-hearing look exactly like one that is not running
+    // at all, which is where an evening went.
+    property int emptyBlocks: 0
+
     // Commit the finished block, word by word so the card can reveal them.
     function flush(): void {
         const text = root.clean(root.chunk);
+        const raw = root.chunk;
         root.chunk = "";
         root.partial = "";
 
-        if (text === "")
+        if (text === "") {
+            root.emptyBlocks++;
+
+            // Only once nothing at all has landed. Mid-transcript, the
+            // occasional unintelligible block is just a cough.
+            if (root.words.length === 0 && root.emptyBlocks >= 2)
+                root.notice = "Hearing audio but no words — whisper returns "
+                    + raw.trim() + ". Check the input device.";
+
             return;
+        }
+
+        root.emptyBlocks = 0;
+        root.notice = "";
 
         const parts = text.split(/\s+/).filter(w => w !== "");
         if (parts.length === 0)
@@ -917,6 +968,7 @@ Singleton {
                 micSource: root.micSource,
                 levelsLive: root.levelsLive,
                 levelsError: root.levelsError,
+                emptyBlocks: root.emptyBlocks,
                 demoMode: root.demoMode,
                 words: root.words.length,
                 transcript: root.transcript,
