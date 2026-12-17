@@ -295,23 +295,25 @@ Item {
             Tooltip { text: "Pick a colour to the clipboard" }
         }
 
-        // Dictation holds the island open on its own view while it runs, so this
-        // is a start/stop like the recordings — and that view is the one place a
-        // transcript can appear.
+        // Dictation is a start/stop like the recordings. The transcript does not
+        // appear here or anywhere in the island: it appears at the cursor, on
+        // the dictation overlay (modules/dictation), which is also where it is
+        // clicked to be pasted. So this tile only ever says whether a session is
+        // running — the state, not the content.
         ControlToggle {
             x: grid.cellX(5); y: grid.cellY(5)
             width: grid.cellWidth
 
-            icon: IslandService.heldOpen ? "square" : "speech"
+            icon: DictationService.listening ? "square" : "speech"
             label: "Dictation"
-            status: IslandService.heldOpen ? "Listening" : "Off"
-            active: IslandService.heldOpen
+            status: DictationService.listening ? "Listening" : "Off"
+            active: DictationService.listening
             activeColor: Config.dangerColor
 
             onActivated: ActionsService.run("speech")
 
             Tooltip {
-                text: IslandService.heldOpen
+                text: DictationService.listening
                     ? "Stop dictating"
                     : "Dictate into the focused window"
             }

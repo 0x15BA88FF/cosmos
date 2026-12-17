@@ -160,6 +160,21 @@ QtObject {
     // One line of detail for the launcher row, under the title.
     property string hint: ""
 
+    // Extra words the launcher's actions mode will match on, space separated
+    // and never shown anywhere.
+    //
+    // The search reads the label, the group and the id — which means an action
+    // is only findable under the name the catalogue happened to give it.
+    // Measured on this one: dictation is labelled "Speech to text", so typing
+    // "dictate" returned nothing at all, even though the word is sitting right
+    // there in the action's own hint. The hint is deliberately not searched —
+    // it is a sentence, and matching substrings of sentences makes "the" match
+    // half the catalogue — so the words worth finding a thing by are listed
+    // here instead of inferred.
+    //
+    // Only for genuine synonyms. This is not a place to repeat the label.
+    property string keywords: ""
+
     // ---- cycle nodes -----------------------------------------------------
 
     // The values a cycle steps through, in order, wrapping at the end.

@@ -451,27 +451,35 @@ Singleton {
             }
         }
 
-        // Speech to text: one button that starts a session and stops the one
-        // running. The transcript is shown on the island's own speech view,
-        // which the session holds open.
+        // Dictation: one button that starts a session and stops the one
+        // running.
+        //
+        // The transcript used to appear on the island's own speech view, which
+        // the session held open. It appears at the cursor now — see
+        // modules/dictation — and the island's view, its slot and the
+        // `heldOpen` state that drove them are gone rather than left sitting
+        // there unreached. The island was the wrong place for this: you dictate
+        // *into* something, and the island is at the top of the screen looking
+        // away from whatever that is, so the transcript and the window it was
+        // going into were never in view at the same time.
+        //
+        // Labelled for the word people use. It was "Speech to text", which is
+        // what the feature is called and not what anyone types to find it —
+        // `keywords` keeps that name working as a search term.
         IslandAction {
             actionId: "speech"
             dismiss: true
             onRow: false
             icon: "speech"
             activeIcon: "square"
-            label: "Speech to text"
+            label: "Dictation"
             hint: "Dictate into the focused window"
-            active: IslandService.heldOpen
-            tooltip: IslandService.heldOpen
-                ? "Stop speech to text" : "Speech to text"
+            keywords: "dictate speech to text transcribe transcription voice stt"
+            active: DictationService.listening
+            tooltip: DictationService.listening
+                ? "Stop dictating" : "Dictate into the focused window"
 
-            onTriggered: {
-                if (IslandService.heldOpen)
-                    IslandService.stopSpeech();
-                else
-                    IslandService.startSpeech();
-            }
+            onTriggered: DictationService.toggle()
         }
 
         // The power profile. Off the row — the Power mode tile in the control

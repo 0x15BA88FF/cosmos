@@ -164,14 +164,6 @@ Singleton {
         || root.menuOpen || root.controlOpen || root.clockOpen
         || root.agentOpen || NotificationService.panelOpen
 
-    // Speech-to-text sessions: while heldOpen is true the island stays
-    // open on the speech view without cursor or input until the session
-    // ends
-    property bool heldOpen: false
-
-    // The view speech-to-text sessions show
-    readonly property string speechView: "speech"
-
     // Set when the island was opened by a peek rather than the cursor or a
     // keybind; the island hides again when that peek ends unless it is
     // hovered or receives input
@@ -256,10 +248,6 @@ Singleton {
             return peeked;
         if (root.statusOpen)
             return "status";
-        // A speech session shows its view even when the cycled index still
-        // waits on a regular view
-        if (root.heldOpen)
-            return root.speechView;
         return views[viewIndex];
     }
 
@@ -379,7 +367,6 @@ Singleton {
         committed = false;
         keyboardFirst = false;
         shown = false;
-        heldOpen = false;
         forceVisible = false;
         // The next open answers this for itself, and leaving a stale surface
         // here would give the back stack a floor the user never spawned into
@@ -903,10 +890,9 @@ Singleton {
     }
 
     // The idle countdown only runs while the island is open, unpinned,
-    // unhovered, not held open for a session and not forced by a
-    // notification surface
+    // unhovered and not forced by a notification surface
     function updateIdle() {
-        if (shown && !committed && !hovered && !heldOpen && !forceVisible)
+        if (shown && !committed && !hovered && !forceVisible)
             idle.restart();
         else
             idle.stop();
@@ -916,7 +902,7 @@ Singleton {
     // cursor holds the peeked view in place and input restarts the countdown
     // instead of letting it cut off mid-interaction.
     function updateRevert() {
-        if (shown && peeked !== "" && !hovered && !heldOpen)
+        if (shown && peeked !== "" && !hovered)
             revert.restart();
         else
             revert.stop();
@@ -1151,14 +1137,6 @@ Singleton {
         // the only way out, which keeps leaving the tray one gesture rather
         // than two that can disagree about where it goes.
 
-        // A speech session holds the island on its own view; back ends the
-        // session and lets the island return to whatever it was showing
-        if (root.heldOpen) {
-            root.stopSpeech();
-            root.interact();
-            return true;
-        }
-
         return false;
     }
 
@@ -1244,31 +1222,6 @@ Singleton {
         viewIndex = views.indexOf("workspaces");
     }
 
-    // Speech-to-text session: hold the island open on the speech view without
-    // cursor or input until stopSpeech. The view wins over the cycled index
-    // while it runs (see `view`), so the pill opens straight onto the speech
-    // slot however the session was started — the tile in the control centre,
-    // `actions run speech`, or a keybind.
-    function startSpeech() {
-        if (!root.heldOpen) {
-            root.heldOpen = true;
-            updateIdle();
-            updateRevert();
-            if (!root.shown && !root.committed)
-                root.show();
-        }
-    }
-
-    // End the held session; returns the island to its usual open rules
-    function stopSpeech() {
-        if (!root.heldOpen)
-            return;
-
-        root.heldOpen = false;
-        updateIdle();
-        updateRevert();
-    }
-
     // Hovering the island area opens it; the cursor keeps both the island
     // and its current view state in place. Losing the cursor starts the
     // idle and peek countdowns.
@@ -1279,9 +1232,9 @@ Singleton {
         // appears already committed and dimmed rather than in a timed
         // half-state the user never requested.
         //
-        // Still tracked, because an island auto-shown by a peek, a
-        // notification or a speech session *is* uncommitted and does use the
-        // cursor to hold itself open.
+        // Still tracked, because an island auto-shown by a peek or a
+        // notification *is* uncommitted and does use the cursor to hold
+        // itself open.
         updateIdle();
         updateRevert();
     }
@@ -1299,10 +1252,9 @@ Singleton {
         id: idle
         interval: root.idleDelay
         onTriggered: {
-            // The cursor, a held session or a notification surface keeps
-            // the island open even if this fired on the same frame that
-            // either became active
-            if (!root.hovered && !root.heldOpen && !root.forceVisible)
+            // The cursor or a notification surface keeps the island open
+            // even if this fired on the same frame that either became active
+            if (!root.hovered && !root.forceVisible)
                 root.hide();
         }
     }
@@ -1327,9 +1279,9 @@ Singleton {
     Timer {
         id: revert
         onTriggered: {
-            // The cursor, a held session or a notification surface keeps
-            // the peeked view in place
-            if (root.hovered || root.heldOpen || root.forceVisible)
+            // The cursor or a notification surface keeps the peeked view
+            // in place
+            if (root.hovered || root.forceVisible)
                 return;
 
             // An island that was auto-shown by a peek hides again once the

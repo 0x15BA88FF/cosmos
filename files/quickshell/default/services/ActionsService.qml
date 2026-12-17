@@ -201,14 +201,16 @@ Singleton {
                 label: action.label !== "" ? action.label : action.actionId,
                 icon: action.icon,
                 hint: action.hint,
+                keywords: action.keywords,
                 group: group,
                 ready: action.ready
             });
         }
     }
 
-    // Case-insensitive match over the action's own name and its group, so
-    // "reboot" and "power" both find the reboot action. Substring rather than
+    // Case-insensitive match over the action's own name, its group, its id
+    // and its keywords, so "reboot" and "power" both find the reboot action
+    // and "dictate" finds one labelled "Speech to text". Substring rather than
     // fuzzy, matching what LauncherService.matchApps does for applications.
     function match(query: string): var {
         const needle = String(query ?? "").trim().toLowerCase();
@@ -219,7 +221,8 @@ Singleton {
         return root.actions.filter(action =>
             action.label.toLowerCase().includes(needle)
                 || action.group.toLowerCase().includes(needle)
-                || action.actionId.toLowerCase().includes(needle));
+                || action.actionId.toLowerCase().includes(needle)
+                || action.keywords.toLowerCase().includes(needle));
     }
 
     IpcHandler {
