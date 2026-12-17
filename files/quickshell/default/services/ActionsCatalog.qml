@@ -440,8 +440,19 @@ Singleton {
         }
 
         // Speech to text: one button that starts a session and stops the one
-        // running. The transcript is shown on the island's own speech view,
-        // which the session holds open.
+        // running.
+        //
+        // The transcript used to appear on the island's own speech view, which
+        // the session held open (IslandService.startSpeech, and SpeechView). It
+        // now appears at the cursor instead — see modules/dictation. The island
+        // is the wrong place for this one: you dictate *into* something, and the
+        // island is at the top of the screen looking away from whatever that is,
+        // so the transcript and the window it was going into were never in view
+        // at the same time. The overlay puts the words where you are already
+        // looking and makes them the thing you click.
+        //
+        // IslandService.startSpeech and the island's speech slot are left in
+        // place and are no longer reached from here.
         IslandAction {
             actionId: "speech"
             dismiss: true
@@ -450,16 +461,11 @@ Singleton {
             activeIcon: "square"
             label: "Speech to text"
             hint: "Dictate into the focused window"
-            active: IslandService.heldOpen
-            tooltip: IslandService.heldOpen
+            active: DictationService.listening
+            tooltip: DictationService.listening
                 ? "Stop speech to text" : "Speech to text"
 
-            onTriggered: {
-                if (IslandService.heldOpen)
-                    IslandService.stopSpeech();
-                else
-                    IslandService.startSpeech();
-            }
+            onTriggered: DictationService.toggle()
         }
 
         // The power profile. Off the row — the Power mode tile in the control
