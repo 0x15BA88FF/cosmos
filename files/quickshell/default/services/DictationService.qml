@@ -196,6 +196,8 @@ Singleton {
         root.chunk = "";
         root.inChunk = false;
         root.pointerLive = false;
+        root.levelsLive = false;
+        root.levelsError = "";
 
         // Setting the phase is what starts everything else: the cursor poll,
         // the level synthesis and whisper-stream itself are all bound to it,
@@ -208,6 +210,11 @@ Singleton {
         } else {
             whisper.running = true;
             startup.restart();
+
+            // The meter is independent of the engine: if cava will not run,
+            // dictation still works and the aura falls back to breathing.
+            root.writeCavaConfig();
+            cava.running = true;
         }
     }
 
@@ -221,6 +228,7 @@ Singleton {
         script.stop();
         startup.stop();
         whisper.running = false;
+        cava.running = false;
         settle.restart();
 
         // Whatever whisper had mid-utterance is lost — it only emits on a
@@ -248,6 +256,7 @@ Singleton {
         startup.stop();
         settle.stop();
         whisper.running = false;
+        cava.running = false;
         root.demoMode = false;
         root.notice = "";
         root.phase = root.phaseIdle;
@@ -311,6 +320,116 @@ Singleton {
 
         root.phase = root.phaseCopied;
         sent.restart();
+    }
+
+    // ---- levels, from the microphone --------------------------------------
+    //
+    // The aura used to pulse on a synthesised envelope, because the demo had
+    // no audio to measure. With whisper running there is a microphone open,
+    // and the aura should follow *that* — it did not, and an aura that does
+    // not move while you are talking is the feature failing in the one place
+    // the user is looking.
+    //
+    // Whisper cannot provide it: its VAD says whether someone is speaking,
+    // never how loudly, and in voice-activity mode it says even that only
+    // once the utterance is over. So this is a second reader of the same
+    // source — cava, which the media card already uses, in its raw ASCII
+    // mode. Two captures of one device is fine on PipeWire.
+    //
+    // cava names its input in a config file rather than on the command line,
+    // and the device is whatever is default right now, so the config is
+    // generated per session instead of living in the repo beside cava.conf.
+
+    // The PipeWire node name of the current default input. cava's own
+    // `source = auto` is no use here: it means the monitor of the default
+    // *sink*, which is the speakers, not the microphone.
+    readonly property string micSource: AudioDevicesService.defaultInput
+        ? AudioDevicesService.defaultInput.name : ""
+
+    readonly property string cavaConfigPath:
+        (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp")
+            + "/cosmos-dictation-cava.conf"
+
+    // True once a frame has actually arrived. Until then — and if cava never
+    // runs at all — the synthesised envelope keeps the aura alive rather than
+    // leaving it dead on screen.
+    property bool levelsLive: false
+
+    property string levelsError: ""
+
+    FileView {
+        id: cavaConfig
+
+        path: root.cavaConfigPath
+        atomicWrites: true
+    }
+
+    function writeCavaConfig(): void {
+        cavaConfig.setText(
+            "# Generated per dictation session by DictationService.\n"
+            + "# The source is the default input at the moment it was written.\n"
+            + "[general]\n"
+            + "bars = " + root.barCount + "\n"
+            + "framerate = 60\n"
+            + "autosens = 1\n"
+            + "lower_cutoff_freq = 50\n"
+            + "higher_cutoff_freq = 8000\n"
+            + "sleep_timer = 0\n"
+            + "\n[input]\n"
+            + "method = pipewire\n"
+            + "source = " + (root.micSource === "" ? "auto" : root.micSource) + "\n"
+            + "\n[output]\n"
+            + "method = raw\n"
+            + "raw_target = /dev/stdout\n"
+            + "data_format = ascii\n"
+            + "ascii_max_range = 1000\n"
+            + "bar_delimiter = 59\n"
+            + "frame_delimiter = 10\n"
+            + "channels = mono\n"
+            + "mono_option = average\n"
+            + "\n[smoothing]\n"
+            // Lower than the media card's 65: this is a voice meter, and it
+            // should twitch on a syllable rather than glide.
+            + "noise_reduction = 30\n");
+    }
+
+    Process {
+        id: cava
+
+        command: ["cava", "-p", root.cavaConfigPath]
+
+        stdout: SplitParser {
+            splitMarker: "\n"
+            onRead: line => root.ingestLevels(line)
+        }
+
+        stderr: StdioCollector {
+            onStreamFinished: root.levelsError = String(text || "").trim()
+        }
+    }
+
+    // One cava frame: bar values separated by ';', with a trailing delimiter.
+    // Same shape CavaService parses, and the bar count is already ours so
+    // there is nothing to resample.
+    function ingestLevels(line: string): void {
+        const parts = String(line).split(";").filter(v => v.trim() !== "");
+        if (parts.length < 2)
+            return;
+
+        const out = [];
+        let sum = 0;
+
+        for (let i = 0; i < root.barCount; i++) {
+            const at = Math.min(parts.length - 1,
+                Math.floor(i * parts.length / root.barCount));
+            const v = Math.max(0, Math.min(1, (Number(parts[at]) || 0) / 1000));
+            out.push(v);
+            sum += v;
+        }
+
+        root.bars = out;
+        root.level = Math.min(1, (sum / root.barCount) * 1.6);
+        root.levelsLive = true;
     }
 
     // ---- whisper ----------------------------------------------------------
@@ -607,7 +726,11 @@ Singleton {
 
         interval: root.levelInterval
         repeat: true
-        running: root.listening
+
+        // Only while nothing real is arriving: the demo has no microphone,
+        // and a session whose cava failed to start should still have an aura
+        // that moves rather than one that looks broken.
+        running: root.listening && !root.levelsLive
 
         onTriggered: {
             levels.clock += 0.016;
@@ -791,6 +914,9 @@ Singleton {
                 engineReady: root.engineReady,
                 engineError: root.engineError,
                 notice: root.notice,
+                micSource: root.micSource,
+                levelsLive: root.levelsLive,
+                levelsError: root.levelsError,
                 demoMode: root.demoMode,
                 words: root.words.length,
                 transcript: root.transcript,
