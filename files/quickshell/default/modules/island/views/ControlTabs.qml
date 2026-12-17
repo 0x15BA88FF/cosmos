@@ -175,6 +175,22 @@ Item {
                     }
                 }
 
+                // The segment's name, and nothing more than that.
+                //
+                // Only the unselected segments have one, and the condition is
+                // the whole rule: a tooltip is for a control with no words on
+                // it. The selected segment is a glyph *and* its name, so it
+                // has nothing left to explain — the other two are bare glyphs,
+                // which is exactly the case a tooltip exists for.
+                //
+                // A HoverHandler inside, so it coexists with the MouseArea
+                // below: hover is single-winner for a MouseArea but not for a
+                // handler, the same pairing the night light button uses.
+                Tooltip {
+                    text: tab.describe !== null ? tab.describe.name : ""
+                    active: !tab.current
+                }
+
                 MouseArea {
                     id: area
 

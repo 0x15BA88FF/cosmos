@@ -307,7 +307,17 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
 
         visible: String(root.item.badge ?? "") !== ""
-        width: Config.launcherBadgeSize
+        // Square for a single character, a pill for anything longer.
+        //
+        // It held exactly one character until the keybinds mode, whose rows
+        // put a whole combination here — "Super+Shift+Ctrl+L" is the slot's
+        // worst case. Only the width gives: the height stays fixed because
+        // the launcher's paging maths is built on rows of one height, and a
+        // badge that could grow taller than its row would quietly break it.
+        width: Math.max(
+            Config.launcherBadgeSize,
+            Math.min(badgeText.implicitWidth + Config.launcherRowGap,
+                     Config.launcherBadgeMaxWidth))
         height: Config.launcherBadgeSize
         radius: 6
         // Monochrome like the rest of the row — the accent belongs to the
@@ -315,7 +325,18 @@ Rectangle {
         color: Qt.alpha(Config.foregroundColor, root.selected ? 0.16 : 0.09)
 
         Text {
+            id: badgeText
+
             anchors.centerIn: parent
+            // Bounded by the pill it sits in, so a combination longer than
+            // the cap elides instead of painting out over the label. It
+            // should not come up — the cap is wider than anything the config
+            // can currently bind — and losing the end of a key combination is
+            // bad enough to be worth saying that out loud.
+            width: Math.min(implicitWidth, Config.launcherBadgeMaxWidth
+                - Config.launcherRowGap)
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
             text: String(root.item.badge ?? "")
             font.pixelSize: 11
             font.bold: true

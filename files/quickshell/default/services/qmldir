@@ -15,6 +15,7 @@ singleton CommandService 1.0 CommandService.qml
 singleton DictionaryService 1.0 DictionaryService.qml
 singleton DictationService 1.0 DictationService.qml
 singleton WindowsService 1.0 WindowsService.qml
+singleton BindsService 1.0 BindsService.qml
 singleton WorkspacesService 1.0 WorkspacesService.qml
 singleton NetworkService 1.0 NetworkService.qml
 singleton BluetoothService 1.0 BluetoothService.qml

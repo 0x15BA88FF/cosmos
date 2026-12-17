@@ -147,6 +147,26 @@ Singleton {
             accent: Config.tealColor,
             hint: "Change the wallpaper",
             ready: true
+        },
+        {
+            id: "keybinds",
+            name: "Keybinds",
+            // "-" because it is unshifted and it is the last punctuation key
+            // left that says anything: a row of keys is what this lists, and
+            // the alternatives are taken ("/" Actions, "." Emoji, ";"
+            // Clipboard, "," Wallpaper, "'" Theme, "]" Windows, "\\" Shell,
+            // "=" Calculator, "?" Dictionary).
+            //
+            // Worth saying out loud because this is the mode people reach for
+            // when they have forgotten a key: it is also reachable by opening
+            // the launcher and typing "key", since the base view searches mode
+            // names. A cheatsheet that can only be found by remembering its
+            // own shortcut would be a joke at the user's expense.
+            prefix: "-",
+            icon: "keyboard",
+            accent: Config.amberColor,
+            hint: "Look up a keyboard shortcut",
+            ready: true
         }
     ]
 
@@ -261,13 +281,21 @@ Singleton {
     // grid's page is six times the list's and a flat cap tuned for eight rows
     // left it a third full.
     //
-    // Emoji is the exception: 0 means "all of them". Its whole point is
-    // browsing, and a cap here was the reason the grid stopped after a few
-    // pages — the rest of Unicode was loaded and unreachable. The launcher
-    // still only creates the visible window, so the full result array is a
-    // list of objects and not a list of delegates.
+    // Emoji and keybinds are the exceptions: 0 means "all of them". Both are
+    // modes you browse rather than modes you take the top few answers from,
+    // and a cap here was the reason the emoji grid stopped after a few pages —
+    // the rest of Unicode was loaded and unreachable. The launcher still only
+    // creates the visible window, so the full result array is a list of
+    // objects and not a list of delegates.
+    //
+    // Keybinds has the same shape and a smaller number: there are eighty-odd
+    // binds and `pageSize * 3` is twenty-four, so capping it would have hidden
+    // two thirds of the cheatsheet behind a search box — in the one mode whose
+    // whole job is answering "what are my keys" for someone who does not yet
+    // know what to search for.
     readonly property int fetchLimit:
-        root.mode === "emoji" ? 0 : root.pageSize * 3
+        (root.mode === "emoji" || root.mode === "keybinds")
+            ? 0 : root.pageSize * 3
 
     // First result of the visible window. The launcher shows `pageSize`
     // results and scrolls this window over the rest instead of growing —
@@ -328,6 +356,8 @@ Singleton {
             return root.matchWallpaper(root.query);
         if (root.mode === "theme")
             return root.matchTheme(root.query);
+        if (root.mode === "keybinds")
+            return root.matchKeybinds(root.query);
 
         // A registered mode with no implementation yet. Empty, and the view
         // says why — see LauncherView's empty state.
@@ -772,6 +802,31 @@ Singleton {
             }));
     }
 
+    // The keybinds, as a cheatsheet.
+    //
+    // Grouping is carried by the order and by the sublabel rather than by
+    // header rows. Headers were the first instinct and the wrong one: every
+    // row here is selectable, and the view's paging maths — `pageSize`,
+    // `windowStart`, `ensureVisible` — assumes a flat list of uniform rows it
+    // can index into. Interleaving rows that cannot be selected would have
+    // meant teaching all four of those to skip, for a visual gain that
+    // sorting already delivers, since consecutive rows share a group and the
+    // sublabel names it.
+    //
+    // The combo rides in `badge`, which is the one slot on the row built to
+    // hold a key — the base view already uses it to teach the mode prefixes.
+    function matchKeybinds(query) {
+        return BindsService.search(query, root.fetchLimit)
+            .map(bind => ({
+                kind: "keybind",
+                id: bind.id,
+                label: bind.action,
+                sublabel: bind.group,
+                icon: BindsService.groupIcon(bind.group),
+                badge: bind.combo
+            }));
+    }
+
     // The themes, as rows carrying their own palette.
     //
     // The *current* one is marked rather than hidden or reordered: a list that
@@ -906,6 +961,8 @@ Singleton {
             CommandService.load();
         else if (id === "windows")
             WindowsService.refresh();
+        else if (id === "keybinds")
+            BindsService.refresh();
         else if (id === "clipboard")
             ClipboardService.refresh();
         else if (id === "dictionary")
@@ -1155,6 +1212,20 @@ Singleton {
             // history here: this is the expression you decided was finished,
             // not the thirty on the way to it
             HistoryService.remember("calculator", item.expression, item.value);
+            IslandService.finishLauncher();
+            return;
+
+        // A keybind row is a reference, not a button: the thing it describes
+        // is already reachable by pressing the keys it names, and running it
+        // from here would be a second way to do the same thing that works
+        // only while the launcher happens to be holding the keyboard.
+        //
+        // So Enter takes the combo with you, the way the calculator and the
+        // dictionary hand over their result. That is the one verb left that
+        // is worth anything — writing a shortcut into notes or a message is
+        // the reason to look one up and not immediately use it.
+        case "keybind":
+            ClipboardService.copy(item.badge);
             IslandService.finishLauncher();
             return;
 

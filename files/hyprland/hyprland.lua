@@ -46,18 +46,42 @@ for i = 1, 4 do
 	)
 end
 
-hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.float())
+-- Two dispatchers on one key: floating a tiled window leaves it wherever the
+-- layout had it, which is rarely where you want a window you just floated.
+-- Only the first carries the description, or the cheatsheet would list the
+-- same key twice.
+hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.float(), { description = "Window: Float and centre" })
 hl.bind(mainMod .. " + CTRL + F", hl.dsp.window.center())
-hl.bind(mainMod .. " + CTRL + C", hl.dsp.window.center())
+hl.bind(mainMod .. " + CTRL + C", hl.dsp.window.center(), { description = "Window: Centre" })
 
 -- Resize windows
-hl.bind(mainMod .. " + SHIFT + CTRL + H", hl.dsp.window.resize({ x = -10, y = 0 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + J", hl.dsp.window.resize({ x = 0, y = 10 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + K", hl.dsp.window.resize({ x = 0, y = -10 }))
-hl.bind(mainMod .. " + SHIFT + CTRL + L", hl.dsp.window.resize({ x = 10, y = 0 }))
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + H",
+	hl.dsp.window.resize({ x = -10, y = 0 }),
+	{ description = "Window: Resize narrower" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + J",
+	hl.dsp.window.resize({ x = 0, y = 10 }),
+	{ description = "Window: Resize taller" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + K",
+	hl.dsp.window.resize({ x = 0, y = -10 }),
+	{ description = "Window: Resize shorter" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + CTRL + L",
+	hl.dsp.window.resize({ x = 10, y = 0 }),
+	{ description = "Window: Resize wider" }
+)
 
 -- Fullscreen toggle
-hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
+hl.bind(
+	mainMod .. " + F",
+	hl.dsp.window.fullscreen({ action = "toggle" }),
+	{ description = "Window: Fullscreen toggle" }
+)
 
 -- The omni launcher. It lives inside the dynamic island: the island morphs
 -- into it and back, so there is no launcher window any more and nothing here
@@ -66,8 +90,14 @@ hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 -- One bind per mode, on the same key as the mode's prefix inside the launcher:
 -- Super+Space for Apps, Super+/ for Actions, Super+= for Calculator,
 -- Super+? for Dictionary, Super+. for Emoji, Super+\ for Shell,
--- Super+] for Windows, Super+; for Clipboard, Super+' for Theme and
--- Super+, for Wallpaper.
+-- Super+] for Windows, Super+; for Clipboard, Super+' for Theme,
+-- Super+, for Wallpaper and Super+- for Keybinds.
+--
+-- Keybinds is the one that lists all of these, and everything else bound in
+-- this file. It reads `hyprctl binds -j` rather than this file, so a bind
+-- appears there by having a `description` and for no other reason — which is
+-- why every bind below has one, including the ones whose job looks obvious
+-- from the key.
 --
 -- **This list is every mode LauncherService declares, and it has to stay
 -- that way.** Theme was the one that was missing: it had a prefix like the
@@ -94,6 +124,7 @@ local launcherModes = {
 	{ id = "clipboard", key = "semicolon", label = "Clipboard" },
 	{ id = "theme", key = "apostrophe", label = "Theme" },
 	{ id = "wallpaper", key = "comma", label = "Wallpaper" },
+	{ id = "keybinds", key = "minus", label = "Keybinds" },
 }
 
 for _, mode in ipairs(launcherModes) do
@@ -165,38 +196,42 @@ hl.bind(
 	{ description = "Window: Move to scratch pad" }
 )
 
+-- The keys with a picture on them. They carry descriptions like everything
+-- else: the cheatsheet is the one place the full set is written down, and a
+-- laptop's function row is exactly where "wait, is there a key for that"
+-- happens — the mic mute is the one nobody finds by looking at the keyboard.
 hl.bind(
 	"XF86MonBrightnessUp",
 	hl.dsp.exec_cmd("brightnessctl s 5%+ && quickshell ipc call osd brightness"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Brightness up" }
 )
 hl.bind(
 	"XF86MonBrightnessDown",
 	hl.dsp.exec_cmd("brightnessctl s 5%- && quickshell ipc call osd brightness"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Brightness down" }
 )
 
 hl.bind(
 	"XF86AudioRaiseVolume",
 	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ -l 1.5 && quickshell ipc call osd volume"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Volume up" }
 )
 hl.bind(
 	"XF86AudioLowerVolume",
 	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && quickshell ipc call osd volume"),
-	{ locked = true, repeating = true }
+	{ locked = true, repeating = true, description = "Setting: Volume down" }
 )
 
 hl.bind(
 	"XF86AudioMute",
 	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && quickshell ipc call osd volume"),
-	{ locked = true }
+	{ locked = true, description = "Setting: Mute output" }
 )
 
 hl.bind(
 	"XF86AudioMicMute",
 	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle && quickshell ipc call osd mic"),
-	{ locked = true }
+	{ locked = true, description = "Setting: Mute microphone" }
 )
 
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal), { description = "App: Terminal" })
@@ -412,12 +447,21 @@ hl.config({
 		gaps_out = 8,
 		gaps_workspaces = 50,
 
-		border_size = 1,
-
-		col = {
-			active_border = "rgba(0DB7D455)",
-			inactive_border = "rgba(31313600)",
-		},
+		-- No border at all. A drawn outline is the most 2D thing a window can
+		-- have — it is the convention for "diagram of a window" — and once
+		-- the shadow is doing the work of saying where the pane is, the line
+		-- only flattens it back out. The edge now comes from the glass: the
+		-- blur stops, and that is the edge.
+		--
+		-- Size rather than colour, so there is no 1px strip of nothing in the
+		-- layout. The `col` block is gone with it; `active_border` is dead
+		-- config at size 0, and leaving it would read as a cue that is simply
+		-- not firing.
+		--
+		-- `resize_on_border` below still works: it grabs through
+		-- `extend_border_grab_area`, which is 15px and independent of whether
+		-- a border is drawn.
+		border_size = 0,
 		resize_on_border = true,
 
 		no_focus_fallback = true,
@@ -435,9 +479,45 @@ hl.config({
 		rounding_power = 2.5,
 		rounding = 18,
 
+		-- Glass, and the loud half of "which window has focus".
+		--
+		-- The borders above say the same thing, but a one-pixel line at the
+		-- edge of the screen is something you have to go looking for, and a
+		-- window that is visibly further back than the one beside it is not.
+		-- That was the complaint: the border alone was carrying a cue that
+		-- needs to be readable from the middle of the screen.
+		--
+		-- The ten points *between* these two is the cue, not either number
+		-- on its own. 0.94 is close enough to opaque that the focused window
+		-- stays comfortable to read — text at 0.8 over a busy wallpaper is
+		-- genuinely harder to read, frosted or not — and the drop to 0.84 is
+		-- enough to see across a tiled split without hunting for a border.
+		--
+		-- Fullscreen opts out completely. A fullscreen window has nothing
+		-- behind it but the wallpaper, so transparency there buys no depth
+		-- and costs a blur pass over the entire screen; video and games are
+		-- also exactly the content that must not be tinted by the desktop.
+		active_opacity = 0.94,
+		inactive_opacity = 0.78,
+		fullscreen_opacity = 1.0,
+
 		blur = {
 			enabled = true,
-			xray = true,
+			-- Windows blur what is actually behind them now, which is the
+			-- difference between glass and a frosted sticker.
+			--
+			-- `xray = true` makes the blur sample the wallpaper only and
+			-- ignore every window underneath. That costs nothing while no
+			-- window is blurred — and until the `no_blur` rule below went
+			-- away, none was — but with the windows themselves translucent
+			-- it makes a dialog floating over its parent show blurred
+			-- *wallpaper*, so the glass is lying about what is behind it.
+			--
+			-- This does not touch the shell: every layer carries its own
+			-- `xray = true` from the `namespace = ".*"` layer rule further
+			-- down, which is what keeps the bar and island sampling the
+			-- wallpaper rather than the window that happens to be under them.
+			xray = false,
 			special = false,
 			new_optimizations = true,
 			size = 10,
@@ -447,21 +527,83 @@ hl.config({
 			contrast = 0.89,
 			vibrancy = 0.5,
 			vibrancy_darkness = 0.5,
-			popups = false,
+			-- A window's menus and tooltips are rendered at the window's own
+			-- alpha, so the moment the windows went translucent these became
+			-- see-through too. Blurring them is what keeps a context menu
+			-- from being a pane of plain glass with text floating on it.
+			popups = true,
 			popups_ignorealpha = 0.6,
 			input_methods = true,
 			input_methods_ignorealpha = 0.8,
+			-- Load-bearing for the frosted look, and the default — named
+			-- because it is easy to reach for when glass looks washed out.
+			-- With this off, the blurred backdrop is itself faded by the
+			-- window's alpha, so a 0.94 window gets 6% of a blur and 94% of
+			-- a sharp background showing through. On, the backdrop is fully
+			-- blurred and the window's alpha only decides how much of it you
+			-- see.
+			ignore_opacity = true,
 		},
+		-- Depth, and the whole focus cue now that the glow and the borders
+		-- are gone. A window is lit from above and casts onto the desktop:
+		-- the focused one sits higher, so its shadow is darker and further
+		-- down, and an unfocused one settles back toward the surface.
+		--
+		-- That is the same information the glow was carrying, said the way a
+		-- physical object says it. It needs real numbers to read as depth
+		-- though — range 20 at alpha 0x20 is a 12% wash that the eye files
+		-- as "slightly dirty edge" rather than "this is above that".
 		shadow = {
 			enabled = true,
-			range = 20,
-			offset = { 0, 2 },
-			render_power = 4,
-			color = "rgba(00000020)",
+			range = 40,
+			offset = { 0, 8 },
+			render_power = 3,
+			color = "rgba(00000073)",
+			color_inactive = "rgba(00000033)",
+		},
+		-- The focus halo: the accent bleeding into the gap around whichever
+		-- window is focused. It renders like a shadow, so the tiled windows
+		-- that gave up their shadow further down still get this — `no_glow`
+		-- and `no_shadow` are separate rules.
+		--
+		-- `range` is slightly over the 8px a tiled split leaves between two
+		-- windows (gaps_in = 4 each side), so the halo fills the gap and is
+		-- then clipped by the neighbour rather than fading out in open air.
+		-- Floating windows, which have room, get the full soft falloff.
+		--
+		-- `color_inactive` is fully transparent on purpose: the point is that
+		-- exactly one window on the screen is glowing. An unfocused glow,
+		-- however faint, would make this another thing to compare rather
+		-- than something you see without looking.
+		-- Off. It worked — you could not miss which window had focus — but a
+		-- cyan halo on the focused pane is a light source that is not in the
+		-- scene, and it reads as flashy next to glass that is otherwise
+		-- behaving like a physical material. The shadow above says the same
+		-- thing with the light that is already there.
+		--
+		-- Left configured rather than deleted: `enabled = true` is the whole
+		-- way back, and it is the right tool if a cue ever has to carry
+		-- across a busy screen rather than look calm.
+		glow = {
+			enabled = false,
+			range = 12,
+			render_power = 3,
+			color = "rgba(0DB7D480)",
+			color_inactive = "rgba(00000000)",
 		},
 		-- Dim
+		--
+		-- 0.05 was inside the noise floor — it dimmed nothing you could see,
+		-- which is part of why the borders were doing all the work alone.
+		--
+		-- 0.22 is deliberately past the point where it only reads as shade.
+		-- With no border and no glow there are three cues left and all of
+		-- them are depth: the unfocused pane is further back, so it is
+		-- dimmer, thinner, and casting less. Each one is quiet on its own,
+		-- which is the point — they are meant to add up to a position in
+		-- space rather than any one of them announcing itself.
 		dim_inactive = true,
-		dim_strength = 0.05,
+		dim_strength = 0.22,
 		dim_special = 0.2,
 	},
 	animations = {
@@ -550,6 +692,23 @@ hl.animation({
 	leaf = "border",
 	enabled = true,
 	speed = 10,
+	bezier = "emphasizedDecel",
+})
+-- The other two halves of the focus cue, on the same curve as the border so
+-- the halo, the dim and the border all arrive together and focus moves as one
+-- gesture instead of three. A touch slower than the border: the glow is a
+-- soft thing and reads better easing in than snapping on, and `fadeDim`
+-- crossing a tiled split at border speed is a visible flash.
+hl.animation({
+	leaf = "fadeGlow",
+	enabled = true,
+	speed = 7,
+	bezier = "emphasizedDecel",
+})
+hl.animation({
+	leaf = "fadeDim",
+	enabled = true,
+	speed = 7,
 	bezier = "emphasizedDecel",
 })
 
@@ -669,8 +828,20 @@ hl.config({
 -- Disable blur for xwayland context menus
 hl.window_rule({ match = { class = "^()$", title = "^()$" }, no_blur = true })
 
--- Disable blur for every window
-hl.window_rule({ match = { class = ".*" }, no_blur = true })
+-- There used to be a `no_blur` for `class = ".*"` here, which is to say for
+-- every window there is. It was harmless while the windows were all opaque —
+-- Hyprland only blurs behind the translucent parts of a window, so with no
+-- opacity set there was nothing for it to disable. Now that the decoration
+-- block makes every window slightly see-through it was the one line standing
+-- between that and glass, and it won: transparency with no blur behind it is
+-- just a window you can see your wallpaper through.
+--
+-- Worth knowing what it now costs, because it is the one setting here that
+-- is not free: blur runs at size 10 / 3 passes, and every translucent window
+-- is another region of the screen being blurred per frame. `new_optimizations`
+-- caches the static background, so the usual case is cheap, but if this ever
+-- shows up as heat or dropped frames, `passes` is the dial — 2 looks nearly
+-- identical and costs a third less.
 
 -- Floating
 hl.window_rule({ match = { title = "^(Open File)(.*)$" }, center = true })
@@ -774,8 +945,56 @@ hl.window_rule({ match = { title = ".*\\.exe" }, immediate = true })
 hl.window_rule({ match = { title = ".*minecraft.*" }, immediate = true })
 hl.window_rule({ match = { class = "^(steam_app).*" }, immediate = true })
 
--- No shadow for tiled windows
-hl.window_rule({ match = { float = 0 }, no_shadow = true })
+-- --- Glass opt-outs ---
+--
+-- The same three matches as the tearing rules above, for the same reason:
+-- these are windows whose content *is* the picture. Glass is a desktop
+-- affordance — it says "there is a desktop behind this" — and a game does
+-- not want the desktop showing through it, tinted by it, or dimmed because
+-- focus briefly went somewhere else. The blur it would ask for every frame
+-- is the exact thing `immediate` exists to avoid.
+--
+-- `fullscreen_opacity = 1.0` already covers these whenever they are actually
+-- fullscreen. This is for the windowed and borderless cases, which is how
+-- most of them run under a tiling compositor.
+for _, match in ipairs({ { title = ".*\\.exe" }, { title = ".*minecraft.*" }, { class = "^(steam_app).*" } }) do
+	hl.window_rule({ match = match, opacity = 1.0 })
+	hl.window_rule({ match = match, no_blur = true })
+	hl.window_rule({ match = match, no_dim = true })
+end
+
+-- Pinned windows, for a reason the glass rules otherwise get backwards.
+--
+-- Pinning says "keep this one visible while I work on something else", so a
+-- pinned window is unfocused nearly all of the time it exists — which is
+-- precisely the state the decoration block makes recede. A picture-in-picture
+-- video is the case to think about: it was pinned in order to be watched, and
+-- it was being faded to 0.78 and dimmed 22% for the crime of not holding the
+-- keyboard. The depth cue is right for a pane you will come back to and wrong
+-- for one whose whole job is to stay readable in the corner.
+--
+-- Fully opaque rather than opaque-when-unfocused. A single `opacity` covers
+-- both states, and the alternative — translucent while focused, solid when not
+-- — would be the only window on screen getting *less* clear as you look at it.
+--
+-- `no_dim` is here for the same reason it is in the games list above and not
+-- because pinning implies it: dim and opacity are two halves of one effect,
+-- and taking only the transparency away would leave a pinned video visibly
+-- greyed the moment focus moved, which is the complaint this is answering.
+hl.window_rule({ match = { pin = 1 }, opacity = 1.0 })
+hl.window_rule({ match = { pin = 1 }, no_dim = true })
+
+-- Tiled windows used to have `no_shadow` here, which is to say the common
+-- case had no shadow: nothing under the pane, no contact with the wallpaper,
+-- and so nothing saying the window sits *above* the desktop rather than
+-- being painted onto it. That is what made them read as flat rectangles, and
+-- it is why the glow had to be so loud — it was substituting light for depth.
+--
+-- Worth knowing if this ever comes back: a shadow is a decoration object,
+-- attached when the window is mapped. Flipping the rule at runtime does
+-- nothing to windows that are already open, and a later `no_shadow = false`
+-- rule does not override an earlier `true` — the only way to not have it is
+-- to not write it.
 
 -- ######## Workspace rules ########
 hl.workspace_rule({ workspace = "special:special", gaps_out = 30 })

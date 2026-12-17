@@ -219,6 +219,11 @@ Singleton {
   readonly property int launcherRowGap: 10
   readonly property int launcherIconSize: 24
   readonly property int launcherBadgeSize: 20
+  // How wide the badge may grow when it holds more than one character, which
+  // is the keybinds mode's key combinations. Half the row: past that the
+  // action's own name starts eliding, and a cheatsheet that shows the key but
+  // not what it does has it backwards.
+  readonly property int launcherBadgeMaxWidth: 170
   // Gap between the input row and the result list
   readonly property int launcherListGap: 6
 
