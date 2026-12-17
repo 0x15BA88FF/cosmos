@@ -39,21 +39,21 @@ PanelWindow {
     readonly property real activeSlotHeight: Math.max(
         defaultSlot.targetHeight, statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
-        speechSlot.targetHeight, clockSlot.targetHeight,
+        clockSlot.targetHeight,
         launcherSlot.targetHeight, menuSlot.targetHeight,
         controlSlot.targetHeight, agentSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
         defaultSlot.targetWidth, statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
-        speechSlot.targetWidth, clockSlot.targetWidth,
+        clockSlot.targetWidth,
         launcherSlot.targetWidth, menuSlot.targetWidth,
         controlSlot.targetWidth, agentSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
         defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
-        speechSlot.targetHorizontalPadding, clockSlot.targetHorizontalPadding,
+        clockSlot.targetHorizontalPadding,
         launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
         controlSlot.targetHorizontalPadding, agentSlot.targetHorizontalPadding)
 
@@ -563,7 +563,6 @@ PanelWindow {
         case "status": return statusView;
         case "workspaces": return workspacesView;
         case "applications": return applicationsView;
-        case "speech": return speechView;
         // The clock panel: the ring walks the current view's own controls and
         // the column of dots beside them
         case "clock": return clockView;
@@ -1915,11 +1914,10 @@ PanelWindow {
             exclusiveFocus: island.wantsExclusiveFocus,
             wantsKeyboard: island.wantsKeyboard,
             hovered: IslandService.hovered,
-            // The three things that hold the island open against its idle
+            // The two things that hold the island open against its idle
             // countdown. Worth reporting: "why did this close on its own?" is
             // otherwise unanswerable without adding a probe each time.
             forceVisible: IslandService.forceVisible,
-            heldOpen: IslandService.heldOpen,
             peekOpened: IslandService.peekOpened,
             pillOpen: island.pillOpen,
             window: {
@@ -2045,7 +2043,7 @@ PanelWindow {
                 default: defaultSlot.distance, status: statusSlot.distance,
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
-                speech: speechSlot.distance, clock: clockSlot.distance,
+                clock: clockSlot.distance,
                 launcher: launcherSlot.distance, menu: menuSlot.distance,
                 control: controlSlot.distance, agent: agentSlot.distance
             },
@@ -2053,7 +2051,7 @@ PanelWindow {
                 default: defaultSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
-                speech: speechSlot.shown, clock: clockSlot.shown,
+                clock: clockSlot.shown,
                 launcher: launcherSlot.shown, menu: menuSlot.shown,
                 control: controlSlot.shown, agent: agentSlot.shown
             },
@@ -2626,8 +2624,7 @@ PanelWindow {
             || IslandService.controlOpen
             || IslandService.clockOpen
             || IslandService.agentOpen
-            || (IslandService.peeked === ""
-                && (IslandService.statusOpen || IslandService.heldOpen))
+            || (IslandService.peeked === "" && IslandService.statusOpen)
 
         // Signed conveyor distance, in cycle steps, for slots that are
         // actually riding the conveyor: 0 for the active view, up to
@@ -3071,19 +3068,6 @@ PanelWindow {
 
                 ApplicationsView {
                     id: applicationsView
-                    anchors.centerIn: parent
-                }
-            }
-
-            // Speech-to-text view: shown while IslandService holds the island
-            // open for a session
-            ViewSlot {
-                id: speechSlot
-                viewName: "speech"
-                implicitWidth: speechView.implicitWidth
-
-                SpeechView {
-                    id: speechView
                     anchors.centerIn: parent
                 }
             }
