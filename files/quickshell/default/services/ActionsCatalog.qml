@@ -372,12 +372,21 @@ Singleton {
                 ready: ToolsService.has("tesseract")
                     && ToolsService.has("grim") && ToolsService.has("slurp")
 
-                onTriggered: CommandService.run(
-                    'f="$(mktemp --suffix=.png)"'
-                    + ' && trap \'rm -f "$f"\' EXIT'
-                    + ' && grim -g "$(slurp)" "$f"'
-                    + ' && tesseract "$f" - --dpi 96 --psm 6 2>/dev/null'
-                    + ' | wl-copy')
+                // Through RecorderService rather than CommandService, which
+                // detaches and so could never say whether any of this worked:
+                // the product is the clipboard, and a cancelled slurp used to
+                // be indistinguishable from a paragraph that would not read.
+                // The region is taken on its own line for the same reason the
+                // screenshot takes it that way — it is the only place slurp's
+                // exit status still exists.
+                onTriggered: RecorderService.runClip("ocr",
+                    'f="$(mktemp --suffix=.png)"\n'
+                    + 'trap \'rm -f "$f"\' EXIT\n'
+                    + 'g="$(slurp)" || exit ' + RecorderService.cancelCode + '\n'
+                    + 'grim -g "$g" "$f" || exit 1\n'
+                    + 'text="$(tesseract "$f" - --dpi 96 --psm 6 2>/dev/null)"\n'
+                    + '[ -n "$text" ] || exit 1\n'
+                    + 'printf %s "$text" | wl-copy')
             }
 
             IslandAction {
@@ -390,8 +399,11 @@ Singleton {
                 ready: ToolsService.has("hyprpicker")
 
                 // -a puts the value straight on the clipboard, which is the
-                // only reason to pick a colour off the screen.
-                onTriggered: CommandService.run("hyprpicker -a")
+                // only reason to pick a colour off the screen. hyprpicker
+                // exits non-zero when it is dismissed without a pick, which is
+                // a cancel rather than a failure.
+                onTriggered: RecorderService.runClip("picker",
+                    'hyprpicker -a || exit ' + RecorderService.cancelCode)
             }
         }
 
@@ -806,11 +818,20 @@ Singleton {
                     return "Tailscale: daemon not running";
                 if (TailscaleService.needsLogin)
                     return "Tailscale: not logged in";
+
+                // Two different operator problems, and they are fixed
+                // differently: nobody is the operator (set one), or somebody
+                // else is (this user will never be able to toggle it).
                 if (TailscaleService.denied)
-                    return "Tailscale: not permitted (operator not set)";
+                    return TailscaleService.operatorUser === ""
+                        ? "Tailscale: not permitted (no operator set)"
+                        : "Tailscale: not permitted (operator is "
+                            + TailscaleService.operatorUser + ")";
 
                 if (!TailscaleService.connected)
-                    return "Tailscale: disconnected";
+                    return TailscaleService.lastError !== ""
+                        ? "Tailscale: " + TailscaleService.lastError
+                        : "Tailscale: disconnected";
 
                 const where = TailscaleService.exitNode !== ""
                     ? " via " + TailscaleService.exitNode : "";

@@ -1,9 +1,3 @@
-// The dot Repeater's delegate reads `root` from this file. Bound makes that
-// capture explicit and checked at compile time rather than resolved through the
-// creation context at runtime, which is the mechanism behind the standing
-// delegate warnings elsewhere (DI-021). It declares its `index` required.
-pragma ComponentBehavior: Bound
-
 import QtQuick
 
 import "../../common"
@@ -12,21 +6,43 @@ import "../../../services"
 
 // The clock panel: what the island morphs into when its clock is clicked.
 //
-// Five views, one at a time — calendar, pomodoro, timer, world clocks, alarms —
-// with a slim column of dots on the trailing edge saying which. An overlay view
-// like the launcher, an icon's menu and the control centre: out of the scroll
-// cycle, entered deliberately, left through the island's back gesture.
+// Eight views, one at a time — calendar, weather, pomodoro, timer, world
+// clocks, alarms, tasks, notes — under a bar carrying the tab rail and the
+// current page's actions. An overlay view like the launcher, an icon's menu and
+// the control centre: out of the scroll cycle, entered deliberately, left
+// through the island's back gesture.
 //
 // **Every view is exactly the same height** (`Config.clockPageHeight`), and that
 // is the panel's one hard rule. The pill morphs once on the way in and once on
-// the way out; a scroll between views must never resize the island, so a view
-// that wants more room than it has scrolls or elides inside itself (the alarms
-// list does exactly that) rather than growing the panel.
+// the way out; changing views must never resize the island, so a view that
+// wants more room than it has scrolls or elides inside itself (the alarms list
+// and the notes grid do exactly that) rather than growing the panel.
 //
-// This file is the pager and nothing else. Each view is its own component and
-// owns its own layout; what is *running* in them belongs to their services,
-// because the panel is a view and a view can be unloaded (DI-016) — a pomodoro
-// must not stop because the island hid.
+// This file is the pager and the furniture. Each view is its own component and
+// owns its own layout; the bar's two halves are ClockTabs and ClockBarActions.
+// What is *running* in a view belongs to its services, because the panel is a
+// view and a view can be unloaded (DI-016) — a pomodoro must not stop because
+// the island hid.
+//
+// ---- why the dots became a rail -------------------------------------------
+//
+// There used to be a column of five-pixel dots on the trailing edge and nothing
+// else: no bar, every page carrying its own header and its own controls, and
+// Up/Down moving the pager.
+//
+// The dots were not the problem. **Up/Down was.** Paging on the arrow keys left
+// nothing to walk a page's controls with, so the keyboard could reach the
+// alarms page and then not a single alarm on it — and the same was true of the
+// calendar's days, the timer's presets and the task list's rows. The control
+// centre had already solved this one level over: tabs you can aim at, arrows
+// that mean a direction on the surface. This is that, mirrored onto a panel
+// whose pager runs vertically.
+//
+// Two things came with the rail that were not the point and are worth naming.
+// Each page got its control row's worth of space back, because the actions
+// moved up into the bar (the pomodoro and the timer are visibly roomier for
+// it). And the primary action of every page now sits in the same place, which
+// is a thing eight pages need and five could get away with not having.
 Item {
     id: root
 
@@ -38,26 +54,48 @@ Item {
     readonly property int pageCount: ClockPanelService.pageCount
 
     implicitWidth: Config.clockWidth
-    implicitHeight: Config.clockPageHeight
+    implicitHeight: Config.clockPanelHeight
 
     width: root.implicitWidth
     height: root.implicitHeight
 
     // What the keyboard ring will find in here, as one value that changes
-    // whenever the set does: the page's own controls, plus the dots.
+    // whenever the set does: the bar's tabs and actions, plus the page's own
+    // controls.
     //
     // The pages are all in the scene at once (see the conveyor below), so the
-    // *page* does not change what the ring can reach — `collectKeyboardItems`
-    // walks on `visible`, and only the current page is visible. Paging is in
-    // here anyway, because that visibility is what the walk reads and it
-    // changes with the page rather than with anything being created.
-    readonly property var ringContents: [root.page, ClockPanelService.pageName]
+    // *page* does not change what the ring can reach by being created —
+    // `collectKeyboardItems` walks on `visible`, and only the current page is
+    // visible. Paging is in here because that visibility is what the walk
+    // reads, and the action cluster swaps on the same signal.
+    //
+    // Several other things change what is reachable *without* changing the
+    // page, and all of them are in here. The four two-mode pages — the alarms
+    // form, the notes editor, the world page's zone picker, the task field —
+    // swap a page's contents in place. A task list with something done, and a
+    // calendar looking at another month, each add a button to the bar. And the
+    // lists' own lengths, the zone search's results among them: a note added
+    // while you are looking at the grid is a new target, and the ring is walked
+    // on this signal and no other.
+    //
+    // That last one was measured rather than reasoned about: a note written
+    // through the IPC appeared in the grid and was *not* in the ring until the
+    // page was changed and changed back. The counts are what fixed it.
+    readonly property var ringContents: [
+        root.page, ClockPanelService.pageName,
+        ClockPanelService.alarmFormOpen, ClockPanelService.noteOpen,
+        ClockPanelService.worldFormOpen, ClockPanelService.taskFormOpen,
+        TasksService.doneCount > 0, ClockPanelService.monthOffset !== 0,
+        TasksService.count, AlarmService.count, NotesService.count,
+        WorldClockService.cities.length, worldPage.matches.length
+    ]
 
     // Whether a text field inside the panel holds the keyboard. Forwarded to
     // the island, which counts it as the island itself holding the keyboard —
     // see IslandModule.keyboardActive for why that matters more than it looks.
     readonly property bool inputFocused:
         tasksPage.inputFocused || alarmsPage.inputFocused
+        || notesPage.inputFocused || worldPage.inputFocused
 
     // Arrow keys mean directions on screen in here, not steps through the
     // order the controls happen to be written in — the calendar is a 7-column
@@ -65,23 +103,68 @@ Item {
     // See IslandModule.moveSpatial.
     readonly property bool keyboardSpatial: true
 
+    // ---- the bar ---------------------------------------------------------
+    //
+    // The tab rail on the left, the page's actions on the right, nothing in
+    // between. No title, on the panel or on the pages: this surface is reached
+    // by clicking the island and there is only one of it, the lit tab says
+    // which page you are on, and three of the pages carried a heading that
+    // repeated what was directly under it ("3 notes" above three notes). The
+    // two that kept a first line keep it because it says something the content
+    // cannot — the calendar's month, and the weather's place and the age of
+    // its reading.
+    Item {
+        id: bar
+
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+
+        height: Config.clockBarHeight
+
+        ClockTabs {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        ClockBarActions {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+
+            alarmsPage: alarmsPage
+            tasksPage: tasksPage
+            notesPage: notesPage
+            worldPage: worldPage
+        }
+    }
+
     // ---- the conveyor ----------------------------------------------------
     //
-    // All five views stacked vertically and slid as one strip, which is the
+    // All eight views stacked vertically and slid as one strip, which is the
     // same mechanism the island's own view cycle uses one level up — and for
     // the same reason: the outgoing view leaves through one edge while the
-    // incoming one arrives through the other, so a scroll reads as movement
+    // incoming one arrives through the other, so a change reads as movement
     // along a line rather than as a cross-fade between unrelated things.
     //
-    // Clipped to the panel, and every page is the panel's own height, so the
+    // **Vertically, under a horizontal rail** — which is the one place this
+    // panel and the control centre disagree. That panel matches its slide to
+    // its rail's axis, on the rule that an indicator laid out along one axis
+    // cannot describe motion along the other. A rail of eight glyphs is not
+    // laid out along an axis in that sense: it names the page rather than
+    // reporting a position, so it has nothing to contradict. What is left to
+    // match is the gesture, and the gesture that still pages this panel is the
+    // wheel — which is vertical.
+    //
+    // Clipped to the panel, and every page is the panel's page height, so the
     // strip's position is the only thing that changes.
     Item {
         id: pager
 
-        anchors.top: parent.top
+        anchors.top: bar.bottom
+        anchors.topMargin: Config.clockBarGap
         anchors.left: parent.left
+        anchors.right: parent.right
 
-        width: Config.clockPageWidth
         height: Config.clockPageHeight
         clip: true
 
@@ -107,18 +190,18 @@ Item {
             // Placed by arithmetic in a plain Item, *not* stacked by a Column.
             //
             // A positioner skips children that are not visible — so hiding the
-            // four pages that are off-screen made the Column stack the one that
-            // was left at y 0, the strip's offset then pushed it out of the
-            // clip, and the panel drew nothing at all from page two onward.
-            // Measured through `islandDebug ring`, which reported the timer
-            // page's controls at y −444. The emoji grid hit the same thing from
-            // the other direction (see the refactor log): a fixed layout has
-            // nothing to negotiate and cannot decline to run.
+            // pages that are off-screen made the Column stack the one that was
+            // left at y 0, the strip's offset then pushed it out of the clip,
+            // and the panel drew nothing at all from page two onward. Measured
+            // through `islandDebug ring`, which reported the timer page's
+            // controls at y −444. The emoji grid hit the same thing from the
+            // other direction (see the refactor log): a fixed layout has nothing
+            // to negotiate and cannot decline to run.
             //
             // Each page is `visible` only when it is the one showing — not
             // merely clipped. That is what keeps the keyboard ring on the view
             // the user is looking at (the walk reads `visible`, DI-008) and
-            // keeps four pages' worth of bindings idle while one is on screen.
+            // keeps seven pages' worth of bindings idle while one is on screen.
             ClockCalendar {
                 y: 0
                 width: strip.width
@@ -126,31 +209,29 @@ Item {
                 visible: root.pageShown(0)
             }
 
-            ClockPomodoro {
+            ClockWeather {
                 y: Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(1)
             }
 
-            ClockTimer {
+            ClockPomodoro {
                 y: 2 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(2)
             }
 
-            ClockWorld {
-                id: worldPage
-
+            ClockTimer {
                 y: 3 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(3)
             }
 
-            ClockAlarms {
-                id: alarmsPage
+            ClockWorld {
+                id: worldPage
 
                 y: 4 * Config.clockPageHeight
                 width: strip.width
@@ -158,13 +239,31 @@ Item {
                 visible: root.pageShown(4)
             }
 
-            ClockTasks {
-                id: tasksPage
+            ClockAlarms {
+                id: alarmsPage
 
                 y: 5 * Config.clockPageHeight
                 width: strip.width
                 height: Config.clockPageHeight
                 visible: root.pageShown(5)
+            }
+
+            ClockTasks {
+                id: tasksPage
+
+                y: 6 * Config.clockPageHeight
+                width: strip.width
+                height: Config.clockPageHeight
+                visible: root.pageShown(6)
+            }
+
+            ClockNotes {
+                id: notesPage
+
+                y: 7 * Config.clockPageHeight
+                width: strip.width
+                height: Config.clockPageHeight
+                visible: root.pageShown(7)
             }
         }
     }
@@ -173,7 +272,7 @@ Item {
     // strip is mid-slide.
     //
     // All of them rather than the two the slide is actually between, because
-    // the alternative reads `strip.y` — which changes every frame, so five
+    // the alternative reads `strip.y` — which changes every frame, so eight
     // `visible` bindings would re-evaluate per frame for the length of the
     // slide. The pager clips, so a page that is shown but off the strip's
     // window draws nothing. Same trade the control centre's grid makes while
@@ -186,17 +285,22 @@ Item {
 
     // ---- the wheel -------------------------------------------------------
     //
-    // One view per gesture, anywhere on the panel.
+    // **The wheel scrolls, and nothing else.** It used to page the panel, and
+    // removing that is the second half of what the tab rail is for: paging on a
+    // gesture made every list in here a trap, because a list that fit its page
+    // handed the gesture back and the panel turned under the cursor instead.
+    // Worse, the catcher was scoped to the pager, so a wheel over the bar or
+    // the panel's own padding — a quarter of the surface — paged it with no
+    // list involved at all. There are eight tabs you can aim at a pixel above
+    // that; a gesture that moves between pages by accident is not worth having.
     //
-    // `WheelStepper` at the page-sized threshold is what makes that true on a
-    // touchpad: a swipe is dozens of small pixel deltas, and acting per event
-    // would run the whole pager in one flick (see Config.scrollPageStepPixels).
-    // A wheel notch is one unit by definition, so a mouse moves one view per
-    // notch.
+    // So this fills the whole view and **consumes every wheel event**, whether
+    // or not there was anything to scroll. That is deliberate: the island's own
+    // handler sits below the pill and reads anything it is left as a view
+    // cycle (DI-036). Cycling is inert while a surface owns the pill
+    // (IslandService.cycle returns on morphOpen), so what it would actually do
+    // is nothing — but "nothing, by luck, one level down" is not a contract.
     //
-    // It also has to *consume* the wheel: the island's own handler sits below
-    // the pill and reads anything it is left as a view cycle, which would
-    // scroll the island's views out from under the panel (DI-036).
     // `Qt.NoButton` keeps this to the wheel, so the controls above it still
     // get their clicks.
     MouseArea {
@@ -211,122 +315,60 @@ Item {
         // `visible` (DI-008).
         property bool keyboardSkip: true
 
-        onWheel: wheel => {
-            // A page with a list of its own takes the wheel while that list has
-            // somewhere to go, and hands it back at either end. Asked *before*
-            // the stepper, so a gesture spent scrolling a list is not also
-            // accumulated into a page turn.
-            if (root.listScroll !== null && root.listScroll.takeWheel(wheel))
-                return;
-
-            stepper.take(wheel);
-        }
-
-        WheelStepper {
-            id: stepper
-
-            stepPixels: Config.scrollPageStepPixels
-
-            onStepped: direction => {
-                IslandService.interact();
-                ClockPanelService.cyclePage(direction);
-            }
-        }
+        onWheel: wheel => root.scrollList(wheel)
     }
 
-    // Whichever page on screen has a list of its own, or null. The page
-    // publishes a `takeWheel(wheel)` and the handler above asks it first — so
-    // the pager knows nothing about lists, and a page with one does not have to
-    // reimplement paging to keep its own scrolling.
-    readonly property var listScroll: {
+    // Whichever Flickable the page on screen wants the wheel to move, or null.
+    //
+    // The page publishes it and the arithmetic lives here, which is the way
+    // round that was wrong before: four pages each carried an identical
+    // twenty-line `takeWheel` that differed only in which mode disabled it, so
+    // a fix to the scrolling was four edits and a drift waiting to happen.
+    readonly property var listFlick: {
         if (ClockPanelService.pageName === "tasks")
-            return tasksPage;
+            return tasksPage.listFlick;
         if (ClockPanelService.pageName === "world")
-            return worldPage;
+            return worldPage.listFlick;
         if (ClockPanelService.pageName === "alarms")
-            return alarmsPage;
+            return alarmsPage.listFlick;
+        if (ClockPanelService.pageName === "notes")
+            return notesPage.listFlick;
         return null;
     }
 
-    // ---- the dots --------------------------------------------------------
+    // Move that Flickable by the gesture, directly.
     //
-    // A column on the trailing edge: one per view, the current one drawn as a
-    // capsule rather than a larger circle — a dot that grows moves its
-    // neighbours, and one that lengthens does not.
+    // `contentY` and not `flick()`, which is what this used to call and is why
+    // a touchpad could not scroll these lists at all. `flick()` imparts a
+    // *velocity*: a touchpad reports a few pixels per event, so `dy * 12` was
+    // ~180px/s against a 4000px/s² deceleration — four pixels of travel per
+    // event, which reads as a list that is stuck. Setting the position is 1:1
+    // with the finger and exact at both ends.
     //
-    // Clickable, unlike the control centre's page dots: five views is a set you
-    // aim at, where that grid's dots are a position readout for a scroll. The
-    // hit target is `clockDotHitSize` square around a 5px dot, because the dot
-    // is what you see and not what you have to hit.
-    Column {
-        id: dots
+    // A wheel notch has no pixelDelta and reports 120 of angle, which would be
+    // a 120px jump; halved, a notch is 60px — about two rows, which is what a
+    // notch means everywhere else.
+    function scrollList(wheel): bool {
+        const list = root.listFlick;
+        if (!list || list.contentHeight <= list.height)
+            return false;
 
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
+        const dy = wheel.pixelDelta.y !== 0
+            ? wheel.pixelDelta.y : wheel.angleDelta.y / 2;
 
-        spacing: Config.clockDotSpacing
+        if (dy === 0)
+            return false;
 
-        Repeater {
-            model: root.pageCount
+        const limit = list.contentHeight - list.height;
+        const next = Math.max(0, Math.min(list.contentY - dy, limit));
 
-            Item {
-                id: dot
+        if (next === list.contentY)
+            return false;
 
-                required property int index
-
-                readonly property bool current: dot.index === root.page
-
-                width: Config.clockDotHitSize
-                height: Config.clockDotSize
-
-                // The corner the ring should trace: the dot's own, not a
-                // capsule guessed from the hit area's proportions (see
-                // IslandModule.selectionRing)
-                readonly property real keyboardRadius: Config.clockDotSize / 2
-
-                Rectangle {
-                    anchors.centerIn: parent
-
-                    width: Config.clockDotSize
-                    height: dot.current
-                        ? Config.clockDotActiveLength : Config.clockDotSize
-                    radius: width / 2
-
-                    color: dot.current
-                        ? Config.foregroundColor
-                        : Qt.alpha(Config.foregroundColor, 0.3)
-
-                    Behavior on height {
-                        NumberAnimation {
-                            duration: Config.durationQuick
-                            easing.type: Config.easingStandard
-                        }
-                    }
-
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: Config.durationQuick
-                            easing.type: Config.easingStandard
-                        }
-                    }
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-
-                    // Takes no argument: the keyboard ring activates a
-                    // MouseArea target by calling clicked(null), and a dot
-                    // does the same thing whichever input reached it
-                    onClicked: {
-                        IslandService.interact();
-                        ClockPanelService.setPage(dot.index);
-                    }
-                }
-            }
-        }
+        // Any flick still running would fight the assignment and win
+        list.cancelFlick();
+        list.contentY = next;
+        return true;
     }
 
     // Clicks on the panel's own background are content, not empty island

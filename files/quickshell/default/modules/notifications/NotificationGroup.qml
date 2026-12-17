@@ -93,6 +93,12 @@ Item {
         visible: root.grouped && !root.open
         cursorShape: Qt.PointingHandCursor
         onClicked: root.toggleRequested()
+
+        // Pointer-only, like the media card's seek track: it covers the whole
+        // group, and the card it sits under already expands it (bodyExpands),
+        // so leaving it in the ring would be one stop that does nothing new
+        // over a target the size of everything beneath it.
+        property bool keyboardSkip: true
     }
 
     Column {
@@ -117,6 +123,14 @@ Item {
         z: root.open ? 1 : -1
         spacing: Config.notificationCardSpacing
 
+        // The ring leaves and enters on *state*, never on the cross-fade: both
+        // faces stay `visible` throughout it (see above), and the walk reads
+        // `visible`, so without this a collapsed group put its whole hidden
+        // list in the ring and the selection could land on a card nobody can
+        // see. The face the group is heading to is the face the keyboard gets,
+        // which is the same rule the clicks already follow.
+        property bool keyboardSkip: !root.open
+
         Item {
             width: parent.width
             height: headerRow.implicitHeight
@@ -127,6 +141,10 @@ Item {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.toggleRequested()
+
+                // Pointer-only: this is the whole header row, and the chevron
+                // at the end of it is the keyboard's way to collapse the group
+                property bool keyboardSkip: true
             }
 
             RowLayout {
@@ -226,6 +244,11 @@ Item {
         width: root.width
         height: collapsedCard.height
         opacity: root.collapsedFade
+
+        // The other half of expandedColumn's gate: an open group's collapsed
+        // card is still in the scene and still `visible`, and the ring must
+        // not walk onto the stacked card standing behind the list
+        property bool keyboardSkip: root.open
 
         NotificationCard {
             id: collapsedCard

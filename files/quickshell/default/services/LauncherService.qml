@@ -186,16 +186,22 @@ Singleton {
 
     property int selectedIndex: 0
 
-    // Where "back" goes. Every mode change pushes the mode it left, so back
-    // retraces exactly the route taken in — including Tab, which is a mode
-    // change like any other. Emptied when the launcher opens, so a trail
-    // never outlives the session that made it.
+    // Where "back" goes: the mode the launcher opened into. The base view for
+    // a bare Super tap, or the mode itself when a keybind opened straight into
+    // one (Super+Space into Apps).
     //
-    // Bounded: entering a mode already on top is not pushed again, and the
-    // trail is capped, so bouncing between two modes cannot grow it forever.
-    property var modeStack: []
-
-    readonly property int maxModeStack: 16
+    // **The modes are siblings, not a stack.** This used to be a trail — every
+    // mode change pushed the mode it left, so back retraced the exact route in
+    // — and Tab is a mode change like any other, so cycling through four modes
+    // to find the right one left four rungs to climb back down. The route
+    // taken is not a place the user wants returned to: Tab is them *looking*
+    // for a mode, not descending through them. So back is one press from any
+    // mode to the one the session started in, and from there it leaves the
+    // launcher.
+    //
+    // The dictionary's entry panel is the one real level inside a mode, and it
+    // is handled separately in `goBack` because it is not a mode at all.
+    property string rootMode: root.baseMode
 
     // Which row was selected in each mode, so moving between modes and coming
     // back does not throw the selection away. Keyed by mode id, and cleared on
@@ -208,9 +214,9 @@ Singleton {
     //
     // A one-shot rather than a binding, because the thing it needs may not be
     // there yet: entering the mode for the first time in a session starts a
-    // directory scan, so `currentIndex` is -1 for a frame or two. And it has
-    // to be consumed rather than re-applied, or arrowing away from the current
-    // wallpaper would snap straight back to it.
+    // directory scan, so for a frame or two there is no row to put it on. And
+    // it has to be consumed rather than re-applied, or arrowing away from the
+    // current wallpaper would snap straight back to it.
     property bool pendingCurrent: false
 
     // ---- the dictionary's entry panel -----------------------------------
@@ -858,7 +864,7 @@ Singleton {
     }
 
     function matchWallpaper(query) {
-        return WallpaperService.search(query, root.fetchLimit)
+        const out = WallpaperService.search(query, root.fetchLimit)
             .map(entry => ({
                 kind: "wallpaper",
                 id: entry.url,
@@ -873,6 +879,35 @@ Singleton {
                 image: entry.url,
                 url: entry.url
             }));
+
+        // "Any of them", as the first tile.
+        //
+        // It was a button in the input row's corner, on the argument that it
+        // acts on the mode rather than on a row. That argument was wrong:
+        // picking at random is a *choice among the wallpapers*, so it belongs
+        // in the grid of wallpapers, where the thing you came to do is. A tile
+        // with no picture, which is why `cellIcon` exists (see LauncherCell).
+        //
+        // Only while the whole set is showing. With a query typed the grid
+        // means "these ones", and `pickRandom` chooses from every wallpaper
+        // there is — a tile that ignores the filter it is sitting under is a
+        // promise the row does not keep. One wallpaper is nothing to randomise
+        // over, which is the same test the old button used.
+        if (String(query ?? "").trim() === "" && WallpaperService.entries.length > 1)
+            out.unshift({
+                kind: "wallpaper-random",
+                id: "wallpaper:random",
+                label: "Random",
+                sublabel: "",
+                icon: "shuffle",
+                badge: "",
+                image: "",
+                // What makes it a tile without a picture
+                cellIcon: "shuffle",
+                url: ""
+            });
+
+        return out;
     }
 
     function matchClipboard(query) {
@@ -930,9 +965,9 @@ Singleton {
         root.windowStart = 0;
     }
 
-    // Switch mode without touching the back trail. Restores that mode's
-    // remembered row: the index may be past the end of the incoming result
-    // list, which onResultsChanged clamps once the list settles.
+    // Switch mode outright. Restores that mode's remembered row: the index may
+    // be past the end of the incoming result list, which onResultsChanged
+    // clamps once the list settles.
     function applyMode(id, query) {
         root.pendingCurrent = false;
         root.closeEntry();
@@ -981,12 +1016,16 @@ Singleton {
             HistoryService.load();
     }
 
-    // Enter a mode, remembering where we came from so back can retrace it.
+    // Enter a mode, keeping the row the mode being left was sitting on.
+    //
+    // Nothing is recorded about where this came from, because back does not
+    // retrace any more — see `rootMode`. What *is* kept is the selection, which
+    // is what makes moving between modes and returning feel like the same
+    // session rather than a fresh open.
     function enterMode(id, query) {
         if (id === root.mode) {
             // Re-entering the mode you are in is a reset of its query, not a
-            // step deeper — pushing here is what would let a space typed twice
-            // in Apps build a trail of Apps entries.
+            // step anywhere: a space typed twice in Apps is still Apps.
             root.query = query ?? "";
             root.selectedIndex = 0;
             root.windowStart = 0;
@@ -994,17 +1033,12 @@ Singleton {
         }
 
         root.rememberSelection();
-
-        const stack = root.modeStack.slice();
-        stack.push(root.mode);
-        root.modeStack = stack.length > root.maxModeStack
-            ? stack.slice(stack.length - root.maxModeStack) : stack;
-
         root.applyMode(id, query);
     }
 
-    // One level back inside the launcher: to the mode this one was entered
-    // from. Returns false when there is no trail left, so the caller decides
+    // One level back inside the launcher: out of whatever mode is showing and
+    // back to the one the session started in, however many modes Tab visited on
+    // the way. Returns false when it is already there, so the caller decides
     // what "back" means above the launcher — handing the pill back to the
     // island, or closing it.
     //
@@ -1013,31 +1047,27 @@ Singleton {
     // stack with its own keys, so Backspace and the backdrop reach them
     // through the same path everything else uses.
     function goBack() {
-        // The entry panel is the innermost level there is, and it is not on
-        // the trail — it is not a mode. Closing it returns to the rows it was
-        // opened from with the query still in the field, which is what back
-        // means everywhere else in here.
+        // The entry panel is the innermost level there is, and it is not a
+        // mode. Closing it returns to the rows it was opened from with the
+        // query still in the field, which is what back means everywhere else
+        // in here.
         if (root.entryOpen) {
             root.closeEntry();
             return true;
         }
 
-        if (root.modeStack.length === 0)
+        if (root.mode === root.rootMode)
             return false;
 
         root.rememberSelection();
-
-        const stack = root.modeStack.slice();
-        const to = stack.pop();
-        root.modeStack = stack;
-
-        root.applyMode(to, "");
+        root.applyMode(root.rootMode, "");
         return true;
     }
 
-    // Tab / Shift+Tab. A mode change like any other, so it joins the trail —
-    // back then retraces the tabbing rather than jumping somewhere the user
-    // never was. Carries no query across: the text belongs to the mode it was
+    // Tab / Shift+Tab. A mode change like any other, and that is now the whole
+    // of it: cycling leaves nothing behind to climb back down, so Tab is for
+    // finding the mode you want and one Backspace is for leaving it (see
+    // `rootMode`). Carries no query across: the text belongs to the mode it was
     // typed in, and keeping it would run a stale Apps query against the
     // calculator.
     function cycleMode(delta) {
@@ -1203,7 +1233,17 @@ Singleton {
 
         case "app":
             IslandService.finishLauncher();
-            item.entry.execute();
+            if (item.entry.runInTerminal) {
+                // Terminal desktop entries need a terminal emulator; execute()
+                // runs them detached with no TTY attached.
+                const command = (item.entry.command ?? []).filter(arg => !/^%[fFuUdDnNickvm]$/.test(arg));
+                if (command.length > 0)
+                    Quickshell.execDetached([Config.terminal, "-e", ...command]);
+                else
+                    item.entry.execute();
+            } else {
+                item.entry.execute();
+            }
             return;
 
         case "calc":
@@ -1297,6 +1337,13 @@ Singleton {
             WallpaperService.select(item.url);
             return;
 
+        // The grid's first tile: any wallpaper but the one already up. Stays
+        // open for the same reason picking one does — it is the same act, and
+        // pressing it again is how you keep rolling until you like one.
+        case "wallpaper-random":
+            WallpaperService.pickRandom();
+            return;
+
         // A theme stays open for exactly the same reason, and more so: the
         // whole point of listing six colour schemes is trying them against
         // each other, and the thing being judged is the surface the launcher is
@@ -1384,15 +1431,17 @@ Singleton {
     // Called by IslandService when the launcher opens, so every open starts
     // from a known state.
     function reset(modeId) {
-        // A fresh open starts with no trail and no remembered rows. The
-        // memory is for moving around *within* one session; carrying it across
-        // opens would have the launcher come up on whatever was selected
-        // yesterday.
-        root.modeStack = [];
+        // A fresh open starts with no remembered rows. The memory is for moving
+        // around *within* one session; carrying it across opens would have the
+        // launcher come up on whatever was selected yesterday.
         root.selectionMemory = {};
         root.closeEntry();
 
         root.mode = modeId !== undefined && modeId !== "" ? modeId : root.baseMode;
+        // Opening *is* what sets where back goes, so a launcher opened straight
+        // into a mode is already at its root and Escape leaves from there
+        // rather than making a detour through the mode list first.
+        root.rootMode = root.mode;
         root.query = "";
         root.selectedIndex = 0;
         root.windowStart = 0;
@@ -1408,8 +1457,17 @@ Singleton {
         // — the first entry of a session is still scanning the directory — and
         // cleared on the first row list that can satisfy it, so arrowing away
         // is not undone on the next rebuild.
+        //
+        // Found by url among the *rows*, not by an index into the wallpaper
+        // list: the two are not the same list. The Random tile stands in front
+        // of the pictures and a query filters them, so an index into `entries`
+        // would land one tile early — opening the mode on the wallpaper before
+        // the one in use, which looks exactly like the selection being wrong by
+        // one and nothing saying why.
         if (root.pendingCurrent && root.count > 0) {
-            const at = WallpaperService.currentIndex;
+            const at = root.results.findIndex(row => row
+                && row.kind === "wallpaper"
+                && row.url === WallpaperService.effective);
             if (at >= 0) {
                 root.pendingCurrent = false;
                 root.selectedIndex = at;

@@ -30,6 +30,7 @@ Item {
     MicCaptureView {}
     CameraCaptureView {}
     ScreenCaptureView {}
+    CaptureDoneView {}
     OutputDevicesView {}
     InputDevicesView {}
     CriticalWindowView {}

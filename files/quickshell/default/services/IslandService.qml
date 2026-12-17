@@ -185,7 +185,29 @@ Singleton {
     // the control centre now, so the cycle is three views of *status* — what
     // the machine is doing — and everything you can do *to* it is one surface
     // away behind the connectivity indicator.
-    readonly property var views: ["default", "applications", "workspaces"]
+    //
+    // **Cell 0 holds the recording view instead of the default row while
+    // something is being captured.** A capture is the one state in this shell
+    // with a real cost attached to not noticing it, and the island's home
+    // position is where it should say so — with the elapsed time, which is the
+    // thing you actually go looking for.
+    //
+    // A *substitution* rather than a fourth entry, and the length is the same
+    // either way, which is what keeps this to one line. `viewIndex` is an
+    // index into this list, so an entry appearing or disappearing mid-session
+    // would move the view out from under whoever was parked on it — start a
+    // recording while on workspaces and the island would have slid to
+    // applications. Swapping cell 0 cannot do that: the index still means what
+    // it meant, the conveyor stays where it is, and the slot in that cell
+    // simply becomes a different view (ViewSlot.cycleMember).
+    //
+    // The cost, stated plainly because it is the trade this makes: the default
+    // row — clock, tray, media, status — is not in the cycle while a capture
+    // runs. That is what "the recording view replaces it" means, and it is the
+    // thing to revisit first if this ever feels wrong.
+    readonly property var views: RecorderService.recording
+        ? ["recording", "applications", "workspaces"]
+        : ["default", "applications", "workspaces"]
 
     readonly property string view: {
         // The launcher outranks everything, peeks included. It holds the
@@ -1047,10 +1069,33 @@ Singleton {
             return true;
         }
 
-        // The clock panel is one level, with nothing inside it that back could
-        // mean instead: its views are a pager, and paging is not a stack (see
-        // ClockPanelService.cyclePage — it clamps rather than wrapping, and
-        // Up/Down move it). So back leaves the panel, or the island when the
+        // The clock panel's *pages* are not a level — they are a pager, and
+        // paging is not a stack (see ClockPanelService.cyclePage: it clamps
+        // rather than wrapping, and the tab rail is how you move between them).
+        // But two of the pages have a mode inside them, and a mode is exactly
+        // what back means: the alarms page's add form, and the notes page's
+        // editor. Peeled before the panel itself, innermost first, so back out
+        // of a half-written alarm lands on the alarm list rather than throwing
+        // the panel away with it.
+        //
+        // Closing the note editor is a plain flag change here and not a call
+        // into the view, because the view watches that flag: ClockNotes writes
+        // the field through and discards an empty note on every route out,
+        // which is what makes this one safe to do from a service that has never
+        // heard of a text field.
+        if (root.clockOpen && ClockPanelService.alarmFormOpen) {
+            ClockPanelService.closeAlarmForm();
+            root.interact();
+            return true;
+        }
+
+        if (root.clockOpen && ClockPanelService.noteOpen !== 0) {
+            ClockPanelService.closeNote();
+            root.interact();
+            return true;
+        }
+
+        // Nothing open inside it: back leaves the panel, or the island when the
         // panel is what put it there.
         if (root.clockOpen) {
             if (root.spawnSurface === "clock")

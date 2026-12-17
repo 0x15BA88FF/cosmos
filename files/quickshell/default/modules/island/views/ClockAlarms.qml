@@ -10,13 +10,20 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// The clock panel's fifth view: the alarms.
+// The clock panel's sixth view: the alarms.
 //
-// Two modes in one page, swapped in place: the **list**, with what is next
-// across the top, and the **form** for adding one. A page this size cannot hold
-// both — a time, a label, seven day toggles and two buttons is most of it — and
-// a form that is always there would make the common case (looking at the list)
-// the smaller half of the view.
+// Two modes in one page, swapped in place: the **list** and the **form** for
+// adding one. A page this size cannot hold both — a time, a label, seven day
+// toggles and two buttons is most of it — and a form that is always there would
+// make the common case (looking at the list) the smaller half of the view.
+//
+// **No heading.** There used to be a "Next: 07:30 in 21h 52m" line across the
+// top, and it went with the headings on the tasks and notes pages for one
+// reason: the rows under it already say it. The first alarm in the list *is*
+// the next one, the pill outside says so while the panel is shut
+// (ClockIndicator, which reports an alarm that is merely coming as well
+// as one that is going off), and the line cost a row of a 228px page to repeat
+// what was directly below it.
 //
 // AlarmService owns the alarms, the file and the ringing. This draws them, and
 // the only state it keeps is the draft being typed.
@@ -99,124 +106,21 @@ Item {
         return (value < 10 ? "0" : "") + value;
     }
 
-    // The list's wheel contract, which is only live in list mode: the form has
-    // nothing to scroll, so the pager gets every gesture there (see
-    // ClockView.listScroll).
-    function takeWheel(wheel): bool {
-        if (root.adding || !flick.scrollable)
-            return false;
-
-        const dy = wheel.pixelDelta.y !== 0
-            ? wheel.pixelDelta.y : wheel.angleDelta.y;
-
-        if (dy === 0)
-            return false;
-
-        if (dy < 0 && flick.atYEnd)
-            return false;
-
-        if (dy > 0 && flick.atYBeginning)
-            return false;
-
-        flick.flick(0, dy * 12);
-        return true;
-    }
+    // The list the panel's wheel scrolls while this page is up — and only in
+    // list mode: the form has nothing to scroll. ClockView owns the arithmetic
+    // (see its `scrollList`).
+    readonly property Flickable listFlick: root.adding ? null : flick
 
     // Whether a field in here holds the keyboard, forwarded up to the island
     // through ClockView — see IslandModule.keyboardActive.
     readonly property bool inputFocused: label.activeFocus
-
-    // ---- the header --------------------------------------------------------
-    //
-    // What is next, which is the one thing worth saying before the list: an
-    // alarm list is read to answer "will I be woken up", and the answer is a
-    // sentence rather than a row.
-    Item {
-        id: header
-
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-
-        height: Config.clockHeaderHeight
-
-        Text {
-            anchors.left: parent.left
-            anchors.right: actions.left
-            anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-
-            text: root.adding
-                ? "New alarm"
-                : AlarmService.next !== null
-                    ? "Next: " + (AlarmService.next.alarm.label !== ""
-                        ? AlarmService.next.alarm.label
-                        : AlarmService.timeWord(AlarmService.next.alarm))
-                        + " " + AlarmService.nextWord
-                    : "No alarms are on"
-            font.pixelSize: 13
-            font.bold: true
-            color: Config.foregroundColor
-            elide: Text.ElideRight
-        }
-
-        Row {
-            id: actions
-
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-
-            visible: !root.adding
-            spacing: 2
-
-            // Preview what an alarm looks like, which is otherwise a thing you
-            // can only learn by being woken up by one.
-            IconButton {
-                width: Config.clockHeaderHeight
-                height: Config.clockHeaderHeight
-
-                icon: "bell"
-                iconSize: 14
-                buttonColor: "transparent"
-
-                onClicked: {
-                    IslandService.interact();
-                    AlarmService.ring(AlarmService.alarms.length > 0
-                        ? AlarmService.alarms[0]
-                        : { id: 0, hour: ClockService.now.getHours(),
-                            minute: ClockService.now.getMinutes(),
-                            label: "Test alarm", days: [], enabled: true,
-                            lastFired: "" });
-                }
-
-                Tooltip { text: "Test ring" }
-            }
-
-            IconButton {
-                width: Config.clockHeaderHeight
-                height: Config.clockHeaderHeight
-
-                icon: "plus"
-                iconSize: 14
-                buttonColor: "transparent"
-
-                onClicked: {
-                    IslandService.interact();
-                    root.beginAdd();
-                }
-
-                Tooltip { text: "New alarm" }
-            }
-        }
-    }
 
     // ---- the list ----------------------------------------------------------
 
     Flickable {
         id: flick
 
-        anchors.top: header.bottom
-        anchors.topMargin: Config.clockHeaderGap
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -396,10 +300,10 @@ Item {
         }
     }
 
+    // Centred, like every other empty state in this panel: pinned under the
+    // list it replaces, it read as a label with a blank page under it.
     Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: header.bottom
-        anchors.topMargin: 24
+        anchors.centerIn: parent
 
         visible: !root.adding && AlarmService.count === 0
         text: "No alarms yet"
@@ -416,8 +320,7 @@ Item {
     Column {
         id: form
 
-        anchors.top: header.bottom
-        anchors.topMargin: Config.clockHeaderGap
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
 
@@ -540,7 +443,7 @@ Item {
                 Text {
                     anchors.fill: parent
 
-                    visible: label.text === "" && !label.activeFocus
+                    visible: label.text === ""
                     text: "Label (optional)"
                     font.pixelSize: 12
                     color: Qt.alpha(Config.foregroundColor, 0.4)

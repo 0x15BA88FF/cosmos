@@ -3,6 +3,7 @@ import Quickshell.Io
 import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import QtQuick
+import QtQuick.Window
 import QtQuick.Effects
 
 import "../../config"
@@ -37,21 +38,24 @@ PanelWindow {
     // of it. That is the failure mode to recognise, because nothing about it
     // looks like a missing entry in a list.
     readonly property real activeSlotHeight: Math.max(
-        defaultSlot.targetHeight, statusSlot.targetHeight,
+        defaultSlot.targetHeight, recordingSlot.targetHeight,
+        statusSlot.targetHeight,
         workspacesSlot.targetHeight, applicationsSlot.targetHeight,
         clockSlot.targetHeight,
         launcherSlot.targetHeight, menuSlot.targetHeight,
         controlSlot.targetHeight, agentSlot.targetHeight)
 
     readonly property real activeSlotWidth: Math.max(
-        defaultSlot.targetWidth, statusSlot.targetWidth,
+        defaultSlot.targetWidth, recordingSlot.targetWidth,
+        statusSlot.targetWidth,
         workspacesSlot.targetWidth, applicationsSlot.targetWidth,
         clockSlot.targetWidth,
         launcherSlot.targetWidth, menuSlot.targetWidth,
         controlSlot.targetWidth, agentSlot.targetWidth)
 
     readonly property real activeSlotPadding: Math.max(
-        defaultSlot.targetHorizontalPadding, statusSlot.targetHorizontalPadding,
+        defaultSlot.targetHorizontalPadding, recordingSlot.targetHorizontalPadding,
+        statusSlot.targetHorizontalPadding,
         workspacesSlot.targetHorizontalPadding, applicationsSlot.targetHorizontalPadding,
         clockSlot.targetHorizontalPadding,
         launcherSlot.targetHorizontalPadding, menuSlot.targetHorizontalPadding,
@@ -306,15 +310,16 @@ PanelWindow {
     // stop working. The ring's own emptiness is handled where it belongs, in
     // activeViewRoot(), which has no targets to walk while the launcher is up.
     //
-    // Two fields now: the launcher's, and the clock panel's task input. The
-    // second one is *not* focused on arrival (the panel is reached by
-    // scrolling, and grabbing the keyboard would swallow the Up/Down that got
-    // you there), so this is false until it is clicked into — and true for as
-    // long as it holds focus, which is what keeps the island from fighting it.
-    // Three fields now, and the third one *is* focused on arrival: the Wi-Fi
-    // picker's passphrase field is opened by clicking the network you want, so
-    // typing is the next thing that happens — where the clock panel's is reached
-    // by scrolling and must not take the keyboard.
+    // Several fields now, and they split on whether they are focused on
+    // arrival. The launcher's is, the Wi-Fi picker's passphrase is (it is
+    // opened by clicking the network you want, so typing is the next thing that
+    // happens), and so are the clock panel's alarm form and note editor — each
+    // of those is reached by pressing a plus, which is an unambiguous "I am
+    // writing something". The clock panel's *task* input is not: that page is
+    // one tab of eight, and grabbing the keyboard on arrival would take the
+    // arrow keys off the rail the moment you landed on it. So this is false
+    // there until the field is asked for — and true for as long as any of them
+    // holds focus, which is what keeps the island from fighting it.
     readonly property bool keyboardActive:
         keyHandler.activeFocus || launcherView.inputFocused
         || clockView.inputFocused || controlView.inputFocused
@@ -364,7 +369,7 @@ PanelWindow {
             focusStepDown.restart();
         else {
             island.focusSettled = false;
-            focusRegain.restart();
+            island.beginFocusRegain();
         }
     }
 
@@ -377,43 +382,130 @@ PanelWindow {
         onTriggered: island.focusSettled = true
     }
 
-    // Re-take focus that something else claimed while the island still wants
-    // it. Debounced so a momentary handover during a workspace switch settles
-    // before we assert Exclusive, rather than both sides fighting in the same
-    // frame.
+    // ---- retaking focus, without locking the user out ---------------------
+    //
+    // Re-take focus that something else claimed — or that the compositor never
+    // granted in the first place — while the island still wants it.
+    //
+    // **This used to fire once and then go quiet forever, and that was the
+    // dead-island bug.** One retry, and if the compositor did not answer it
+    // nothing ever asked again: `focusRegain` is only armed from
+    // `onWantsKeyboardChanged` and from `onKeyboardActiveChanged`'s false
+    // branch, and the latter only fires on a true-to-false *transition* — so an
+    // island that never got focus at all never saw another attempt.
+    //
+    // The state that left behind is worse than "no keyboard". Exclusive stays
+    // asserted, and **Exclusive suppresses pointer delivery for the whole
+    // client** (DI-031) — so the dim backdrop stops taking clicks too. The
+    // island is then open, deaf and unclickable: no Escape, no click-away,
+    // nothing but waiting for it to time out.
+    //
+    // Measured: the request is refused reliably in the seconds after a config
+    // reload, when the surface is being recreated under it, and granted first
+    // time in steady state. So the answer is not to ask harder.
+    //
+    // **Exclusive is pulsed, not held.** Each attempt asserts it for
+    // `focusGrab` and then drops back to OnDemand for `focusRest`, so the
+    // pointer is alive for most of every second the island is trying — the
+    // backdrop keeps taking clicks and the island stays dismissable the whole
+    // time. A click is itself a focus grant under OnDemand, which makes the
+    // rest window useful rather than merely harmless.
+    //
+    // After `focusMaxAttempts` the loop stops and leaves the surface on
+    // OnDemand. That is a real stand-down, not a hidden retry: a degraded
+    // island you can click out of beats a perfect one you cannot, and a click
+    // re-arms the whole thing (see the pill's own handler).
+    property int focusAttempts: 0
+
+    // How long one grab is held before standing back down, and how long the
+    // pointer gets between grabs. A compositor that is going to answer answers
+    // within a frame or two; 350ms is generous and still short enough that
+    // nobody notices a click not landing.
+    readonly property int focusGrab: 350
+    readonly property int focusRest: 500
+
+    // Six grabs, about five seconds of trying.
+    readonly property int focusMaxAttempts: 6
+
+    function beginFocusRegain(): void {
+        island.focusAttempts = 0;
+        focusRegain.restart();
+    }
+
     Timer {
         id: focusRegain
 
-        interval: 80
-        repeat: false
-        onTriggered: {
-            if (!island.wantsKeyboard || island.keyboardActive)
-                return;
+        // Short while a grab is up, longer while resting on OnDemand
+        interval: island.focusSettled ? island.focusRest : island.focusGrab
+        repeat: true
 
-            // The common case: focus was granted once (focusSettled is true
-            // from focusStepDown) and then stolen. Dropping it back to false
-            // is a real change, so the WlrLayershell.keyboardFocus binding
-            // re-evaluates to Exclusive and the compositor sees a fresh
-            // request.
-            if (island.focusSettled) {
-                island.focusSettled = false;
+        onTriggered: {
+            if (!island.wantsKeyboard || island.keyboardActive) {
+                island.focusAttempts = 0;
+                focusRegain.stop();
                 return;
             }
 
-            // focusSettled is already false, which means the *original*
-            // Exclusive request — from the moment the island opened — never
-            // landed, and never will just by sitting there: assigning the
-            // same false to an already-false property is a no-op in QML, so
-            // WlrLayershell.keyboardFocus would stay Exclusive with nothing
-            // telling Hyprland to try again. Bounce it off OnDemand and back
-            // so the binding genuinely changes value twice, which is what
-            // actually re-sends the request.
-            island.focusSettled = true;
-            Qt.callLater(function() {
-                if (island.wantsKeyboard && !island.keyboardActive)
-                    island.focusSettled = false;
-            });
+            // Mid-grab: let go, so the pointer comes back before trying again.
+            if (!island.focusSettled) {
+                island.focusSettled = true;
+                return;
+            }
+
+            if (island.focusAttempts >= island.focusMaxAttempts) {
+                // Said out loud once per open, because an island that cannot
+                // take the keyboard is a compositor-level fact worth seeing in
+                // the log rather than a mystery the next time it happens.
+                console.warn("island: the compositor did not grant keyboard "
+                    + "focus in " + island.focusAttempts + " attempts; "
+                    + "staying on OnDemand — clicking the island will grant it "
+                    + "and restart this");
+
+                focusRegain.stop();
+                return;
+            }
+
+            island.focusAttempts++;
+
+            // Down to Exclusive. A genuine value change, which is the point:
+            // assigning false to an already-false property is a no-op in QML
+            // and Hyprland would never hear about it — which is why this is a
+            // pulse and not a re-assert.
+            island.focusSettled = false;
         }
+    }
+
+    // The hard stop, and the one guarantee that makes the island always
+    // recoverable: Exclusive is a *momentary* grab by design, so it must never
+    // be held for longer than it takes to be answered.
+    //
+    // Independent of the pulse above on purpose. That loop reasons about why
+    // focus is missing and can be wrong about it, or be stopped by something
+    // that forgot to re-arm it; this one only watches the clock on the single
+    // state that can lock the user out, and releases it.
+    Timer {
+        id: exclusiveWatchdog
+
+        interval: island.focusGrab * 3
+        repeat: false
+
+        onTriggered: {
+            if (!island.wantsExclusiveFocus)
+                return;
+
+            console.warn("island: Exclusive keyboard focus held for "
+                + exclusiveWatchdog.interval + "ms without being granted; "
+                + "releasing it so the pointer is not suppressed");
+
+            island.focusSettled = true;
+        }
+    }
+
+    onWantsExclusiveFocusChanged: {
+        if (island.wantsExclusiveFocus)
+            exclusiveWatchdog.restart();
+        else
+            exclusiveWatchdog.stop();
     }
 
     // Geometry stays at the open size until the close fade finishes, then
@@ -471,13 +563,36 @@ PanelWindow {
     // to re-map the target
     property int layoutTick: 0
 
+    // Whether the active surface says the selected target has scrolled out of
+    // its own window. The ring is a child of the pill rather than of whatever
+    // Flickable the target lives in, so nothing clips it — a card the wheel
+    // carried off under a keyboard selection would keep its outline drawn
+    // across the notification centre's header. Only the centre answers this
+    // today; a view that declares nothing is unaffected, like every other
+    // keyboard opt-in in here.
+    //
+    // Reads layoutTick so it re-asks as the content moves: the position it
+    // depends on comes from mapToItem(), which is not reactive.
+    readonly property bool selectionOccluded: {
+        const tick = island.layoutTick;
+        const item = island.selectedItem;
+        if (!item)
+            return false;
+
+        const view = activeViewRoot();
+        if (!view || typeof view.keyboardOccluded !== "function")
+            return false;
+
+        return view.keyboardOccluded(item) === true;
+    }
+
     onKeyboardActiveChanged: {
         if (keyboardActive) {
             refreshSelection(true);
 
             // Not while the launcher — or a text field of this view's own,
-            // the Wi-Fi passphrase and the clock panel's task/alarm-label
-            // inputs — owns the keyboard: taking focus back to keyHandler
+            // the Wi-Fi passphrase and the clock panel's task, alarm-label and
+            // note fields — owns the keyboard: taking focus back to keyHandler
             // here would pull it straight back out of whichever field just
             // got it.
             //
@@ -485,7 +600,8 @@ PanelWindow {
             // merely unfocused: `keyboardActive` already counts a focused
             // field (see its own definition above), so forceActiveFocus() on
             // one of them — clicking the Wi-Fi picker's network, opening the
-            // alarm form — flips `keyboardActive` through this very handler.
+            // alarm form, pressing the notes page's plus — flips
+            // `keyboardActive` through this very handler.
             // Without the field terms below, the branch ran anyway, and
             // `Qt.callLater` handed the keyboard straight back to keyHandler
             // on the next tick: the field looked focused for a frame and then
@@ -509,7 +625,7 @@ PanelWindow {
             // Something else took the keyboard while the island still wants
             // it — take it back
             if (island.wantsKeyboard)
-                focusRegain.restart();
+                island.beginFocusRegain();
         }
     }
 
@@ -540,18 +656,24 @@ PanelWindow {
 
     // Active view's root item, used to collect its clickable targets
     function activeViewRoot() {
-        // A notification surface replaces the cycled view while it is up, so
-        // there is no keyboard ring to walk on the hidden content
-        if (island.notificationOpen)
-            return null;
-
         // The launcher takes keystrokes as text and drives its own selection,
-        // so there is no ring here either: Up/Down move its list, not a ring,
-        // and the keys never reach island.handleKey while its field has focus.
+        // so there is no ring here: Up/Down move its list, not a ring, and the
+        // keys never reach island.handleKey while its field has focus.
         // Returning null is what keeps the ring from drawing itself over a row
-        // it does not control.
+        // it does not control. Asked first, because the launcher owning the
+        // keyboard outright outranks every other surface.
         if (IslandService.launcherOpen)
             return null;
+
+        // The notification centre replaces the cycled view while it is up, and
+        // the ring walks the panel it morphed into: its header's two controls,
+        // each group's chevron, and every card's body, dismiss and action
+        // buttons. The panel rather than NotificationView, which is only the
+        // surface's size bookkeeping — the panel is what has the targets and
+        // what answers keyboardReveal and keyboardOccluded, since the list
+        // scrolls under its own ring.
+        if (island.notificationOpen)
+            return notificationView.panel;
 
         // The expanded media card replaces the cycled view while it is open,
         // so the keyboard ring walks its transport controls instead
@@ -560,6 +682,10 @@ PanelWindow {
 
         switch (view) {
         case "default": return defaultView;
+        // The recording view is one target — the whole row, which opens the
+        // Tools page — so the ring lands on it and Enter goes where the click
+        // goes
+        case "recording": return recordingView;
         case "status": return statusView;
         case "workspaces": return workspacesView;
         case "applications": return applicationsView;
@@ -609,6 +735,12 @@ PanelWindow {
     // main row). Focus memory is kept per key so back-navigation into a parent
     // context resumes that context's own remembered button
     function keyboardContext(): string {
+        // The notification centre keys its own context rather than borrowing
+        // the cycle view it is covering: the two have nothing to do with each
+        // other, and sharing a key had the centre resume the remembered index
+        // of the view behind it and vice versa.
+        if (island.notificationOpen)
+            return "notifications";
         // Each level of a menu is its own list, so each keys its own
         // context and stepping back out of a submenu returns to the entry it
         // was entered from rather than to the top of the parent menu
@@ -1249,12 +1381,13 @@ PanelWindow {
         case Qt.Key_Backtab:
             moveSelection(-1);
             break;
-        // Up/Down cycle views, except on the two ring surfaces that have a
-        // vertical axis of their own: an icon's menu, where they are the list,
-        // and the control centre, where they are a direction on the panel (see
-        // moveDirection). Nothing is lost by taking them — a surface that owns
-        // the pill makes cycling inert anyway (IslandService.cycle() returns
-        // on morphOpen), so these keys were already dead while either was up.
+        // Up/Down cycle views, except on the ring surfaces that have a vertical
+        // axis of their own: an icon's menu, where they are the list, and the
+        // control centre and the clock panel, where they are a direction on the
+        // panel (see moveDirection). Nothing is lost by taking them — a surface
+        // that owns the pill makes cycling inert anyway (IslandService.cycle()
+        // returns on morphOpen), so these keys were already dead while one was
+        // up.
         //
         // An *engaged* slider claims them first, before either reading: on a
         // continuous control an arrow key means "move the value", which is
@@ -1263,16 +1396,25 @@ PanelWindow {
         case Qt.Key_Up:
             if (adjustSelection(1))
                 break;
-            // In the clock panel they move the *pager*, which is the same thing
-            // they mean on the island's own views one level up: Up/Down change
-            // which view you are looking at. Its controls are reached with Tab
-            // and Left/Right instead.
-            if (IslandService.clockOpen) {
-                IslandService.interact();
-                ClockPanelService.cyclePage(-1);
+            // The notification centre is a column of cards, so the arrows walk
+            // it. Asked before the clock panel and the view cycle because the
+            // centre *replaces* whatever was showing: paging a clock panel or
+            // cycling a view nobody can see, under a surface that has a list of
+            // its own, is the one reading of Up these keys must not have.
+            if (island.notificationOpen) {
+                moveDirection(0, -1);
                 break;
             }
-            if (IslandService.menuOpen || IslandService.controlOpen)
+            // The clock panel is a direction on the surface, exactly as the
+            // control centre is, and it has not always been: Up/Down used to
+            // move its *pager*. That made its pages reachable and everything on
+            // them unreachable — you could arrive at the alarms and then not
+            // select a single alarm, and the same was true of the calendar's
+            // days and the timer's presets. The panel grew a tab rail you can
+            // aim at (ClockTabs) so these keys could go back to the page; the
+            // wheel still pages it.
+            if (IslandService.menuOpen || IslandService.controlOpen
+                    || IslandService.clockOpen)
                 moveDirection(0, -1);
             else
                 IslandService.cycleUp();
@@ -1280,12 +1422,12 @@ PanelWindow {
         case Qt.Key_Down:
             if (adjustSelection(-1))
                 break;
-            if (IslandService.clockOpen) {
-                IslandService.interact();
-                ClockPanelService.cyclePage(1);
+            if (island.notificationOpen) {
+                moveDirection(0, 1);
                 break;
             }
-            if (IslandService.menuOpen || IslandService.controlOpen)
+            if (IslandService.menuOpen || IslandService.controlOpen
+                    || IslandService.clockOpen)
                 moveDirection(0, 1);
             else
                 IslandService.cycle();
@@ -1666,6 +1808,12 @@ PanelWindow {
             return JSON.stringify({
                 open: IslandService.launcherOpen,
                 mode: LauncherService.mode,
+                // The launcher's whole back stack, which is otherwise
+                // unanswerable from outside: the dictionary's entry panel is
+                // the one level inside a mode, and `rootMode` is where one
+                // Backspace lands from any other mode
+                entryOpen: LauncherService.entryOpen,
+                rootMode: LauncherService.rootMode,
                 query: LauncherService.query,
                 selected: LauncherService.selectedIndex,
                 count: LauncherService.count,
@@ -1957,6 +2105,16 @@ PanelWindow {
             conveyor: { value: island.conveyor, target: island.conveyorTarget },
             keyboard: {
                 active: island.keyboardActive,
+                // Whether the *compositor* has given this surface the
+                // keyboard, as distinct from whether anything inside it holds
+                // Qt focus. Without both, "the island is deaf" has two very
+                // different causes that look identical: a request the
+                // compositor refused, and a request it granted to a window
+                // with no focus item in it.
+                windowActive: keyHandler.Window.active === true,
+                attempts: island.focusAttempts,
+                settled: island.focusSettled,
+                exclusive: island.wantsExclusiveFocus,
                 selected: island.selectedIndex,
                 targets: island.keyboardItems.length,
                 // Whether the arrow keys are moving the ring or a value. A
@@ -2040,7 +2198,8 @@ PanelWindow {
                 opacity: Math.round(notificationView.opacity * 100) / 100
             },
             slots: {
-                default: defaultSlot.distance, status: statusSlot.distance,
+                default: defaultSlot.distance,
+                recording: recordingSlot.distance, status: statusSlot.distance,
                 workspaces: workspacesSlot.distance,
                 applications: applicationsSlot.distance,
                 clock: clockSlot.distance,
@@ -2048,7 +2207,8 @@ PanelWindow {
                 control: controlSlot.distance, agent: agentSlot.distance
             },
             slotShown: {
-                default: defaultSlot.shown, status: statusSlot.shown,
+                default: defaultSlot.shown,
+                recording: recordingSlot.shown, status: statusSlot.shown,
                 workspaces: workspacesSlot.shown,
                 applications: applicationsSlot.shown,
                 clock: clockSlot.shown,
@@ -2344,6 +2504,39 @@ PanelWindow {
         }
     }
 
+    // The notification centre's ring changes the same way a menu's rows do,
+    // and more often: its cards are a Repeater over a JS array rebuilt on
+    // every change to the tracked set, so an arrival or a dismissal destroys
+    // every item the ring is holding, and expanding a group swaps its collapsed
+    // card for its whole list. `false` keeps the index, so a notification
+    // arriving in another group leaves the ring where the user put it.
+    //
+    // Both passes, but not for the control centre's reason: a group's two faces
+    // gate the ring on *state* rather than on their cross-fade (see
+    // NotificationGroup), so the immediate walk is already looking at the right
+    // face. What the second pass is for here is the *reveal* — a group opening
+    // grows the list under the ring over animationDuration, so the scroll
+    // position the immediate pass worked out is stale by the time the morph
+    // settles, and the walk is re-run against the geometry it ended at.
+    Connections {
+        target: notificationView.panel
+
+        function onRingContentsChanged() {
+            if (island.keyboardActive)
+                island.refreshSelection(false);
+
+            selectionSettle.restart();
+        }
+
+        // The list scrolled under the ring. The keyboard's own moves already
+        // re-map through selectTarget; this is the wheel, which reaches the
+        // panel's Flickable directly (see the pill's onWheel).
+        function onScrollYChanged() {
+            if (island.keyboardActive)
+                island.layoutTick++;
+        }
+    }
+
     // The cursor holds the island open indefinitely. The hidden hover strip
     // and the pill itself both report hover; either one is enough, so moving
     // from the strip onto the open pill never starts the idle countdown
@@ -2487,6 +2680,14 @@ PanelWindow {
                 // interact(), which is what puts that backdrop on screen in
                 // the first place.
                 IslandService.interact();
+
+                // A click is a focus grant under OnDemand, so if the keyboard
+                // is still not ours the retry loop had already stood down (see
+                // focusRegain) and was wrong to. Start it over: the user has
+                // just told us, with a pointer, that they are using this
+                // island — which is the whole condition the loop gave up on.
+                if (!island.keyboardActive)
+                    island.beginFocusRegain();
             }
 
             // On a base view this cycles (down forward, up back); inside a
@@ -2846,6 +3047,35 @@ PanelWindow {
             easing.type: Config.easingStandard
         }
 
+        // What the three background pieces below are filled with.
+        //
+        // **The notch wears the frame's colour, and the island wears its own.**
+        // The notch is the closed pill sitting flush against the top edge, on
+        // top of the frame FrameModule draws around the screen — so painting it
+        // in the island's background made it a visibly different object stuck
+        // to the frame, a tab rather than a part of the edge. In the frame's
+        // colour it reads as the edge thickening where you can click it, which
+        // is what it is.
+        //
+        // Animated, on the same duration as the open morph, so the colour
+        // changes *as* the shape does: the thing you clicked grows out of the
+        // frame and becomes the island on the way down. One motion, not a
+        // shape change with a palette swap stapled to it.
+        //
+        // The border is already handled separately — it is off while the notch
+        // is up and traces the pill once it opens, for the same reason.
+        // Not `readonly`: the Behavior below writes it, and a Behavior on a
+        // readonly property is rejected at load.
+        property color surfaceColor: island.notchVisible
+            ? Config.frameColor : Config.backgroundColor
+
+        Behavior on surfaceColor {
+            ColorAnimation {
+                duration: Config.animationDuration
+                easing.type: Config.easingStandard
+            }
+        }
+
         // The background is three pieces, not one uniformly-rounded
         // rectangle: a capped top (rounded top corners, flat bottom), a
         // capped bottom (rounded bottom corners, flat top) that slides down
@@ -2874,7 +3104,7 @@ PanelWindow {
                 width: topCap.width
                 height: pill.radius * 2
                 radius: pill.radius
-                color: Config.backgroundColor
+                color: pill.surfaceColor
             }
         }
 
@@ -2883,7 +3113,7 @@ PanelWindow {
             y: pill.radius
             width: pill.width
             height: Math.max(0, pill.height - pill.radius * 2)
-            color: Config.backgroundColor
+            color: pill.surfaceColor
         }
 
         Item {
@@ -2898,7 +3128,7 @@ PanelWindow {
                 width: bottomCap.width
                 height: pill.radius * 2
                 radius: pill.radius
-                color: Config.backgroundColor
+                color: pill.surfaceColor
             }
         }
 
@@ -3029,6 +3259,24 @@ PanelWindow {
 
                 DefaultView {
                     id: defaultView
+                    anchors.centerIn: parent
+                }
+            }
+
+            // Stands in for the slot above while a capture is running: the two
+            // share cell 0 of the cycle and never both hold it
+            // (IslandService.views). A cycle member like the default row and
+            // not an overlay — so the conveyor carries it, scrolling away from
+            // it slides exactly as it always did, and the swap between the two
+            // is the one transition that cross-fades in place, because neither
+            // of them moves when the cell changes hands.
+            ViewSlot {
+                id: recordingSlot
+                viewName: "recording"
+                implicitWidth: recordingView.implicitWidth
+
+                RecordingView {
+                    id: recordingView
                     anchors.centerIn: parent
                 }
             }
@@ -3263,7 +3511,7 @@ PanelWindow {
             // that is not null and has no geometry, and the ring then drew a
             // zero-size box with a NaN radius until something refreshed it
             visible: island.keyboardActive && target !== null
-                && target.width > 0 && !island.notificationOpen
+                && target.width > 0 && !island.selectionOccluded
             x: targetPos.x - 3
             y: targetPos.y - 3
             width: target ? target.width + 6 : 0

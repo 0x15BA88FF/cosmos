@@ -17,7 +17,7 @@ import "../../common"
 //
 // The island carries a third signal for this one, which the timer does not: a
 // bell in the collapsed pill for `Config.alarmRingMinutes` (see
-// SessionIndicator). An alert card is gone in seven seconds, and an alarm you
+// ClockIndicator). An alert card is gone in seven seconds, and an alarm you
 // slept through needs something still there when you look.
 Item {
     id: root

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import Quickshell.Widgets
 import QtQuick
 
+import "../../common"
 import "../../../config"
 import "../../../services"
 
@@ -10,10 +11,12 @@ import "../../../services"
 // not lists.
 //
 // No label, no sublabel, no icon slot — the content is all three at once,
-// which is the whole reason those modes get a grid. Two kinds of content, and
-// the result object says which by carrying an `emoji` or an `image`: a glyph
-// for the emoji mode, a thumbnail for the wallpaper mode. One cell rather than
-// two components because everything else about them is identical — the same
+// which is the whole reason those modes get a grid. The result object says
+// which kind of content it is by carrying an `emoji`, an `image` or a
+// `cellIcon`: a glyph for the emoji mode, a thumbnail for the wallpaper mode,
+// and an icon for the one cell in a grid that stands for an action rather than
+// a thing (the wallpaper mode's Random tile). One cell rather than three
+// components because everything else about them is identical — the same
 // monochrome brightness steps for selection and hover, and the same rule that
 // pointing at something selects it so the pointer and the keyboard share one
 // selection.
@@ -30,10 +33,20 @@ Rectangle {
 
     readonly property bool selected: LauncherService.selectedIndex === root.rowIndex
 
+    readonly property string picture: String(root.item.image ?? "")
+
+    // A cell that belongs in a grid of pictures without being one: the
+    // wallpaper mode's Random tile, whose content is an icon. It takes the
+    // tile's shape, bed and selection ring and draws that icon where the
+    // photograph would go, which is the whole of the difference — so it is
+    // declared once here rather than special-cased at each of the four places
+    // below that ask what this cell is.
+    readonly property string cellIcon: String(root.item.cellIcon ?? "")
+
     // A tile draws a picture to its own edges, so its selection cannot be a
     // tinted bed behind it the way a glyph's is — it would be invisible. It
     // gets a ring instead, drawn over the picture below.
-    readonly property bool tile: String(root.item.image ?? "") !== ""
+    readonly property bool tile: root.picture !== "" || root.cellIcon !== ""
 
     radius: root.tile ? Config.launcherWallpaperRadius : Config.launcherEmojiRadius
 
@@ -71,10 +84,59 @@ Rectangle {
         radius: root.radius
         color: Qt.alpha(Config.foregroundColor, 0.06)
 
+        // The Random tile's content, in the middle of the bed the picture
+        // would otherwise fill: the icon, and the word under it.
+        //
+        // The word is here even though this grid is otherwise text-free, and
+        // the rule it looks like it breaks is the reason it has to be. Every
+        // other tile *is* its own label — you know the wallpaper by looking at
+        // it — and this one has nothing to show, so an icon alone left the
+        // first cell reading as a picture that had failed to load.
+        //
+        // A Loader rather than a `visible` binding: an Icon built with no name
+        // still reads `assets/icons/.svg` and logs a failure for it, once per
+        // cell in the grid, and that is the standing log noise this file has no
+        // business adding to.
+        Loader {
+            anchors.centerIn: parent
+
+            active: root.cellIcon !== ""
+
+            sourceComponent: Column {
+                spacing: 3
+
+                // Dimmed as a whole rather than by tinting its parts: the
+                // colour an icon is given goes into the SVG as text, and an
+                // alpha one takes the stroke with it (measured — a `Qt.alpha`
+                // colour here drew an icon-shaped nothing at the right size and
+                // position). Opacity is the dim that cannot break the glyph.
+                opacity: root.selected || area.containsMouse ? 1 : 0.7
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
+                }
+
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    name: root.cellIcon
+                    size: Config.launcherCellIconSize
+                    color: Config.foregroundColor
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: String(root.item.label ?? "")
+                    font.pixelSize: Config.launcherCellLabelSize
+                    color: Config.foregroundColor
+                }
+            }
+        }
+
         Image {
             anchors.fill: parent
 
-            source: root.tile ? root.item.image : ""
+            visible: root.picture !== ""
+            source: root.picture
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             // Decoded near the size it is drawn, not at the size it was shot:

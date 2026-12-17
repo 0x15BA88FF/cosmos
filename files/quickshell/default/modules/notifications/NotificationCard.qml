@@ -196,6 +196,13 @@ Rectangle {
 
     opacity: root.closing ? 0 : root.dragFade
 
+    // A card on its way out leaves the keyboard ring with its whole subtree,
+    // for the reason its body MouseArea is disabled below: it is still on
+    // screen for the length of its exit, and activating or dismissing
+    // something already gone is not a gesture anyone meant to make. Declared
+    // here rather than on each target because the skip covers the subtree.
+    property bool keyboardSkip: root.closing
+
     Behavior on dragX {
         enabled: !body.dragged
         NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
@@ -226,6 +233,11 @@ Rectangle {
         // without this the one part of a collapsed stack that reads as not
         // clickable was the card itself.
         cursorShape: Qt.PointingHandCursor
+
+        // The ring traces the card's own corner. Without this the radius is
+        // guessed as half the shorter side, which for a card is tens of pixels
+        // — a capsule drawn around a 12px corner.
+        property real keyboardRadius: Config.notificationCardRadius
 
         property bool dragged: false
         property bool suppressClick: false

@@ -10,20 +10,23 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// The clock panel's third view: a countdown.
+// The clock panel's fourth view: a countdown.
 //
-// The layout is pinned rather than stacked — the controls at the bottom, the
-// presets just above them, the ring centred in what is left — so nothing moves
-// when the numbers change. A centred column would shift the ring every time the
-// readout went from four digits to five.
+// The layout is pinned rather than stacked — the ring centred, the presets
+// under it — so nothing moves when the numbers change. A centred column would
+// shift the ring every time the readout went from four digits to five.
+//
+// Reset, start/pause and the extra minute are in the panel's bar now
+// (ClockBarActions), which is where every page's primary action lives; the
+// "+1m" lost its label on the way up and gained a tooltip, because a word is
+// worth its width in a row of three at the bottom of an empty page and is not
+// worth it in a 24px circle beside eight tabs.
 //
 // What is *running* is TimerService's, not this view's: the panel is destroyed
 // and rebuilt constantly, and a countdown that stopped because the island hid
 // would be useless (DI-016).
 Item {
     id: root
-
-    readonly property bool running: TimerService.running
 
     readonly property real progress: TimerService.progress
 
@@ -55,7 +58,11 @@ Item {
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -6
+        // The ring and the presets under it are one block, and this is what
+        // centres that block rather than the ring: 116 of ring, 14 of gap and
+        // 22 of presets is 152 of a 228 page, so the ring itself sits 18 above
+        // the middle for the pair to sit in it.
+        anchors.verticalCenterOffset: -18
 
         width: Config.clockRingSize
         height: Config.clockRingSize
@@ -97,8 +104,8 @@ Item {
     Row {
         id: presets
 
-        anchors.bottom: controls.top
-        anchors.bottomMargin: 8
+        anchors.top: ring.bottom
+        anchors.topMargin: 14
         anchors.horizontalCenter: parent.horizontalCenter
 
         spacing: 4
@@ -158,97 +165,6 @@ Item {
                         TimerService.start(preset.ms);
                     }
                 }
-            }
-        }
-    }
-
-    // ---- the controls -----------------------------------------------------
-
-    Row {
-        id: controls
-
-        anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        spacing: 8
-
-        IconButton {
-            width: 28
-            height: 28
-
-            icon: "rotate-ccw"
-            iconSize: 14
-
-            onClicked: {
-                IslandService.interact();
-                TimerService.reset();
-            }
-
-            Tooltip { text: "Reset" }
-        }
-
-        // The primary control, and the only one in the panel drawn at the size
-        // of a tile's circle: it is the button you came here to press.
-        IconButton {
-            width: 34
-            height: 34
-
-            icon: root.running ? "pause" : "play"
-            iconSize: 16
-            buttonColor: Qt.alpha(Config.foregroundColor, 0.9)
-            iconColor: Config.backgroundColor
-
-            onClicked: {
-                IslandService.interact();
-                TimerService.toggle();
-            }
-
-            Tooltip { text: root.running ? "Pause" : "Start" }
-        }
-
-        // Labelled rather than a plus glyph: "+1m" says what it adds, and a
-        // bare plus beside a reset and a play button says only "more".
-        Rectangle {
-            width: 36
-            height: 28
-            radius: height / 2
-
-            color: bumpArea.containsMouse
-                ? Qt.alpha(Config.foregroundColor, 0.26)
-                : Qt.alpha(Config.foregroundColor, 0.15)
-
-            Behavior on color {
-                ColorAnimation {
-                    duration: Config.durationQuick
-                    easing.type: Config.easingStandard
-                }
-            }
-
-            Text {
-                anchors.centerIn: parent
-
-                text: "+1m"
-                font.pixelSize: 11
-                font.bold: true
-                color: Config.foregroundColor
-            }
-
-            MouseArea {
-                id: bumpArea
-
-                anchors.fill: parent
-
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-
-                property real keyboardRadius: height / 2
-
-                onClicked: {
-                    IslandService.interact();
-                    TimerService.bump();
-                }
-
-                Tooltip { text: "Add a minute" }
             }
         }
     }
