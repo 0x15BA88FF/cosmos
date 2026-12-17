@@ -56,11 +56,21 @@ Item {
 
     readonly property bool hovered: bodyHover.hovered
 
-    // What the footer says, which is also the whole state model as the user
-    // sees it: listening, waiting to be used, used.
+    // The session is over and the card is showing its confirmation
+    readonly property bool done: DictationService.finished
+
+    // Clicks this card has received, for `dictationDebug`. Counted whatever
+    // the click goes on to do, so "did a pointer event arrive?" can be
+    // answered separately from "did the paste work?".
+    readonly property int clickCount: body.clicks
+
+    // The whole state model as the user sees it: listening, waiting to be
+    // used, used — and which way it was used.
     readonly property string headline: {
         if (DictationService.phase === DictationService.phaseSent)
-            return "Pasted";
+            return "Typed";
+        if (DictationService.phase === DictationService.phaseCopied)
+            return "Copied";
         if (DictationService.phase === DictationService.phaseReady)
             return DictationService.hasText ? "Transcribed" : "Nothing heard";
         return "Listening";
@@ -69,11 +79,11 @@ Item {
     readonly property string hint: {
         if (DictationService.phase === DictationService.phaseSent)
             return "Into the focused window";
+        if (DictationService.phase === DictationService.phaseCopied)
+            return "On the clipboard";
         if (!DictationService.hasText)
             return "Speak, or press the key again to stop";
-        if (DictationService.phase === DictationService.phaseReady)
-            return "Click to paste";
-        return "Click to paste what you have so far";
+        return "Click to type it, right click to copy";
     }
 
     // ---- the surface ------------------------------------------------------
@@ -123,9 +133,9 @@ Item {
             }
         }
 
-        // A hairline of accent along the top edge, brightening with the level.
-        // The card's own level readout, for the moments the user is looking at
-        // the words rather than at the aura.
+        // A hairline of accent along the top edge. Static: it used to
+        // brighten with the level, which made it one more waveform on a card
+        // that should not have one.
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -134,33 +144,46 @@ Item {
             anchors.rightMargin: surface.radius
             height: 1.5
             radius: 0.75
-            color: Qt.alpha(card.accent, 0.3 + 0.6 * DictationService.level)
+            color: Qt.alpha(card.accent, 0.45)
         }
     }
 
-    // ---- the one click ----------------------------------------------------
+    // ---- the two clicks -----------------------------------------------------
     //
-    // Over the surface and under the footer buttons. `acceptedButtons` is left
-    // at the default — a right click on a card whose job is "click to paste"
-    // should do the thing, not nothing.
+    // Left types the transcript into the focused window, right puts it on the
+    // clipboard. The whole card is the target for both: it is the only part of
+    // this window that takes input at all (the mask), and splitting a surface
+    // that small into buttons gave targets too fiddly to hit.
     MouseArea {
         id: body
 
         anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: DictationService.hasText
             ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-        onClicked: {
+        // Counted for `dictationDebug`, whatever the click then does. The
+        // question "is this surface receiving pointer events at all?" has to
+        // be answerable without a working paste behind it — it is the first
+        // fork in diagnosing a card that does nothing when clicked.
+        property int clicks: 0
+
+        onClicked: mouse => {
+            body.clicks++;
+
             if (!DictationService.hasText)
                 return;
 
             // A click while still listening means "that's enough, use it" —
-            // stopping first so the unstable word is committed and the
-            // transcript that gets pasted is the one that was on screen.
+            // stopping first so the unstable word is committed and what gets
+            // used is the transcript that was on screen.
             if (DictationService.listening)
                 DictationService.stop();
 
-            DictationService.paste();
+            if (mouse.button === Qt.RightButton)
+                DictationService.copy();
+            else
+                DictationService.paste();
         }
 
         HoverHandler { id: bodyHover }
@@ -175,29 +198,49 @@ Item {
         anchors.margins: card.padding
         spacing: 12
 
-        // ---- header: badge, state, live strip -----------------------------
+        // ---- header: badge and state --------------------------------------
+        //
+        // No level meter here, and no spectrum. The audio is drawn once, at
+        // the cursor, where the user is already looking — a second copy of it
+        // on the card was the same information twice and made a surface whose
+        // job is *words* look like a surface whose job is sound.
         Item {
             width: parent.width
             height: 30
 
-            // The mic, in a disc that pulses with the level. Two rings: the
-            // disc itself, and a halo outside it that only the level drives,
-            // so the badge is a level meter as well as an icon.
+            // The mic. Breathes on its own clock rather than on the level:
+            // a disc that tracked the level was a waveform by another name,
+            // and this only has to say "live".
             Rectangle {
                 id: badge
 
-                readonly property real pulse: DictationService.listening
-                    ? DictationService.level : 0
+                property real pulse: 0
+
+                SequentialAnimation on pulse {
+                    running: DictationService.listening
+                    loops: Animation.Infinite
+                    NumberAnimation {
+                        to: 1
+                        duration: Config.durationPulse
+                        easing.type: Config.easingPulse
+                    }
+                    NumberAnimation {
+                        to: 0
+                        duration: Config.durationPulse
+                        easing.type: Config.easingPulse
+                    }
+                }
 
                 anchors.verticalCenter: parent.verticalCenter
                 width: 30
                 height: 30
                 radius: 15
                 antialiasing: true
-                color: Qt.alpha(card.accent, 0.16 + 0.22 * pulse)
+                color: Qt.alpha(card.done ? Config.successColor : card.accent,
+                                0.16 + 0.14 * badge.pulse)
 
                 Rectangle {
-                    readonly property real r: 15 + 5 * badge.pulse
+                    readonly property real r: 15 + 4 * badge.pulse
 
                     anchors.centerIn: parent
                     width: r * 2
@@ -206,72 +249,39 @@ Item {
                     antialiasing: true
                     color: "transparent"
                     border.width: 1
-                    border.color: Qt.alpha(card.accent, 0.5 * badge.pulse)
+                    border.color: Qt.alpha(card.accent, 0.4 * badge.pulse)
                 }
 
                 Icon {
                     anchors.centerIn: parent
-                    name: DictationService.phase === DictationService.phaseSent
-                        ? "check" : "mic"
+                    name: card.done ? "check" : "mic"
                     size: 15
-                    color: DictationService.phase === DictationService.phaseSent
-                        ? Config.successColor : card.accent
+                    color: card.done ? Config.successColor : card.accent
                 }
             }
 
             Column {
                 anchors.left: badge.right
                 anchors.leftMargin: 10
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 2
 
                 Text {
+                    width: parent.width
                     text: card.headline
                     color: Config.foregroundColor
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
 
                 Text {
+                    width: parent.width
                     text: card.hint
                     color: Qt.alpha(Config.foregroundColor, 0.5)
                     font.pixelSize: 10
-                }
-            }
-
-            // The same bands the aura draws, as a flat strip. Mirrors the ring
-            // rather than showing anything new — on purpose: the aura is at the
-            // cursor and the card is beside it, and the two reading the same is
-            // what makes them one object rather than two.
-            Row {
-                id: strip
-
-                readonly property int bars: 18
-
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-                visible: DictationService.listening
-
-                Repeater {
-                    model: strip.bars
-
-                    Rectangle {
-                        required property int index
-
-                        // Spread over the low two thirds of the spectrum,
-                        // where this demo's envelope actually puts energy
-                        readonly property real value: DictationService.bars[
-                            Math.floor(index * DictationService.barCount * 0.66
-                                       / strip.bars)] || 0
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 2
-                        height: Math.max(2, 2 + 18 * value)
-                        radius: 1
-                        antialiasing: true
-                        color: Qt.alpha(card.accent, 0.3 + 0.6 * value)
-                    }
+                    elide: Text.ElideRight
                 }
             }
         }
@@ -380,74 +390,33 @@ Item {
         }
 
         // ---- footer ----------------------------------------------------------
+        //
+        // No buttons. There were two — copy and discard — and they were 22px
+        // targets on a surface the user could not reliably hit at all; a
+        // control you cannot press is worse than no control, because it still
+        // asks to be tried. Both actions moved onto the clicks the card
+        // already takes, and this line is where they are written down.
         Item {
             width: parent.width
-            height: 22
+            height: 16
 
-            // Doubles as the buttons’ label. The island’s Tooltip cannot be used
-            // here — it renders through TooltipService into the island window’s
-            // own overlay layer, which this window is not — and a second tooltip
-            // mechanism for two buttons is not worth owning. The line is already
-            // on the card and already dim, so naming the hovered button in it
-            // costs no chrome at all.
-            //
-            // Otherwise: a word count, not a progress bar. There is nothing to
-            // be a fraction of, and it is the one number that says the session
-            // is still going while the words are between bursts.
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-
-                text: {
-                    if (copyButton.hovered)
-                        return "Copy to the clipboard instead";
-                    if (discardButton.hovered)
-                        return "Discard the transcript";
-                    return DictationService.words.length === 1
-                        ? "1 word"
-                        : DictationService.words.length + " words";
-                }
-
-                color: Qt.alpha(Config.foregroundColor,
-                                copyButton.hovered || discardButton.hovered ? 0.7 : 0.4)
+                text: DictationService.words.length === 1
+                    ? "1 word"
+                    : DictationService.words.length + " words"
+                color: Qt.alpha(Config.foregroundColor, 0.4)
                 font.pixelSize: 10
             }
 
-            Row {
+            Text {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
-
-                // Over the body MouseArea because they are declared after it,
-                // and a MouseArea accepts its press by default — so a click on
-                // one of these does not also reach the paste underneath.
-                IconButton {
-                    id: copyButton
-
-                    icon: "copy"
-                    iconSize: 13
-                    implicitWidth: 22
-                    implicitHeight: 22
-                    buttonColor: Qt.alpha(Config.foregroundColor, 0.08)
-                    hoverColor: Qt.alpha(card.accent, 0.3)
-                    interactive: DictationService.hasText
-                    opacity: DictationService.hasText ? 1 : 0.35
-
-                    onClicked: DictationService.copy()
-                }
-
-                IconButton {
-                    id: discardButton
-
-                    icon: "x"
-                    iconSize: 13
-                    implicitWidth: 22
-                    implicitHeight: 22
-                    buttonColor: Qt.alpha(Config.foregroundColor, 0.08)
-                    hoverColor: Qt.alpha(Config.dangerColor, 0.45)
-
-                    onClicked: DictationService.dismiss()
-                }
+                visible: DictationService.hasText && !card.done
+                text: "click types · right click copies"
+                color: Qt.alpha(Config.foregroundColor, 0.4)
+                font.pixelSize: 10
             }
         }
     }

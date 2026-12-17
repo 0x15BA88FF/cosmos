@@ -46,11 +46,20 @@ Singleton {
     readonly property string phaseReady: "ready"
     readonly property string phaseSent: "sent"
 
+    // Copied rather than typed. A separate phase, not a flag on `sent`,
+    // because the card says which happened and "Pasted" after a right click
+    // would be a lie about where the text went.
+    readonly property string phaseCopied: "copied"
+
     property string phase: root.phaseIdle
 
     // The overlay is mapped for every phase but idle — `sent` included, since
     // that is the confirmation tick and it needs a frame to be seen in.
     readonly property bool active: root.phase !== root.phaseIdle
+
+    // The two phases that mean "done, and here is the confirmation"
+    readonly property bool finished: root.phase === root.phaseSent
+        || root.phase === root.phaseCopied
     readonly property bool listening: root.phase === root.phaseListening
 
     // ---- what has been heard ----------------------------------------------
@@ -248,7 +257,7 @@ Singleton {
 
         Quickshell.execDetached(["wl-copy", "--", root.transcript]);
 
-        root.phase = root.phaseSent;
+        root.phase = root.phaseCopied;
         sent.restart();
     }
 

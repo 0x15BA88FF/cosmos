@@ -148,17 +148,24 @@ Variants {
 
         // ---- the input region ---------------------------------------------
         //
-        // The card's rectangle, rounded outwards by a pixel, and nothing while
-        // the card is not up. Written as an explicit rect rather than
-        // `Region { item: card }` so that "no card, no region" is one
-        // expression and cannot end up as a region of unknown size during the
-        // fade — a full-screen input region for 250ms is not a subtle bug.
-        mask: Region {
-            x: overlay.presence > 0.5 ? Math.floor(card.x) : 0
-            y: overlay.presence > 0.5 ? Math.floor(card.y) : 0
-            width: overlay.presence > 0.5 ? Math.ceil(card.width) : 0
-            height: overlay.presence > 0.5 ? Math.ceil(card.height) : 0
-        }
+        // The card, and nothing else. Everything outside this passes clicks
+        // through to whatever is underneath, which is the whole reason this
+        // window can cover the screen.
+        //
+        // `item` rather than an explicit rect. It was a rect, gated on
+        // `presence > 0.5` so that a half-faded card could not own input —
+        // which meant the window was *mapped with a 0x0 input region* and only
+        // grew one a frame later, once the fade had passed halfway. That is a
+        // region the surface has to be told about after the fact, and it left
+        // the card unclickable: no paste, and the buttons that used to be on
+        // it could not be pressed either. Tracking the item is the form
+        // Quickshell maintains itself, and the region is right on the first
+        // frame rather than after an animation.
+        //
+        // The card being clickable during its own fade-out is the trade, and
+        // it is the right way round: a click landing on a card that is on its
+        // way out does what the card said it would do.
+        mask: Region { item: card }
 
         // ---- debug ----------------------------------------------------------
         //
@@ -193,10 +200,12 @@ Variants {
                     presence: Math.round(overlay.presence * 100) / 100,
                     window: [overlay.width, overlay.height],
 
-                    // The input region, which is the whole point of the window:
-                    // everything outside this rectangle passes clicks through.
-                    mask: [overlay.mask.x, overlay.mask.y,
-                           overlay.mask.width, overlay.mask.height],
+                    // Is the surface being given pointer events at all? This
+                    // is the first fork when the card does nothing: no hover
+                    // and no clicks means the compositor is not routing to
+                    // this window, and nothing in the QML can be at fault.
+                    hovered: card.hovered,
+                    clicks: card.clickCount,
 
                     card: [card.x, card.y, card.width, card.height],
                     aura: [aura.x, aura.y, aura.width, aura.height],
