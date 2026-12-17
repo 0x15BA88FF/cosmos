@@ -20,9 +20,33 @@ mkFeature args {
     # the Hyprland session before this commit (see modules/hyprland.nix).
     security.pam.services.cosmos-lock = { };
   };
-  user = { pkgs, ... }: {
+  user =
+    { pkgs, ... }:
+    let
+      # whisper.cpp's medium English model, from the upstream release on
+      # Hugging Face. 1.4GB, so it is fetched once into the store and linked,
+      # never vendored into this repo.
+      #
+      # The hash is the file's own sha256, which Hugging Face publishes in the
+      # `x-linked-etag` header of a HEAD request against the resolve URL — so
+      # it was read without downloading the file to compute it.
+      #
+      # medium.en rather than medium: English-only models are meaningfully
+      # more accurate at the same size and this shell dictates in English. See
+      # Config.whisperModel for the other half of that choice.
+      whisperModel = pkgs.fetchurl {
+        url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin";
+        hash = "sha256-zDfpNHgzjsdwAoGnrDChASiSnrj0J92i6GX6qPbaQ1Y=";
+      };
+    in
+  {
     packages = with pkgs; [
       cava
+      # whisper.cpp, for dictation. `whisper-stream` is the binary that
+      # matters: it captures the default input and prints a block of text per
+      # utterance, which is what DictationService parses. The rest of the
+      # package comes along with it.
+      whisper-cpp
       udisks2
       # curl, for the clock panel's weather page: WeatherService shells out to
       # it for one Open-Meteo request every fifteen minutes. A Quickshell
@@ -99,6 +123,16 @@ mkFeature args {
       # A link rather than a second copy: it is the same store path the
       # package already brings in, so this costs a symlink and nothing else.
       ".local/share/cosmos/wordnet/dict" = "${pkgs.wordnet}/dict";
+
+      # The dictation model, where Config.whisperModel looks for it. A link to
+      # the store path above, so the 1.4GB exists once and this costs nothing.
+      #
+      # Linked rather than passed to whisper-stream as a store path directly,
+      # for the same reason WordNet is: the shell should name a stable path it
+      # can test for, not a hash that changes whenever the pin moves. A
+      # session started before the first rebuild finds nothing there and says
+      # so through `ipc call dictation state` rather than failing silently.
+      ".local/share/cosmos/whisper/ggml-medium.en.bin" = whisperModel;
     };
   };
 }

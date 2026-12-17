@@ -97,15 +97,53 @@ PanelWindow {
     readonly property int originX: overlay.monitorKnown ? overlay.monitor.x : 0
     readonly property int originY: overlay.monitorKnown ? overlay.monitor.y : 0
 
-    // Window coordinates for the aura and the card. The origin is the
+    // ---- following the cursor ---------------------------------------------
+    //
+    // The window covers the screen and takes the pointer, so it is told where
+    // the pointer is — every motion event, at the rate the pointer actually
+    // moves. That is the position the aura and the card follow.
+    //
+    // This replaces polling `hyprctl cursorpos` on a 20Hz timer, which is what
+    // this did before the mask came off and the only thing available then.
+    // Thirty subprocesses a second produced a position that was already stale
+    // when it arrived and moved in visible steps between readings. Motion
+    // events cost nothing and are frame-accurate.
+    //
+    // A HoverHandler, not the backdrop MouseArea: a MouseArea stops updating
+    // `mouseX`/`mouseY` the moment a child takes the hover, so the aura would
+    // freeze exactly when the pointer moved onto the card. Hover propagates up
+    // to ancestors, and a HoverHandler on the window's own content item is an
+    // ancestor of everything here, so it keeps seeing the pointer wherever it
+    // is.
+    //
+    // `hyprctl` is still what places the aura for the *first* frame, before
+    // any motion has happened — see DictationService.cursorX. After that this
+    // takes over and the poll stops.
+    HoverHandler {
+        id: pointer
+
+        onPointChanged: {
+            if (pointer.hovered)
+                DictationService.pointerLive = true;
+        }
+    }
+
+    readonly property bool pointerTracked: pointer.hovered
+        && DictationService.pointerLive
+
+    // Window coordinates for the aura and the card. The fallback origin is the
     // monitor's, because `hyprctl cursorpos` answers in Hyprland's global
-    // layout coordinates and this window's are the output's.
-    readonly property real cursorLocalX: DictationService.cursorKnown
-        ? DictationService.cursorX - overlay.originX
-        : overlay.width / 2
-    readonly property real cursorLocalY: DictationService.cursorKnown
-        ? DictationService.cursorY - overlay.originY
-        : overlay.height / 2
+    // layout coordinates while this window's are the output's.
+    readonly property real cursorLocalX: overlay.pointerTracked
+        ? pointer.point.position.x
+        : (DictationService.cursorKnown
+            ? DictationService.cursorX - overlay.originX
+            : overlay.width / 2)
+    readonly property real cursorLocalY: overlay.pointerTracked
+        ? pointer.point.position.y
+        : (DictationService.cursorKnown
+            ? DictationService.cursorY - overlay.originY
+            : overlay.height / 2)
 
     // Only mapped while there is something to show, and only on the screen
     // the cursor is on. An overlay left mapped would keep a transparent
@@ -231,9 +269,10 @@ PanelWindow {
                 // and no clicks means the compositor is not routing to
                 // this window, and nothing in the QML can be at fault.
                 cardHovered: card.hovered,
-                windowHovered: backdrop.containsMouse,
-                pointer: [Math.round(backdrop.mouseX),
-                          Math.round(backdrop.mouseY)],
+                windowHovered: pointer.hovered,
+                pointerLive: DictationService.pointerLive,
+                pointerAt: [Math.round(overlay.cursorLocalX),
+                            Math.round(overlay.cursorLocalY)],
                 cardClicks: card.clickCount,
                 backdropClicks: backdrop.clicks,
 

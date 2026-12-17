@@ -7,33 +7,33 @@ import QtQuick
 
 import "../config"
 
-// Speech to text, as it looks to the user: a glow where the cursor is and a
-// card beside it filling with words, which you click to drop the transcript
-// into whatever has focus.
+// Speech to text: a glow where the cursor is and a card beside it filling
+// with words, which you click to drop the transcript into whatever has focus.
 //
-// **This is a demo.** No recogniser is wired in. `start()` plays a scripted
-// sentence back at a speaking cadence and synthesises the levels the aura
-// pulses to, so the whole surface — the aura, the card, the per-word reveal,
-// the paste — can be looked at and tuned before there is anything to listen
-// to. Everything a real backend would have to provide is already named and
-// in one place:
+// **whisper.cpp does the listening now.** `whisper-stream` runs for as long as
+// a session does, capturing the default input and printing a block of text per
+// utterance; this parses those blocks into words and the overlay draws them.
+// The model is pinned and linked by modules/quickshell.nix — see
+// Config.whisperModel.
 //
-//   transcript / partial / words   what has been heard
-//   level / bars                   how loud it is, overall and per band
-//   phase                          where the session is
+// Voice-activity mode (`--step 0`) rather than the sliding window, and that
+// choice is the parser. With a step size whisper-stream re-prints the whole
+// window every chunk over `\33[2K\r`, so the output is a terminal animation
+// and reading it means undoing one. In VAD mode it waits for you to stop
+// talking and emits a delimited block:
 //
-// Swapping the demo out means calling `hypothesise()` and `commit()` from a
-// recogniser instead of from the script timer below, and replacing the
-// synthesis block with real input levels. The overlay reads only the
-// properties above and has no idea which is feeding it.
+//     ### Transcription 3 START | t0 = 0 ms | t1 = 2900 ms
+//     this is what you said
+//     ### Transcription 3 END
 //
-// Why the levels are synthesised rather than taken from the mic: cava can do
-// it (CavaService already parses its ASCII frames) but it names its input
-// device in a config file, so a mic-reactive build needs a generated config
-// per session and a device that exists. Against a scripted sentence it would
-// also be *wrong* — the bars would move while the demo was silent and sit
-// still while words appeared. Synthesised from the script, the pulse and the
-// words are the same event, which is what it will look like once it is real.
+// which is a format, not a redraw. The cost is that words land per utterance
+// rather than per word, so the card fills in phrases. That is also closer to
+// what the text will be: whisper revises freely inside an utterance and
+// anything shown sooner would be shown wrong.
+//
+// What a demo still exists for: `ipc call dictation demo` plays a scripted
+// sentence at a speaking cadence with no microphone involved, which is how the
+// surface gets looked at and tuned without talking to it.
 Singleton {
     id: root
 
@@ -80,6 +80,30 @@ Singleton {
     // Non-empty transcript, i.e. there is something worth pasting
     readonly property bool hasText: root.words.length > 0
 
+    // ---- the engine -------------------------------------------------------
+
+    // Whisper has loaded the model and is listening. It prints
+    // "[Start speaking]" once it is ready, and that can take a few seconds on
+    // the medium model, so the card says nothing until it is true.
+    property bool engineReady: false
+
+    // Whatever whisper-stream wrote to stderr, read back through `state`.
+    // This is where "no such model" and "no capture device" arrive.
+    property string engineError: ""
+
+    // Scripted sentence instead of a microphone. Off unless `demo` asked.
+    property bool demoMode: false
+
+    // Something went wrong and here is the sentence for it, shown on the card
+    // where the words would be.
+    //
+    // The card has no room for a status line any more and should not grow
+    // one — but a session that opens, listens to nothing and closes again
+    // with no explanation is the worst thing this feature can do, and before
+    // the first rebuild that is exactly what happens: `whisper-stream` is not
+    // on PATH yet. An error is text, the card shows text, so it goes there.
+    property string notice: ""
+
     // ---- levels -----------------------------------------------------------
 
     // Overall loudness, 0..1. The aura's bloom radius and the ripples' opacity
@@ -102,6 +126,12 @@ Singleton {
     // aura in the middle of the screen rather than in the top-left corner,
     // which is what (0, 0) would look like.
     property bool cursorKnown: false
+
+    // Set by the overlay once it starts receiving pointer motion of its own.
+    // From then on it knows better than this service does where the cursor is,
+    // and the `hyprctl` poll below stops — it only exists to place the aura
+    // for the first frame, before any motion has happened.
+    property bool pointerLive: false
 
     // Whatever the cursor poll wrote to stderr, read back through the `state`
     // IPC. Only arrives when the loop exits, i.e. when the session ends.
@@ -160,13 +190,25 @@ Singleton {
         root.lastPasteError = "";
 
         script.index = 0;
+        root.engineReady = false;
+        root.engineError = "";
+        root.notice = "";
+        root.chunk = "";
+        root.inChunk = false;
+        root.pointerLive = false;
 
-        // Setting the phase is what starts everything else: the cursor poll and
-        // the level synthesis are both bound to it, and the overlay maps itself
-        // off `active`. Nothing here starts them by hand.
+        // Setting the phase is what starts everything else: the cursor poll,
+        // the level synthesis and whisper-stream itself are all bound to it,
+        // and the overlay maps itself off `active`. Nothing here starts them
+        // by hand.
         root.phase = root.phaseListening;
 
-        script.restart();
+        if (root.demoMode) {
+            script.restart();
+        } else {
+            whisper.running = true;
+            startup.restart();
+        }
     }
 
     // Stop listening and keep whatever landed. The card stays up on `ready`
@@ -177,7 +219,13 @@ Singleton {
             return;
 
         script.stop();
+        startup.stop();
+        whisper.running = false;
         settle.restart();
+
+        // Whatever whisper had mid-utterance is lost — it only emits on a
+        // completed block — so the unstable text is committed here rather
+        // than thrown away with the process.
 
         // An unstable word at the moment you stop is still a word you said
         if (root.partial !== "")
@@ -197,7 +245,11 @@ Singleton {
     // Put the overlay away without pasting
     function dismiss(): void {
         script.stop();
+        startup.stop();
         settle.stop();
+        whisper.running = false;
+        root.demoMode = false;
+        root.notice = "";
         root.phase = root.phaseIdle;
         root.partial = "";
         root.level = 0;
@@ -259,6 +311,136 @@ Singleton {
 
         root.phase = root.phaseCopied;
         sent.restart();
+    }
+
+    // ---- whisper ----------------------------------------------------------
+
+    // Accumulates the lines of one "### Transcription N" block
+    property string chunk: ""
+    property bool inChunk: false
+
+    // `running` is set by hand rather than bound to the phase.
+    //
+    // A binding looks tidier and breaks on the first failure: when a process
+    // cannot start, Quickshell writes `running = false` itself, which
+    // overwrites the binding — so the session after a failed one would never
+    // start the engine again, with nothing in the code to say why.
+    Process {
+        id: whisper
+
+        // `--step 0` selects voice-activity mode, which is what makes the
+        // output parseable (see the note at the top of this file). `--length`
+        // is how much audio one utterance may be; `-vth` is how loud it has to
+        // be to count as speech at all.
+        command: [
+            "whisper-stream",
+            "-m", Config.whisperModel,
+            "-t", String(Config.whisperThreads),
+            "--step", "0",
+            "--length", String(Config.whisperUtteranceMs),
+            "-vth", String(Config.whisperVadThreshold),
+            "-l", "en"
+        ]
+
+        stdout: SplitParser {
+            splitMarker: "\n"
+            onRead: line => root.ingest(line)
+        }
+
+        // Collected rather than left to the log: a missing model or a missing
+        // capture device is a sentence of stderr the user needs, and the card
+        // is the wrong place to put it. `ipc call dictation state` is where to
+        // look.
+        stderr: StdioCollector {
+            onStreamFinished: root.engineError = String(text || "").trim()
+        }
+
+        onExited: function (exitCode, exitStatus) {
+            if (!root.listening || root.demoMode)
+                return;
+
+            // The engine dying mid-session is not something to hide. If it
+            // had already started listening, keep what it heard and end the
+            // session; if it never got that far, it failed to run at all and
+            // the reason is worth a sentence on the card.
+            if (!root.engineReady)
+                root.notice = root.engineError !== ""
+                    ? root.engineError
+                    : "whisper-stream would not start. Is whisper-cpp "
+                        + "installed? It arrives with a rebuild.";
+
+            root.stop();
+        }
+    }
+
+    // One line of whisper-stream's output.
+    function ingest(line: string): void {
+        const text = String(line);
+
+        // Matched without its brackets on purpose. whisper prints
+        // "[Start speaking]", and the brackets are decoration that costs
+        // nothing to stop depending on.
+        if (text.indexOf("Start speaking") !== -1) {
+            root.engineReady = true;
+            return;
+        }
+
+        if (text.indexOf("### Transcription") === 0) {
+            if (text.indexOf("START") !== -1) {
+                root.chunk = "";
+                root.inChunk = true;
+            } else {
+                root.flush();
+                root.inChunk = false;
+            }
+            return;
+        }
+
+        if (!root.inChunk)
+            return;
+
+        const piece = text.trim();
+        if (piece === "")
+            return;
+
+        root.chunk += (root.chunk === "" ? "" : " ") + piece;
+
+        // Show the block as it is read, dim, and replace it with committed
+        // words when it ends. Within one block this is the hypothesis.
+        root.partial = root.clean(root.chunk);
+
+        // Each line that arrives is speech happening, which is all the aura
+        // gets to know about loudness — see the level block below.
+        levels.energy = 1;
+    }
+
+    // Commit the finished block, word by word so the card can reveal them.
+    function flush(): void {
+        const text = root.clean(root.chunk);
+        root.chunk = "";
+        root.partial = "";
+
+        if (text === "")
+            return;
+
+        const parts = text.split(/\s+/).filter(w => w !== "");
+        if (parts.length === 0)
+            return;
+
+        root.words = root.words.concat(parts);
+    }
+
+    // Whisper annotates what it could not transcribe, and those annotations
+    // are not words anyone said. `[BLANK_AUDIO]`, `(wind blowing)`,
+    // `[ Silence ]` and friends are bracketed, which is the one thing they
+    // reliably have in common.
+    function clean(text: string): string {
+        return String(text ?? "")
+            .replace(/\[[^\]]*\]/g, " ")
+            .replace(/\([^)]*\)/g, " ")
+            .replace(/\*[^*]*\*/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
     }
 
     // ---- the demo script --------------------------------------------------
@@ -339,6 +521,30 @@ Singleton {
         }
     }
 
+    // Nothing from the engine for this long and it is not coming.
+    //
+    // Loading the medium model takes seconds, not milliseconds, so this
+    // cannot be short — but a process that fails to *exec* may never exit
+    // either, and without this the overlay would sit open listening to
+    // nothing for as long as the user left it there.
+    Timer {
+        id: startup
+
+        interval: Config.whisperStartupTimeout
+        repeat: false
+
+        onTriggered: {
+            if (!root.listening || root.demoMode || root.engineReady)
+                return;
+
+            root.notice = root.engineError !== ""
+                ? root.engineError
+                : "whisper did not start listening. Check the model at "
+                    + Config.whisperModel;
+            root.stop();
+        }
+    }
+
     // After `stop()` the levels fall rather than cutting to zero, so the aura
     // settles instead of snapping shut while the card is still up waiting to
     // be clicked.
@@ -406,10 +612,23 @@ Singleton {
         onTriggered: {
             levels.clock += 0.016;
 
-            // Words land every 110–520ms and the envelope has to still be
-            // falling when the next one arrives, or each word would read as an
-            // isolated blip
+            // The envelope has to still be falling when the next burst
+            // arrives, or every word would read as an isolated blip.
             levels.energy *= 0.94;
+
+            // A floor while a session is up, so the aura breathes between
+            // utterances instead of going out and relighting.
+            //
+            // This is the honest limit of what the aura knows. Whisper's VAD
+            // tells us *that* someone is speaking, never how loudly — the
+            // energy above is pumped once per line of transcription, which is
+            // speech happening rather than speech measured. True level
+            // metering needs a second capture of the same source (cava can do
+            // it; CavaService already parses its frames) and a generated
+            // config naming the device. Not wired, and the aura does not
+            // pretend otherwise: it breathes, and it swells when words land.
+            if (root.listening)
+                levels.energy = Math.max(levels.energy, 0.18);
 
             const out = [];
             let sum = 0;
@@ -450,18 +669,23 @@ Singleton {
 
     // ---- the cursor -------------------------------------------------------
     //
-    // Hyprland has no push for pointer motion and Quickshell 0.3 exposes no
-    // cursor position, so this polls. One shell loop rather than one Process
-    // per reading, and only while a session is up — an idle shell runs nothing.
+    // Where to put the aura on the *first* frame, and nothing more.
     //
-    // The cost is an `hyprctl` exec every `cursorInterval`. That is the price
-    // of the aura following the cursor at all today; when a cursor position
-    // lands in Quickshell or Hyprland grows an event for it, this is the only
-    // thing that has to change.
+    // This used to run for the whole session at 20Hz, because the overlay had
+    // no other way to know where the pointer was. It does now: the window
+    // covers the screen and takes pointer input, so it is told about every
+    // motion event directly (see the HoverHandler in DictationOverlay). The
+    // poll stops the moment that takes over — which is the first time the
+    // pointer moves — so a session that starts and stays still costs a few
+    // `hyprctl` reads and a session that does not costs almost none.
+    //
+    // It cannot be dropped entirely: before any motion has happened there has
+    // been no event to learn the position from, and an aura that waited for
+    // the user to jiggle the mouse would open in the middle of the screen.
     Process {
         id: cursorPoll
 
-        running: root.active
+        running: root.active && !root.pointerLive
         command: ["sh", "-c",
                   "while :; do hyprctl cursorpos; sleep "
                   + (root.cursorInterval / 1000) + "; done"]
@@ -525,11 +749,33 @@ Singleton {
         target: "dictation"
 
         function start(): void { root.start(); }
+
+        // The scripted sentence, with no microphone involved. For looking at
+        // the surface without talking to it.
+        function demo(): void {
+            root.dismiss();
+            root.demoMode = true;
+            root.start();
+        }
+
         function stop(): void { root.stop(); }
         function toggle(): void { root.toggle(); }
         function dismiss(): void { root.dismiss(); }
         function paste(): void { root.paste(); }
         function copy(): void { root.copy(); }
+
+        // One line of whisper-stream output, as if the engine had printed it.
+        // The parser is the part of this service most likely to be wrong and
+        // the part hardest to reach — it needs a microphone, a model and
+        // someone talking. This reaches it with none of them.
+        //
+        // One caveat when using it, and it is the IPC's, not the parser's: an
+        // argument that *starts* with "[" arrives with its brackets stripped,
+        // so `feed "[BLANK_AUDIO]"` is received as "BLANK_AUDIO" and looks
+        // exactly like a parser that fails to drop artefacts. Measured; a
+        // bracket anywhere but the first character survives. Real lines come
+        // off the process's stdout through SplitParser and never touch this.
+        function feed(line: string): void { root.ingest(String(line)); }
 
         // Put the aura somewhere without a mouse, for demoing over a
         // screen recording or in a nested session that has no pointer
@@ -542,6 +788,10 @@ Singleton {
         function state(): string {
             return JSON.stringify({
                 phase: root.phase,
+                engineReady: root.engineReady,
+                engineError: root.engineError,
+                notice: root.notice,
+                demoMode: root.demoMode,
                 words: root.words.length,
                 transcript: root.transcript,
                 partial: root.partial,
@@ -549,6 +799,7 @@ Singleton {
                 cursor: [root.cursorX, root.cursorY],
                 cursorKnown: root.cursorKnown,
                 cursorError: root.cursorError,
+                pointerLive: root.pointerLive,
                 pasteExit: root.lastPasteExit,
                 pasteError: root.lastPasteError
             }, null, 2);

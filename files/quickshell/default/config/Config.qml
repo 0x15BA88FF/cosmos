@@ -1450,6 +1450,41 @@ Singleton {
   // that the definition is there by the time the eye has left the field.
   readonly property int dictionaryLookupDelay: 220
 
+  // ---- dictation --------------------------------------------------------
+  //
+  // whisper.cpp's model, linked here from the Hugging Face release by
+  // modules/quickshell.nix. Absent until the system is rebuilt, which is a
+  // session that opens, says nothing and reports the reason through
+  // `ipc call dictation state`.
+  //
+  // medium.en rather than medium: the English-only models are meaningfully
+  // more accurate at the same size, and this shell dictates in English. To
+  // dictate in anything else, change the file here *and* the derivation in
+  // modules/quickshell.nix, and drop the `-l en` in DictationService.
+  readonly property string whisperModel:
+      Quickshell.env("HOME") + "/.local/share/cosmos/whisper/ggml-medium.en.bin"
+
+  // Threads whisper decodes with. Dictation competes with whatever you are
+  // dictating *into*, so this is deliberately not every core: the medium
+  // model saturating a laptop makes the editor you are typing into stutter,
+  // which is the one thing the feature must not do.
+  readonly property int whisperThreads: 6
+
+  // Longest single utterance, in milliseconds. Whisper transcribes a block
+  // once voice activity stops; this caps how long it will go on listening to
+  // someone who does not pause.
+  readonly property int whisperUtteranceMs: 10000
+
+  // How loud counts as speech, 0..1. whisper-stream's own default, kept
+  // because it is tuned against the same VAD this uses.
+  readonly property real whisperVadThreshold: 0.6
+
+  // How long to wait for whisper to say it is listening before giving up, in
+  // milliseconds. Generous: loading the medium model off a cold page cache is
+  // seconds of work, and giving up on a session that was about to start is
+  // worse than waiting a moment longer for one that was not.
+  readonly property int whisperStartupTimeout: 45000
+
   // Unicode's emoji-test.txt, linked here from the `unicode-emoji` package by
   // modules/quickshell.nix. Absent until the system is rebuilt, which the
   // launcher's emoji mode says out loud rather than looking broken.

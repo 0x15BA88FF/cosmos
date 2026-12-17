@@ -1,23 +1,20 @@
 import QtQuick
 import QtQuick.Effects
 
-import "../common"
 import "../../config"
 import "../../services"
 
-// The card beside the aura: what has been heard, and the one click that puts
-// it in the focused window.
+// The card beside the aura: the words, and nothing else.
 //
-// This is the only part of the overlay that takes input — the window's mask is
-// this item's rectangle and nothing else (see DictationOverlay) — so the card
-// has to be the whole click target. The body is one MouseArea that pastes; the
-// two small buttons on the footer sit above it and take their own clicks
-// first, which is how you get a second and third action out of a surface whose
-// primary action is "click anywhere".
+// It carried a mic badge that pulsed, a state line ("Listening",
+// "Transcribed") and a word count. All gone. The glow at the cursor already
+// says a session is running, and it says it where the user is looking;
+// repeating that here in three more places turned a surface whose only job is
+// *the text you just said* into a status readout with the text underneath.
 //
-// It never takes the keyboard. The window asks for no focus at all, because
-// the window the transcript is going *into* has to keep it — a card that stole
-// focus to offer an Escape key would break the only thing it is for.
+// Left click types it into the focused window, right click copies it. Nothing
+// on the card says so — there is nowhere left to say it, and it is a thing you
+// learn once.
 Item {
     id: card
 
@@ -27,66 +24,32 @@ Item {
 
     readonly property color accent: Config.volumeColor
 
-    // Fixed, so the card does not resize itself on every word. Wide enough for
-    // about eight words a line, which is what makes the reveal read as speech
-    // filling a space rather than as a line of text growing.
+    // The session is over and this is the confirmation frame
+    readonly property bool done: DictationService.finished
+
+    // Fixed, so the card never resizes sideways as words arrive
     readonly property int bodyWidth: 332
     readonly property int padding: 16
 
     implicitWidth: card.bodyWidth + card.padding * 2
-    implicitHeight: layout.implicitHeight + card.padding * 2
 
-    // The card grows as the transcript wraps to another line. Animated, or
-    // each new line would be a jump — and the lines arrive mid-sentence, which
-    // is exactly when the user is reading.
-    Behavior on implicitHeight {
-        NumberAnimation {
-            duration: Config.durationSmooth
-            easing.type: Config.easingStandard
-        }
-    }
+    // Deliberately *not* animated.
+    //
+    // There was a `Behavior` here, and it is what made the whole card appear
+    // to animate every time a word landed: a word that wrapped the text onto
+    // another line grew the card, and the growth was a 200ms ease that moved
+    // every line already on it. Growth is instant now, and the only thing that
+    // animates is the word that just arrived.
+    implicitHeight: Math.max(flow.implicitHeight, 18) + card.padding * 2
 
     opacity: card.presence
     visible: card.presence > 0.001
 
-    // Lifts and settles rather than only fading: a card that fades in at its
-    // final position reads as a screenshot, one that travels a few pixels
-    // reads as something arriving.
+    // Lifts and settles as it opens rather than only fading
     transform: Translate { y: (1 - card.presence) * 10 }
 
     readonly property bool hovered: bodyHover.hovered
-
-    // The session is over and the card is showing its confirmation
-    readonly property bool done: DictationService.finished
-
-    // Clicks this card has received, for `dictationDebug`. Counted whatever
-    // the click goes on to do, so "did a pointer event arrive?" can be
-    // answered separately from "did the paste work?".
     readonly property int clickCount: body.clicks
-
-    // The whole state model as the user sees it: listening, waiting to be
-    // used, used — and which way it was used.
-    readonly property string headline: {
-        if (DictationService.phase === DictationService.phaseSent)
-            return "Typed";
-        if (DictationService.phase === DictationService.phaseCopied)
-            return "Copied";
-        if (DictationService.phase === DictationService.phaseReady)
-            return DictationService.hasText ? "Transcribed" : "Nothing heard";
-        return "Listening";
-    }
-
-    // Under the title, beside the icon. It was a line telling you what the
-    // clicks do; that is something you learn once and then read past forever,
-    // and the count is the one thing on this card that changes while you are
-    // watching it and is not already the transcript.
-    readonly property string hint: {
-        if (!DictationService.hasText)
-            return "no words yet";
-        return DictationService.words.length === 1
-            ? "1 word"
-            : DictationService.words.length + " words";
-    }
 
     // ---- the surface ------------------------------------------------------
 
@@ -120,7 +83,13 @@ Item {
         // says "over" instead of "instead of".
         color: Qt.alpha(Config.card, card.hovered ? 0.94 : 0.88)
         border.width: 1
-        border.color: Qt.alpha(card.accent, card.hovered ? 0.45 : 0.22)
+
+        // The only confirmation left now that no text says "Typed" or
+        // "Copied": the outline goes green for the moment the card is still up
+        // after an action. Colour where a word used to be.
+        border.color: card.done
+            ? Qt.alpha(Config.successColor, 0.9)
+            : Qt.alpha(card.accent, card.hovered ? 0.45 : 0.22)
 
         Behavior on color {
             ColorAnimation {
@@ -137,11 +106,6 @@ Item {
     }
 
     // ---- the two clicks -----------------------------------------------------
-    //
-    // Left types the transcript into the focused window, right puts it on the
-    // clipboard. The whole card is the target for both: it is the only part of
-    // this window that takes input at all (the mask), and splitting a surface
-    // that small into buttons gave targets too fiddly to hit.
     MouseArea {
         id: body
 
@@ -150,10 +114,9 @@ Item {
         cursorShape: DictationService.hasText
             ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-        // Counted for `dictationDebug`, whatever the click then does. The
-        // question "is this surface receiving pointer events at all?" has to
-        // be answerable without a working paste behind it — it is the first
-        // fork in diagnosing a card that does nothing when clicked.
+        // Counted for `dictationDebug` whatever the click then does, so "is
+        // this surface receiving pointer events?" stays answerable separately
+        // from "did the paste work?"
         property int clicks: 0
 
         onClicked: mouse => {
@@ -163,8 +126,7 @@ Item {
                 return;
 
             // A click while still listening means "that's enough, use it" —
-            // stopping first so the unstable word is committed and what gets
-            // used is the transcript that was on screen.
+            // stop first, so what gets used is the transcript on screen.
             if (DictationService.listening)
                 DictationService.stop();
 
@@ -177,205 +139,99 @@ Item {
         HoverHandler { id: bodyHover }
     }
 
-    // ---- content ----------------------------------------------------------
+    // ---- the transcript ------------------------------------------------
+    //
+    // A Flow of one Text per word, not one Text of the whole string, so each
+    // word can fade in as it lands.
+    //
+    // The Repeater is bound to the *count*, never to the array.
+    // `DictationService.words` is replaced wholesale on every commit — an
+    // array mutated in place fires no change signal — and a Repeater handed a
+    // new array resets its model: every delegate destroyed and rebuilt, so
+    // every word on the card re-animates each time another one arrives. Bound
+    // to the length it only ever appends, and the words already shown are left
+    // untouched.
+    Flow {
+        id: flow
 
-    Column {
-        id: layout
+        x: card.padding
+        y: card.padding
+        width: card.bodyWidth
+        spacing: 5
 
-        anchors.fill: parent
-        anchors.margins: card.padding
-        spacing: 12
+        Repeater {
+            model: DictationService.words.length
 
-        // ---- header: badge and state --------------------------------------
-        //
-        // No level meter here, and no spectrum. The audio is drawn once, at
-        // the cursor, where the user is already looking — a second copy of it
-        // on the card was the same information twice and made a surface whose
-        // job is *words* look like a surface whose job is sound.
-        Item {
-            width: parent.width
-            height: 30
+            Text {
+                id: word
 
-            // The mic. Breathes on its own clock rather than on the level:
-            // a disc that tracked the level was a waveform by another name,
-            // and this only has to say "live".
-            Rectangle {
-                id: badge
+                required property int index
 
-                property real pulse: 0
+                text: DictationService.words[word.index] || ""
+                font.pixelSize: 14
+                color: Config.foregroundColor
 
-                SequentialAnimation on pulse {
-                    running: DictationService.listening
-                    loops: Animation.Infinite
+                // Starting state for the entry animation below. Plain values,
+                // not bindings, so the animation can write over them.
+                opacity: 0
+
+                transform: Translate { id: lift; y: 4 }
+
+                // Runs once, on creation, for the word that was just added.
+                // Nothing already on the card moves.
+                ParallelAnimation {
+                    running: true
+
                     NumberAnimation {
+                        target: word
+                        property: "opacity"
                         to: 1
-                        duration: Config.durationPulse
-                        easing.type: Config.easingPulse
+                        duration: Config.durationSmooth
+                        easing.type: Config.easingStandard
                     }
+
                     NumberAnimation {
+                        target: lift
+                        property: "y"
                         to: 0
-                        duration: Config.durationPulse
-                        easing.type: Config.easingPulse
+                        duration: Config.durationSmooth
+                        easing.type: Config.easingStandard
                     }
-                }
-
-                anchors.verticalCenter: parent.verticalCenter
-                width: 30
-                height: 30
-                radius: 15
-                antialiasing: true
-                color: Qt.alpha(card.done ? Config.successColor : card.accent,
-                                0.16 + 0.14 * badge.pulse)
-
-                Rectangle {
-                    readonly property real r: 15 + 4 * badge.pulse
-
-                    anchors.centerIn: parent
-                    width: r * 2
-                    height: r * 2
-                    radius: r
-                    antialiasing: true
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Qt.alpha(card.accent, 0.4 * badge.pulse)
-                }
-
-                Icon {
-                    anchors.centerIn: parent
-                    name: card.done ? "check" : "mic"
-                    size: 15
-                    color: card.done ? Config.successColor : card.accent
-                }
-            }
-
-            Column {
-                anchors.left: badge.right
-                anchors.leftMargin: 10
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-
-                Text {
-                    width: parent.width
-                    text: card.headline
-                    color: Config.foregroundColor
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-
-                Text {
-                    width: parent.width
-                    text: card.hint
-                    color: Qt.alpha(Config.foregroundColor, 0.5)
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
                 }
             }
         }
 
-        // ---- the transcript ------------------------------------------------
-        //
-        // A Flow of one Text per word, not one Text of the whole string. The
-        // reveal is the reason: each word fades up from the accent colour and
-        // rises a couple of pixels as it lands, which cannot be done to part
-        // of a single Text item. The partial hypothesis trails behind them,
-        // dim, and is replaced by a committed word a beat later.
-        Flow {
-            id: flow
-
-            width: parent.width
-            spacing: 5
-
-            // The *count*, not the array.
-            //
-            // `DictationService.words` is replaced wholesale on every commit —
-            // it has to be, since mutating an array in place fires no change
-            // signal — and a Repeater handed a new array resets its model:
-            // every delegate is destroyed and rebuilt. So every word already on
-            // the card restarted its entry animation each time another word
-            // landed, four times a second. Measured as the committed text being
-            // invisible in a frame grabbed just after a commit, and as the
-            // whole line flickering in motion.
-            //
-            // Bound to the length, the Repeater only ever *appends* a delegate.
-            // The words already shown are left alone and only the new one
-            // animates, which is what the reveal was supposed to be.
-            Repeater {
-                model: DictationService.words.length
-
-                Text {
-                    id: word
-
-                    required property int index
-
-                    text: DictationService.words[word.index] || ""
-                    font.pixelSize: 14
-                    color: Config.foregroundColor
-
-                    // Starting state of the entry animation below. Set as
-                    // plain values, not bindings, so the animation can write
-                    // over them without the binding fighting back.
-                    opacity: 0
-
-                    transform: Translate { id: lift; y: 5 }
-
-                    ParallelAnimation {
-                        id: entry
-
-                        running: true
-
-                        NumberAnimation {
-                            target: word
-                            property: "opacity"
-                            to: 1
-                            duration: Config.durationSmooth
-                            easing.type: Config.easingStandard
-                        }
-
-                        NumberAnimation {
-                            target: lift
-                            property: "y"
-                            to: 0
-                            duration: Config.durationSmooth
-                            easing.type: Config.easingStandard
-                        }
-
-                        // Lands lit and cools to the text colour. Short — the
-                        // words arrive about four a second and a slow fade
-                        // would leave half the sentence glowing.
-                        ColorAnimation {
-                            target: word
-                            property: "color"
-                            from: card.accent
-                            to: Config.foregroundColor
-                            duration: Config.durationStandard
-                            easing.type: Config.easingStandard
-                        }
-                    }
-                }
-            }
-
-            // The unstable word. Italic and half-lit, the convention every
-            // dictation UI uses for "heard, not confirmed".
-            Text {
-                visible: DictationService.partial !== ""
-                text: DictationService.partial
-                font.pixelSize: 14
-                font.italic: true
-                color: Qt.alpha(card.accent, 0.72)
-            }
-
-            // Nothing yet. Takes the place of the first word so the card opens
-            // at its full height instead of growing by a line immediately.
-            Text {
-                visible: !DictationService.hasText
-                    && DictationService.partial === ""
-                text: "…"
-                font.pixelSize: 14
-                color: Qt.alpha(Config.foregroundColor, 0.3)
-            }
+        // What whisper has heard but not settled on. Italic and half-lit, the
+        // convention every dictation UI uses for an unstable hypothesis.
+        Text {
+            visible: DictationService.partial !== ""
+            text: DictationService.partial
+            font.pixelSize: 14
+            font.italic: true
+            color: Qt.alpha(card.accent, 0.72)
         }
 
+        // Nothing heard yet, so the card opens at a sensible size rather than
+        // as a bare rounded sliver
+        Text {
+            visible: !DictationService.hasText
+                && DictationService.partial === ""
+                && DictationService.notice === ""
+            text: "…"
+            font.pixelSize: 14
+            color: Qt.alpha(Config.foregroundColor, 0.3)
+        }
+
+        // Something went wrong, in words, in the place the words go. The card
+        // has nowhere else to put it and a session that fails in silence is
+        // worse than one that takes a line to explain itself.
+        Text {
+            width: flow.width
+            visible: DictationService.notice !== ""
+            text: DictationService.notice
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
+            color: Config.dangerColor
+        }
     }
 }
