@@ -76,14 +76,16 @@ Item {
         return "Listening";
     }
 
+    // Under the title, beside the icon. It was a line telling you what the
+    // clicks do; that is something you learn once and then read past forever,
+    // and the count is the one thing on this card that changes while you are
+    // watching it and is not already the transcript.
     readonly property string hint: {
-        if (DictationService.phase === DictationService.phaseSent)
-            return "Into the focused window";
-        if (DictationService.phase === DictationService.phaseCopied)
-            return "On the clipboard";
         if (!DictationService.hasText)
-            return "Speak, or press the key again to stop";
-        return "Click to type it, right click to copy";
+            return "no words yet";
+        return DictationService.words.length === 1
+            ? "1 word"
+            : DictationService.words.length + " words";
     }
 
     // ---- the surface ------------------------------------------------------
@@ -131,20 +133,6 @@ Item {
                 duration: Config.durationQuick
                 easing.type: Config.easingStandard
             }
-        }
-
-        // A hairline of accent along the top edge. Static: it used to
-        // brighten with the level, which made it one more waveform on a card
-        // that should not have one.
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: surface.radius
-            anchors.rightMargin: surface.radius
-            height: 1.5
-            radius: 0.75
-            color: Qt.alpha(card.accent, 0.45)
         }
     }
 
@@ -389,35 +377,5 @@ Item {
             }
         }
 
-        // ---- footer ----------------------------------------------------------
-        //
-        // No buttons. There were two — copy and discard — and they were 22px
-        // targets on a surface the user could not reliably hit at all; a
-        // control you cannot press is worse than no control, because it still
-        // asks to be tried. Both actions moved onto the clicks the card
-        // already takes, and this line is where they are written down.
-        Item {
-            width: parent.width
-            height: 16
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: DictationService.words.length === 1
-                    ? "1 word"
-                    : DictationService.words.length + " words"
-                color: Qt.alpha(Config.foregroundColor, 0.4)
-                font.pixelSize: 10
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                visible: DictationService.hasText && !card.done
-                text: "click types · right click copies"
-                color: Qt.alpha(Config.foregroundColor, 0.4)
-                font.pixelSize: 10
-            }
-        }
     }
 }
