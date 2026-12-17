@@ -4,6 +4,29 @@ mkFeature args {
   system = { cfg, pkgs, lib, config, ... }: {
     programs.hyprland.enable = true;
 
+    # Where hyprland.lua looks for its plugins.
+    #
+    # A plugin is loaded by absolute path, and a Nix store path cannot be
+    # written into files/hyprland/hyprland.lua -- that file is static data, not
+    # a template. So the path arrives as environment instead: the lua reads
+    # this variable and loads what it finds under it, which keeps the config
+    # free of a hash that changes on every rebuild of the plugin.
+    #
+    # `symlinkJoin` rather than the single package because this is a plugin
+    # *directory*: a second plugin is another line in the list and no change to
+    # the config. It is also the one documented way of doing this on NixOS that
+    # does not route through hyprpm -- and hyprpm would want to compile the
+    # plugin against Hyprland at runtime, out of the store, on a machine with
+    # no toolchain in its profile.
+    #
+    # Note it is a *session* variable: it reaches Hyprland at login and not
+    # before, so the plugin appears after a logout and back in, not on
+    # `nixos-rebuild switch` alone.
+    environment.sessionVariables.HYPR_PLUGIN_DIR = pkgs.symlinkJoin {
+      name = "hyprland-plugins";
+      paths = [ pkgs.hyprglass ];
+    };
+
     # hypridle's lock command below is the shell's lock screen, which needs
     # quickshell's config dir linked and its `cosmos-lock` PAM stack declared.
     # Named rather than assumed: a profile happening to enable both is not the
@@ -78,6 +101,11 @@ mkFeature args {
       hyprlock
       hyprpicker
       hyprsunset
+      # The glass the decoration block draws with. In packages as well as in
+      # HYPR_PLUGIN_DIR above so that `hyprctl hyprglass status` has something
+      # to talk to and the .so can be loaded by hand while tuning; the symlink
+      # join is what the config actually loads.
+      hyprglass
       # OCR for the control centre's Tools page: grim and slurp take the
       # region, tesseract reads it, wl-copy takes the text.
       #

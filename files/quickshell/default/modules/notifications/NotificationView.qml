@@ -20,6 +20,11 @@ Item {
 
     readonly property bool active: NotificationService.panelOpen
 
+    // The surface the island's keyboard ring walks, and the one that answers
+    // its scrolling hooks: the panel itself, not this wrapper. This item is
+    // only the size bookkeeping above. See IslandModule.activeViewRoot.
+    readonly property alias panel: panel
+
     readonly property real targetHeight: root.active
         ? Config.notificationPanelHeight : 0
 

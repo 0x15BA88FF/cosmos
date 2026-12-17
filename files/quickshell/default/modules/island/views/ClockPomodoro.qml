@@ -9,20 +9,24 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// The clock panel's second view: the pomodoro.
+// The clock panel's third view: the pomodoro.
 //
 // One ring, the phase it is in, and four markers for the cycle. The sequence
 // itself — which phase follows which, what counts as a completed session,
-// which break starts itself — is PomodoroService's; this draws it and presses
-// its three buttons.
+// which break starts itself — is PomodoroService's; this draws it.
 //
-// Laid out like the timer view and on purpose: the controls pinned at the
-// bottom, the markers just above them, the ring centred in what is left. Paging
-// between the two should move the *content* and not the furniture.
+// Laid out like the timer view and on purpose: the ring centred, the markers
+// pinned under it. Paging between the two should move the *content* and not the
+// furniture.
+//
+// The three controls — reset, the phase button, skip — are in the panel's bar
+// now (ClockBarActions), in the same order they sat in across the bottom of this
+// page. Each of the eight pages puts its primary action in the same place, which
+// is the whole reason the bar exists; what this page got out of it is the room,
+// so the ring is centred on the page rather than above a row of buttons.
 Item {
     id: root
 
-    readonly property bool running: PomodoroService.running
     readonly property bool paused: PomodoroService.paused
     readonly property bool onBreak: PomodoroService.onBreak
 
@@ -49,7 +53,10 @@ Item {
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -10
+        // Centres the ring *and* the markers under it as one block, the same
+        // arithmetic the timer page does: a shorter tail there than here, so
+        // the two offsets differ and neither is the other rounded off.
+        anchors.verticalCenterOffset: -12
 
         width: Config.clockRingSize
         height: Config.clockRingSize
@@ -89,8 +96,8 @@ Item {
     Row {
         id: markers
 
-        anchors.bottom: controls.top
-        anchors.bottomMargin: 10
+        anchors.top: ring.bottom
+        anchors.topMargin: 14
         anchors.horizontalCenter: parent.horizontalCenter
 
         spacing: 6
@@ -129,78 +136,6 @@ Item {
                         easing.type: Config.easingStandard
                     }
                 }
-            }
-        }
-    }
-
-    // ---- the controls -----------------------------------------------------
-
-    Row {
-        id: controls
-
-        anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-
-        spacing: 8
-
-        IconButton {
-            width: 28
-            height: 28
-
-            icon: "rotate-ccw"
-            iconSize: 14
-
-            onClicked: {
-                IslandService.interact();
-                PomodoroService.reset();
-            }
-
-            // The cycle's markers survive a reset — it restarts this phase, not
-            // your afternoon — and a long press is the way to clear them, which
-            // is the same "hold for the destructive half" the island's power
-            // actions use.
-            longClickEnabled: true
-            onLongClicked: {
-                IslandService.interact();
-                PomodoroService.clearCycle();
-            }
-
-            Tooltip { text: "Reset the phase · hold to clear the cycle" }
-        }
-
-        IconButton {
-            width: 34
-            height: 34
-
-            icon: root.running ? "pause" : "play"
-            iconSize: 16
-            buttonColor: Qt.alpha(root.accent, 0.9)
-            iconColor: Config.backgroundColor
-
-            onClicked: {
-                IslandService.interact();
-                PomodoroService.toggle();
-            }
-
-            Tooltip {
-                text: root.running ? "Pause" : root.paused ? "Resume" : "Start " + PomodoroService.phaseName.toLowerCase()
-            }
-        }
-
-        IconButton {
-            width: 28
-            height: 28
-
-            icon: "skip-forward"
-            iconSize: 14
-
-            onClicked: {
-                IslandService.interact();
-                PomodoroService.skip();
-            }
-
-            Tooltip {
-                text: root.onBreak ? "Skip to focus" : "Skip to the break"
             }
         }
     }

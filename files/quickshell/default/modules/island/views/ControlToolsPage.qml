@@ -69,6 +69,13 @@ Item {
                 && !ToolsService.has("slurp"))
             return "No slurp";
 
+        // A shot takes time whenever there is a timer on it, and the tile is
+        // the only thing on screen while it runs — the island has dismissed
+        // itself to get out of the picture. Saying so is what keeps a 5s
+        // countdown from looking like a button that did nothing.
+        if (RecorderService.screenshotBusy)
+            return "Taking…";
+
         return RecorderService.screenshotModeName
             + (RecorderService.screenshotDelay > 0
                 ? " · " + RecorderService.screenshotDelay + "s" : "");
@@ -242,7 +249,8 @@ Item {
 
             icon: "scan-text"
             label: "OCR"
-            status: root.ocrReady ? "To clipboard" : "Unavailable"
+            status: !root.ocrReady ? "Unavailable"
+                : RecorderService.clipBusy ? "Reading…" : "To clipboard"
             interactive: root.ocrReady
 
             onActivated: ActionsService.run("capture.ocr")

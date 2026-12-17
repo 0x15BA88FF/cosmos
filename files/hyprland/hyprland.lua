@@ -6,10 +6,49 @@ notes = "obsidian"
 volumeMixer = "pavucontrol"
 
 -- Exec
-hl.on("hyprland.start", function()
-	hl.exec_cmd("quickshell")
-	hl.exec_cmd("systemctl --user start hyprland-session.target")
-end)
+--
+-- Guarded, and the guard is load-bearing now that this file loads a plugin:
+-- Hyprland parses the whole config a second time during startup when it does,
+-- so an `hl.on` at the top level registers its handler twice and the startup
+-- execs run twice with it -- a second `quickshell` racing the first for the
+-- same instance lock. A sentinel in `_G` costs nothing if the second parse
+-- gets a fresh Lua state (nothing was double-registered either way) and is the
+-- whole fix if it does not.
+if not _G.cosmos_startup_registered then
+	_G.cosmos_startup_registered = true
+
+	hl.on("hyprland.start", function()
+		hl.exec_cmd("quickshell")
+		hl.exec_cmd("systemctl --user start hyprland-session.target")
+	end)
+end
+
+-- Plugins
+--
+-- hyprglass draws the window glass: the blur behind a translucent window, the
+-- refraction and chromatic fringing at its edges, and the lit bevel that makes
+-- it read as a slab with thickness rather than a tinted hole. It replaces
+-- Hyprland's own `decoration:blur` for windows, which is commented out below.
+--
+-- Loaded from HYPR_PLUGIN_DIR rather than by a literal path: the path is a Nix
+-- store hash that changes whenever the plugin is rebuilt, and this file is
+-- static data linked out of the store, not a template. modules/hyprland.nix
+-- sets the variable.
+--
+-- Nothing at this file's top level may block on a command, for the re-parse
+-- reason above: at that point Hyprland is not up yet, so a `hyprctl` or an
+-- `os.execute` that waits would hang the session start rather than fail. Every
+-- command here already runs from `hyprland.start`.
+--
+-- The plugin is version-locked to Hyprland (see overlays/hyprglass). If it
+-- ever stops drawing after a Hyprland bump, `hyprctl hyprglass status` says so
+-- in one line -- "Paused: built for Hyprland 0.56, running 0.57" -- and the
+-- `if` below is what keeps a mismatch from also filling `hyprctl configerrors`
+-- with unknown-option noise.
+local plugin_dir = os.getenv("HYPR_PLUGIN_DIR")
+if plugin_dir then
+	hl.plugin.load(plugin_dir .. "/lib/libhyprglass.so")
+end
 
 -- Mods
 local mainMod = "SUPER"
@@ -318,13 +357,21 @@ hl.bind(mainMod .. " + SHIFT + S", shoot("region"), { description = "Capture: Sc
 -- Both recordings are start/stop on one key: the same press that begins one
 -- ends it, which is what the tiles do and the only way a recording stays
 -- stoppable when the panel is closed.
-hl.bind(mainMod .. " + SHIFT + R", action("capture.video.record"), { description = "Capture: Screen recording start/stop" })
+hl.bind(
+	mainMod .. " + SHIFT + R",
+	action("capture.video.record"),
+	{ description = "Capture: Screen recording start/stop" }
+)
 -- `recorder toggleAudio` and not `actions run audio.start`: that node carries
 -- `shown: !RecorderService.audioRecording`, so while a recording runs it is
 -- hidden and `run` declines it — the key started a recording and then could not
 -- stop one. The screen recording's node *is* a real toggle, so it stays an
 -- action.
-hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("quickshell ipc call recorder toggleAudio"), { description = "Capture: Audio recording start/stop" })
+hl.bind(
+	mainMod .. " + SHIFT + A",
+	hl.dsp.exec_cmd("quickshell ipc call recorder toggleAudio"),
+	{ description = "Capture: Audio recording start/stop" }
+)
 
 hl.bind(mainMod .. " + SHIFT + O", action("capture.ocr"), { description = "Capture: OCR a region to the clipboard" })
 hl.bind(mainMod .. " + SHIFT + P", action("capture.picker"), { description = "Capture: Colour picker" })
@@ -345,7 +392,11 @@ hl.bind(mainMod .. " + SHIFT + D", action("speech"), { description = "Capture: D
 -- the top of this file binds h/j/k/l alongside the arrows, so Super+L moves
 -- focus and would have locked the session instead. Found by expanding the loops
 -- and diffing against every literal bind, which is the only way to see it.
-hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("quickshell ipc call actions open power"), { description = "Power: Menu" })
+hl.bind(
+	mainMod .. " + Escape",
+	hl.dsp.exec_cmd("quickshell ipc call actions open power"),
+	{ description = "Power: Menu" }
+)
 hl.bind(mainMod .. " + SHIFT + Escape", action("power.lock"), { description = "Power: Lock" })
 hl.bind(mainMod .. " + CTRL + Escape", action("power.suspend"), { description = "Power: Suspend" })
 
@@ -357,7 +408,11 @@ hl.bind(mainMod .. " + CTRL + SHIFT + P", action("power.shutdown"), { descriptio
 -- here is zram (modules/power.nix) and hibernation needs somewhere persistent
 -- to write the image, so systemd refuses. The catalogue says the same thing in
 -- its own comment. A host with real swap needs nothing changed.
-hl.bind(mainMod .. " + CTRL + SHIFT + B", action("power.hibernate"), { description = "Power: Hibernate (needs real swap)" })
+hl.bind(
+	mainMod .. " + CTRL + SHIFT + B",
+	action("power.hibernate"),
+	{ description = "Power: Hibernate (needs real swap)" }
+)
 
 -- ---- input devices --------------------------------------------------------
 --
@@ -366,8 +421,16 @@ hl.bind(mainMod .. " + CTRL + SHIFT + B", action("power.hibernate"), { descripti
 -- pointer you would use to switch it on again is a trap, and the keyboard is
 -- the escape hatch. A shell restart also re-enables both, since neither flag is
 -- persisted.
-hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("quickshell ipc call input-devices toggleTouchpad"), { description = "Input: Touchpad on/off" })
-hl.bind(mainMod .. " + CTRL + T", hl.dsp.exec_cmd("quickshell ipc call input-devices toggleScreenInput"), { description = "Input: Touchscreen on/off" })
+hl.bind(
+	mainMod .. " + SHIFT + T",
+	hl.dsp.exec_cmd("quickshell ipc call input-devices toggleTouchpad"),
+	{ description = "Input: Touchpad on/off" }
+)
+hl.bind(
+	mainMod .. " + CTRL + T",
+	hl.dsp.exec_cmd("quickshell ipc call input-devices toggleScreenInput"),
+	{ description = "Input: Touchscreen on/off" }
+)
 
 -- ---- the settings worth a key ---------------------------------------------
 --
@@ -487,36 +550,96 @@ hl.config({
 		-- That was the complaint: the border alone was carrying a cue that
 		-- needs to be readable from the middle of the screen.
 		--
-		-- The ten points *between* these two is the cue, not either number
-		-- on its own. 0.94 is close enough to opaque that the focused window
-		-- stays comfortable to read — text at 0.8 over a busy wallpaper is
-		-- genuinely harder to read, frosted or not — and the drop to 0.84 is
-		-- enough to see across a tiled split without hunting for a border.
+		-- The gap *between* these two is the cue, not either number on its
+		-- own — and with hyprglass drawing the glass it is also the only
+		-- thing that can carry it. The plugin resolves its settings per
+		-- window from tags and presets, both of which are static rules; it
+		-- has no notion of "the focused one", so a preset cannot say
+		-- "contrastier while focused". What the glass responds to is the
+		-- window's own alpha, because it is drawn *underneath* the window and
+		-- shows through whatever the window leaves translucent.
+		--
+		-- Which makes these two numbers the focus cue directly:
+		--
+		--   0.85 focused   — about a seventh glass. Enough that the window you
+		--                    are working in is visibly made of the stuff, while
+		--                    six sevenths of it is still the app's own pixels,
+		--                    which is what text needs to sit on.
+		--   0.60 unfocused — two fifths glass: clearly a sheet of frosted
+		--                    material with content behind it, without going so
+		--                    far that a glance at it tells you nothing.
+		--
+		-- The 25 points between them is what carries focus, and it is the number
+		-- to watch when either value moves — the pair can slide up and down
+		-- together, but if the gap closes there is no focus cue left at all,
+		-- because the glass has no notion of "the focused one" to fall back on.
+		--
+		-- Raising transparency further is a legibility question rather than a
+		-- taste one, and the thing that gives out first is text on a light
+		-- app background — `adaptive_dim` in the glass block below is the
+		-- setting that buys headroom for it.
+		--
+		-- Worth knowing when these look like they are doing nothing: the glass
+		-- is only as visible as what is behind it. A single maximized window
+		-- over a dark patch of wallpaper looks solid at any of these values,
+		-- and the same settings are obviously glass with a second window behind
+		-- them. Judge a change on a busy backdrop or you are tuning blind.
 		--
 		-- Fullscreen opts out completely. A fullscreen window has nothing
 		-- behind it but the wallpaper, so transparency there buys no depth
-		-- and costs a blur pass over the entire screen; video and games are
-		-- also exactly the content that must not be tinted by the desktop.
-		active_opacity = 0.94,
-		inactive_opacity = 0.78,
+		-- and costs a full-screen glass pass; video and games are also
+		-- exactly the content that must not be tinted by the desktop. It is
+		-- also what keeps the plugin off them without a rule, via
+		-- `skip_opaque_windows`.
+		active_opacity = 0.85,
+		inactive_opacity = 0.60,
 		fullscreen_opacity = 1.0,
 
+		-- ---- Hyprland's own blur: on, but not for the windows ------------
+		--
+		-- On, and this block is the live one — there used to be a commented
+		-- copy of it sitting directly above a bare `enabled = true`, which is
+		-- two definitions of the same thing with only one of them doing
+		-- anything. Collapsed into this.
+		--
+		-- **It does not blur the glassed windows, and cannot.** hyprglass holds
+		-- Hyprland's `noblur` property on every window it decorates — that is
+		-- what `manage_window_blur` means, and it is deliberate on the plugin's
+		-- side: it needs to composite the window's translucency against the raw
+		-- framebuffer so it can do the blurring itself. So turning this on, or
+		-- changing `size` and `passes` below, changes nothing at all on a
+		-- normal window. The glass's own `blur_strength`, `blur_iterations`,
+		-- `frost` and `frost_blur` are the knobs for that.
+		--
+		-- What it does cover is everything the plugin leaves alone, and that is
+		-- the reason to have it on:
+		--
+		--   - **popups, menus and tooltips.** These render at their parent
+		--     window's alpha, so they went see-through the moment the windows
+		--     did, and hyprglass does not glass them. Without this they are
+		--     panes of plain glass with text floating on them. This is the one
+		--     job nothing else picks up.
+		--   - input method candidate windows, for the same reason.
+		--   - any window the plugin declines — an opaque one via
+		--     `skip_opaque_windows`, or anything in the glass opt-out rules
+		--     further down.
+		--
+		-- If you ever want this blurring the windows too, the switch is
+		-- `manage_window_blur = false` in the glass block — but then both blurs
+		-- run on the same pixels, and a blurred backdrop blurred again is not
+		-- twice as frosted, it is mud.
+		--
+		-- The shell is unaffected either way. Layer blur is opt-in per
+		-- namespace, and the live namespaces (`quickshell`, `cosmos-island`,
+		-- `cosmos-frame`) have no `blur = true` rule — the ones further down
+		-- that do are ags-era names matching nothing. The island draws its own
+		-- glass in QML.
 		blur = {
 			enabled = true,
-			-- Windows blur what is actually behind them now, which is the
-			-- difference between glass and a frosted sticker.
-			--
-			-- `xray = true` makes the blur sample the wallpaper only and
-			-- ignore every window underneath. That costs nothing while no
-			-- window is blurred — and until the `no_blur` rule below went
-			-- away, none was — but with the windows themselves translucent
-			-- it makes a dialog floating over its parent show blurred
-			-- *wallpaper*, so the glass is lying about what is behind it.
-			--
-			-- This does not touch the shell: every layer carries its own
-			-- `xray = true` from the `namespace = ".*"` layer rule further
-			-- down, which is what keeps the bar and island sampling the
-			-- wallpaper rather than the window that happens to be under them.
+			-- `xray = true` would make the blur sample the wallpaper only and
+			-- ignore every window underneath, so a dialog floating over its
+			-- parent would show blurred *wallpaper* and lie about what is
+			-- behind it. hyprglass has the same switch, off there too.
 			xray = false,
 			special = false,
 			new_optimizations = true,
@@ -527,21 +650,17 @@ hl.config({
 			contrast = 0.89,
 			vibrancy = 0.5,
 			vibrancy_darkness = 0.5,
-			-- A window's menus and tooltips are rendered at the window's own
-			-- alpha, so the moment the windows went translucent these became
-			-- see-through too. Blurring them is what keeps a context menu
-			-- from being a pane of plain glass with text floating on it.
+			-- The four that are the actual point of this block, per the
+			-- note above. `ignore_opacity` matters as much: without it the
+			-- blurred backdrop is itself faded by the popup's alpha, so a
+			-- translucent menu gets a fraction of a blur and most of a
+			-- sharp background. It is Hyprland's default, named here
+			-- because it is the first thing to check if menus look washed
+			-- out rather than frosted.
 			popups = true,
 			popups_ignorealpha = 0.6,
 			input_methods = true,
 			input_methods_ignorealpha = 0.8,
-			-- Load-bearing for the frosted look, and the default — named
-			-- because it is easy to reach for when glass looks washed out.
-			-- With this off, the blurred backdrop is itself faded by the
-			-- window's alpha, so a 0.94 window gets 6% of a blur and 94% of
-			-- a sharp background showing through. On, the backdrop is fully
-			-- blurred and the window's alpha only decides how much of it you
-			-- see.
 			ignore_opacity = true,
 		},
 		-- Depth, and the whole focus cue now that the glow and the borders
@@ -553,57 +672,62 @@ hl.config({
 		-- physical object says it. It needs real numbers to read as depth
 		-- though — range 20 at alpha 0x20 is a 12% wash that the eye files
 		-- as "slightly dirty edge" rather than "this is above that".
+		-- Raised further than before, because there is now something for it to
+		-- agree with: the glass has a lit bevel on its top-left edge and a
+		-- shadow on the bottom-right one (`bevel_angle = 315` below), which is
+		-- a light source at the top left.
+		--
+		-- `offset` is deliberately absent, so the shadow sits centred under the
+		-- window rather than being thrown away from that light. Centred is the
+		-- quieter choice and it is the one in force; the stricter one, if the
+		-- scene should agree with itself, is `offset = { 6, 10 }` — down and to
+		-- the right, away from the top-left light. Named because a centred
+		-- shadow under an angled bevel is the kind of thing that looks slightly
+		-- wrong without it being obvious why.
+		--
+		-- The focused window is lifted rather than merely outlined — 56px of
+		-- falloff at half opacity is a window sitting well above the desktop,
+		-- and the unfocused one at 0x2b is almost resting on it. That
+		-- difference *is* the depth cue, and it is the one the glass cannot
+		-- draw: the plugin works inside the window's own rectangle and cannot
+		-- put anything in the gap around it.
 		shadow = {
 			enabled = true,
-			range = 40,
-			offset = { 0, 8 },
+			range = 56,
 			render_power = 3,
-			color = "rgba(00000073)",
-			color_inactive = "rgba(00000033)",
+			color = "rgba(00000080)",
+			color_inactive = "rgba(0000002b)",
 		},
-		-- The focus halo: the accent bleeding into the gap around whichever
-		-- window is focused. It renders like a shadow, so the tiled windows
-		-- that gave up their shadow further down still get this — `no_glow`
-		-- and `no_shadow` are separate rules.
+		-- There was a `glow` block here — an accent-coloured halo bleeding into
+		-- the gap around the focused window. Removed, not disabled: it had been
+		-- sitting at `enabled = false` for a while, which is dead configuration
+		-- that still reads as a live option to anyone scanning the block.
 		--
-		-- `range` is slightly over the 8px a tiled split leaves between two
-		-- windows (gaps_in = 4 each side), so the halo fills the gap and is
-		-- then clipped by the neighbour rather than fading out in open air.
-		-- Floating windows, which have room, get the full soft falloff.
-		--
-		-- `color_inactive` is fully transparent on purpose: the point is that
-		-- exactly one window on the screen is glowing. An unfocused glow,
-		-- however faint, would make this another thing to compare rather
-		-- than something you see without looking.
-		-- Off. It worked — you could not miss which window had focus — but a
-		-- cyan halo on the focused pane is a light source that is not in the
-		-- scene, and it reads as flashy next to glass that is otherwise
-		-- behaving like a physical material. The shadow above says the same
-		-- thing with the light that is already there.
-		--
-		-- Left configured rather than deleted: `enabled = true` is the whole
-		-- way back, and it is the right tool if a cue ever has to carry
-		-- across a busy screen rather than look calm.
-		glow = {
-			enabled = false,
-			range = 12,
-			render_power = 3,
-			color = "rgba(0DB7D480)",
-			color_inactive = "rgba(00000000)",
-		},
+		-- Why it went, so it does not come back by accident: a cyan halo is a
+		-- light source that is not in the scene, and it reads as flashy next to
+		-- glass that is otherwise behaving like a physical material. The shadow
+		-- above says the same thing — this one has focus — using the light that
+		-- is already there. `focus_light` in the glass block is the quiet
+		-- version of the same cue, lighting the window's own glass edge rather
+		-- than the air around it.
 		-- Dim
 		--
 		-- 0.05 was inside the noise floor — it dimmed nothing you could see,
 		-- which is part of why the borders were doing all the work alone.
 		--
-		-- 0.22 is deliberately past the point where it only reads as shade.
-		-- With no border and no glow there are three cues left and all of
-		-- them are depth: the unfocused pane is further back, so it is
-		-- dimmer, thinner, and casting less. Each one is quiet on its own,
-		-- which is the point — they are meant to add up to a position in
-		-- space rather than any one of them announcing itself.
+		-- 0.22 was right when an unfocused window was still 0.78 opaque and
+		-- the dim was most of what said "not this one". It is too much now:
+		-- at `inactive_opacity = 0.60` the glass is already carrying that, and
+		-- dimming a sheet of frosted glass by a further fifth stops reading as
+		-- distance and starts reading as a window that has gone out.
+		--
+		-- 0.10 is the amount that still separates two unfocused panes from each
+		-- other without being the thing you notice. With the border and the glow
+		-- both gone, the recession is three quiet cues adding up to a position in
+		-- space — dimmer, glassier, casting less — rather than any one of them
+		-- announcing itself, and the glass is much the loudest of the three.
 		dim_inactive = true,
-		dim_strength = 0.22,
+		dim_strength = 0.1,
 		dim_special = 0.2,
 	},
 	animations = {
@@ -616,6 +740,251 @@ hl.config({
 		-- precise_mouse_move = true,
 	},
 })
+
+-- ---- Glass -----------------------------------------------------------------
+--
+-- What the commented-out `decoration:blur` above used to do, done by a plugin
+-- that models the window as a **thick convex slab** instead of a blurred
+-- rectangle. That difference is the whole reason for it: Hyprland's blur can
+-- say "there is something frosted here", and it has no way to say how thick it
+-- is, which edge the light is on, or that the edge bends what is behind it.
+-- Those three are what the eye reads as a physical object, and they are what
+-- this block is spending its settings on.
+--
+-- Guarded on the plugin being loaded *and* unpaused. Without the guard a
+-- Hyprland upgrade that outruns the plugin (see overlays/hyprglass) would turn
+-- every line below into an unknown option in `hyprctl configerrors`; with it,
+-- the desktop quietly falls back to flat translucency and nothing complains.
+--
+-- Tuning it live, without a rebuild. Note the setter is `hyprctl eval`
+-- and **not** `hyprctl keyword`, which every hyprglass doc reaches for:
+-- this host runs the Lua config, and under it keyword answers "keyword
+-- can't work with non-legacy parsers. Use eval." for any option at all.
+-- Measured, not assumed. Reading and the plugin's own dispatcher are
+-- unaffected.
+--
+--   hyprctl hyprglass status
+--   hyprctl eval 'hl.plugin.hyprglass.config({ edge_height = 36 })'
+--   hyprctl getoption plugin:hyprglass:chromatic_aberration
+--
+-- A partial `config` call sets only the options it names, so the line
+-- above is a one-option tweak and not a reset of everything else.
+-- `hyprctl reload` puts the file's values back.
+--
+-- **These are globals, not a preset, and that is on purpose.** A preset would
+-- be the tidier shape, but the plugin resolves a setting through the preset
+-- chain *before* the global value — so anything named in a preset cannot be
+-- changed from outside it: the preset wins and the override silently does
+-- nothing. As globals they are live-tunable by the `eval` above and
+-- `hyprctl getoption` reports what is actually in effect, which is what
+-- makes the look adjustable without a rebuild.
+--
+-- A second *look* — one window class wanting different glass — is still a
+-- `hg.preset` plus a `+hyprglass_preset_<name>` tag, and it will override
+-- these for that window only. That is the right use of a preset here; the
+-- baseline is not.
+if hl.plugin.hyprglass then
+	local hg = hl.plugin.hyprglass
+
+	hg.config({
+		enabled = true,
+		default_theme = "dark",
+
+		-- Sets `noblur` on every window it glasses. Left on deliberately
+		-- even with Hyprland's blur off: it is also what keeps the plugin
+		-- working if that block is ever uncommented, and the cost of the
+		-- property is nothing.
+		manage_window_blur = true,
+
+		-- An opaque window gets no glass, because glass under an opaque
+		-- window is invisible and still costs a sample and a blur. This is
+		-- what keeps the effect off the fullscreen, video and game windows
+		-- at the bottom of this file without a single tag: they are all
+		-- already forced to `opacity = 1.0` there, which is the condition
+		-- this tests.
+		skip_opaque_windows = true,
+
+		-- Fewer blur passes for an identical result. No reason to be off.
+		blur_fold = true,
+
+		-- ---- the slab ------------------------------------------------
+		--
+		-- `edge_height` is the setting that makes this read as *glass with
+		-- a thickness* rather than a blurred hole, and it is the first one
+		-- to reach for when tuning. It turns the soft edge into a lens: a
+		-- narrow, crisp bend around a flat centre, which is the silhouette
+		-- of a slab seen face-on. 0 is the old soft falloff.
+		--
+		-- This is the setting the colour-splitting depends on. The spectral
+		-- fringing from `chromatic_aberration` below shows up *only where the
+		-- edge is steep*, so height is what decides whether there is any
+		-- rainbow at all — raising the aberration against a shallow edge does
+		-- almost nothing, which is the trap worth knowing about here.
+		--
+		-- 30px is upstream's own recommended band (20-40, hard range 0-60).
+		-- This sat at 16 and was wrong for the look: a shallow edge is the
+		-- configuration that bends *least*. Note it is deliberately larger
+		-- than the 18px `rounding` now rather than matched to it — the bend
+		-- runs the full straight edge of the window, not just the corner,
+		-- and square corners bend less than straight edges anyway.
+		edge_height = 30,
+
+		-- How far in from the edge the bend reaches. In *pixels* rather
+		-- than the default fraction-of-the-window so that a terminal and a
+		-- tiled browser have the same edge: as a fraction, a wide window
+		-- gets a wide bezel and the two stop looking like the same material.
+		--
+		-- Narrow on purpose, and it works *against* `edge_height`: the same
+		-- bend packed into a thinner band is a steeper bend, which is more
+		-- fringing. 24px is the top of upstream's recommended 16-24 band, so
+		-- there is room to go thinner but not thicker — past about 26 it is a
+		-- wide shallow bezel, the shape that shows the effect least. If the
+		-- colour split wants to be stronger, lower this before raising
+		-- `chromatic_aberration`.
+		edge_thickness_px = 24,
+
+		-- The lens edge mirrors what is beside the window. Low: this is the
+		-- difference between glass and chrome, and it crosses over fast.
+		fresnel_reflection = 0.25,
+
+		-- ---- what the edge does to what is behind it -------------------
+		--
+		-- `refraction_strength` is how hard the edge bends what is behind it.
+		-- 0.6 is upstream's "bends like real glass"; 0.85 is past that on
+		-- purpose, because being slightly stronger than physical is what makes
+		-- the distortion legible as an effect rather than as a soft edge.
+		--
+		-- `refraction_spread` and `refraction_flow` **do not apply to the lens
+		-- edge** — upstream is explicit about it, and an earlier version of
+		-- this comment had it wrong, claiming the 0.45 was what kept the
+		-- distortion in the rim. `edge_height` is what does that. Spread only
+		-- governs the non-lens refraction, where 0 is a rim with a flat centre
+		-- and 1 bends the whole window; it is kept low so that the only thing
+		-- bending the middle of the window is `lens_distortion` below. Text
+		-- sitting on a lens swims, and the centre is where the content is.
+		refraction_strength = 0.85,
+		refraction_spread = 0.45,
+		refraction_flow = 0.0,
+
+		-- The colour split: the edge bends red, green and blue by different
+		-- amounts, so a hard line behind the glass fringes into its
+		-- component colours where it crosses the bend. This is the single
+		-- most-liked thing about the effect here, so it is turned up rather
+		-- than kept tasteful — 0.6 against upstream's 0.5 default, where
+		-- this file previously had 0.28 and was *below* default.
+		--
+		-- It needs two things that are set above: a steep `edge_height`,
+		-- which is where the fringing physically happens, and something with
+		-- detail behind the glass to split. The second is why `frost` is
+		-- worth re-reading if the rainbow seems to come and go — frost blurs
+		-- the backdrop only where another window is behind, and a blurred
+		-- backdrop has no hard edges left to fringe. Over the wallpaper it
+		-- is at full strength; over a text editor it is mostly frosted away.
+		chromatic_aberration = 0.6,
+
+		-- A hint of dome in the flat interior. Mostly off for the same
+		-- reason `refraction_spread` is low.
+		lens_distortion = 0.18,
+
+		-- ---- where the light is ----------------------------------------
+		--
+		-- One light, at the top left, and every edge cue agrees with it:
+		-- the bevel is lit on that side and shadowed on the opposite one,
+		-- the specular highlight comes from the same place, and the window
+		-- shadow in the decoration block above falls down and to the right
+		-- away from it. A scene with two light sources is the single
+		-- fastest way to make this look like an effect rather than a
+		-- material, which is what the removed cyan glow was doing.
+		--
+		-- 315° is up-and-left (0 is straight up, clockwise).
+		bevel_strength = 0.5,
+		bevel_size = 5,
+		bevel_angle = 315,
+		bevel_shadow = 0.5,
+		bevel_tint = 0.1,
+
+		specular_strength = 0.5,
+		specular_angle = 315,
+
+		fresnel_strength = 0.4,
+		fresnel_tint = 0.35,
+
+		-- The focused window's glass edge, lit the whole way round. This is
+		-- a focus cue that costs nothing while focus sits still, and it is
+		-- white on purpose: the accent-coloured halo that used to do this
+		-- job was removed for being a light source that is not in the
+		-- scene, and putting a cyan one back in at the glass edge would be
+		-- the same mistake one layer down.
+		--
+		-- It only shows through what the window leaves translucent, so at
+		-- `active_opacity = 0.85` it is a soft edge a few pixels wide rather
+		-- than a drawn frame. That is the intended weight: the loud half of
+		-- the focus cue is the opacity gap, and this is the quiet half that
+		-- replaced the removed glow — the same cue drawn on the window's own
+		-- glass edge instead of in the air around it.
+		focus_light = 0.8,
+
+		-- ---- the frost -------------------------------------------------
+		--
+		-- `blur_strength` is deliberately low. The default of 2.0 frosts the
+		-- glass everywhere, which hides what is behind it and makes refraction
+		-- pointless — there is nothing legible left to bend, and the colour
+		-- split has no hard edges to split. At 0.8 the glass is close to clear
+		-- over the wallpaper, which is what makes `frost` worth having:
+		--
+		-- `frost` blurs the glass *only where other windows are behind it*.
+		-- A floating terminal stays crisp on an empty desktop and turns
+		-- frosted as it slides over a browser, so text behind never fights
+		-- text in front. It is the one setting here that is about reading
+		-- rather than about looking like glass.
+		-- Iterations buy a wider, smoother blur at the same strength rather
+		-- than a stronger one, so 5 against a low `blur_strength` is a soft
+		-- spread that still lets detail through — which is the combination
+		-- the refraction needs.
+		blur_strength = 0.8,
+		blur_iterations = 5,
+		frost = 0.7,
+		frost_blur = 2.2,
+
+		-- Grain. Breaks up the banding a wide gaussian leaves on a gradient
+		-- wallpaper, and at 0.1 it is twice what Hyprland's own blur uses —
+		-- audible enough to read as frosted material rather than as a clean
+		-- gradient, which is the point with the blur this low.
+		noise_strength = 0.1,
+
+		glass_opacity = 1.0,
+
+		-- ---- tone ------------------------------------------------------
+		--
+		-- `adaptive_dim` is the contrast setting that matters, and it is
+		-- here rather than in the shared block because it is a dark-theme
+		-- answer to a dark-theme problem: it pulls down the *bright* areas
+		-- behind the glass, so a white page behind an unfocused pane stops
+		-- washing out everything in front of it.
+		--
+		-- Above the 0.4 default because the amount it has to control is set by
+		-- the opacities above: an unfocused window is 40% glass and a focused
+		-- one 15%, where the defaults assume rather less. This is the setting
+		-- that pays for that transparency, so it moves whenever the opacities
+		-- do — if text over a bright backdrop starts washing out, this is the
+		-- first number to raise, not the opacities to put back.
+		--
+		-- It cuts both ways, and that is worth knowing before reaching for it:
+		-- this dims the *backdrop*, so turning it up far enough makes the glass
+		-- read as solid. If a transparency change looks like it did nothing,
+		-- check this before assuming the change did not apply.
+		--
+		-- `vibrancy` is well under the 0.5 the old blur used: that was
+		-- compensating for a blur that desaturated everything, and the
+		-- plugin's tone mapping does not.
+		dark = {
+			adaptive_dim = 0.58,
+			contrast = 0.92,
+			vibrancy = 0.3,
+		},
+	})
+end
+
 -- Curves
 hl.curve("expressiveFastSpatial", {
 	type = "bezier",
@@ -694,17 +1063,14 @@ hl.animation({
 	speed = 10,
 	bezier = "emphasizedDecel",
 })
--- The other two halves of the focus cue, on the same curve as the border so
--- the halo, the dim and the border all arrive together and focus moves as one
--- gesture instead of three. A touch slower than the border: the glow is a
--- soft thing and reads better easing in than snapping on, and `fadeDim`
--- crossing a tiled split at border speed is a visible flash.
-hl.animation({
-	leaf = "fadeGlow",
-	enabled = true,
-	speed = 7,
-	bezier = "emphasizedDecel",
-})
+-- The other half of the focus cue, on the same curve as the border so the
+-- dim and the border arrive together and focus moves as one gesture rather
+-- than two. A touch slower than the border: `fadeDim` crossing a tiled
+-- split at border speed is a visible flash.
+--
+-- (A `fadeGlow` entry sat here too, animating the glow block that is now
+-- gone from the decoration config. Removed with it — an animation for a
+-- decoration that is not configured is just a dead leaf.)
 hl.animation({
 	leaf = "fadeDim",
 	enabled = true,
@@ -888,6 +1254,33 @@ hl.window_rule({
 	size = { "(monitor_w*0.45)", "(monitor_h*0.45)" },
 })
 hl.window_rule({ match = { class = "^(nm-connection-editor)$" }, center = true })
+-- Bluetooth Manager (blueman — `services.blueman.enable` in
+-- modules/bluetooth.nix), the Bluetooth half of nm-connection-editor above and
+-- sized to match it: both are device lists opened to do one thing and
+-- dismissed again, which is a dialog's shape rather than a pane's.
+--
+-- Measured rather than guessed, because a GTK3 app's Wayland id comes from its
+-- *program name* and not from the application id it registers — this window
+-- arrives as `blueman-manager`, never as its own `org.blueman.Manager`. The
+-- pattern is left open at the end for the rest of the family, which are the
+-- same kind of window opened from the same tray menu: `blueman-adapters`,
+-- `blueman-services`, and the pairing dialogs `blueman-applet` puts up.
+hl.window_rule({ match = { class = "^(blueman-.*)$" }, float = true })
+hl.window_rule({
+	match = { class = "^(blueman-.*)$" },
+	size = { "(monitor_w*0.45)", "(monitor_h*0.45)" },
+})
+hl.window_rule({ match = { class = "^(blueman-.*)$" }, center = true })
+-- LocalSend. A transfer is a thing you do beside whatever you were working in
+-- — pick a file, watch it go, close it — so it floats rather than taking half
+-- the layout. `localsend_app` is the app id its own desktop entry declares
+-- (StartupWMClass), so there is no wrapper guesswork here.
+hl.window_rule({ match = { class = "^(localsend_app)$" }, float = true })
+hl.window_rule({
+	match = { class = "^(localsend_app)$" },
+	size = { "(monitor_w*0.45)", "(monitor_h*0.55)" },
+})
+hl.window_rule({ match = { class = "^(localsend_app)$" }, center = true })
 hl.window_rule({ match = { class = ".*plasmawindowed.*" }, float = true })
 hl.window_rule({ match = { class = "kcm_.*" }, float = true })
 hl.window_rule({ match = { class = ".*bluedevilwizard" }, float = true })
@@ -898,11 +1291,6 @@ hl.window_rule({ match = { class = "org.freedesktop.impl.portal.desktop.kde" }, 
 hl.window_rule({
 	match = { class = "org.freedesktop.impl.portal.desktop.kde" },
 	size = { "(monitor_w*0.60)", "(monitor_h*0.65)" },
-})
-hl.window_rule({ match = { class = "^(Zotero)$" }, float = true })
-hl.window_rule({
-	match = { class = "^(Zotero)$" },
-	size = { "(monitor_w*0.45)", "(monitor_h*0.45)" },
 })
 
 -- Move
@@ -917,6 +1305,22 @@ hl.window_rule({ match = { title = "^(Copying — Dolphin)$" }, move = { 40, 80 
 -- Ignore app maximize requests so restored window states do not override tiling.
 hl.window_rule({ match = { class = ".*" }, suppress_event = "maximize" })
 hl.window_rule({ match = { class = "^dev\\.warp\\.Warp$" }, tile = true })
+-- Zotero is a library you read and write in for as long as you are working,
+-- which is a pane and not a dialog. It floated at 45% because this file *said
+-- so* — a float and a size rule in the Floating block above, both now gone,
+-- and that pair is what a `tile` rule added earlier in the file could not beat:
+-- rules apply in order and the last match wins, so a tile written before them
+-- lost to both.
+--
+-- Stated here rather than left to the default on purpose. Zotero is
+-- Firefox-derived, and the Floating block carries several of Firefox's own
+-- window titles — "Library" is its bookmark manager — so the class match that
+-- says "this one tiles" belongs after all of them, where it wins whatever a
+-- title match decides. (Measured: the main window is class `Zotero`, title
+-- `Zotero`, so none of those titles catch it today.) Written down, it also says
+-- the tiling is deliberate, so the next float rule for Zotero has to argue with
+-- this comment first.
+hl.window_rule({ match = { class = "^(Zotero)$" }, tile = true })
 
 -- Picture-in-Picture
 hl.window_rule({ match = { title = "^([Pp]icture[-\\s]?[Ii]n[-\\s]?[Pp]icture)(.*)$" }, float = true })
@@ -1054,9 +1458,5 @@ hl.layer_rule({ match = { namespace = "osk[0-9]*" }, ignore_alpha = 0.6 })
 
 -- Launchers need to be FAST
 hl.layer_rule({ match = { namespace = "gtk4-layer-shell" }, no_anim = true })
-
-hl.layer_rule({ match = { namespace = "cosmos-wallpaper-picker" }, no_anim = true })
-
-hl.layer_rule({ match = { namespace = "cosmos-power-menu" }, no_anim = true })
 
 hl.layer_rule({ match = { namespace = "cosmos-frame" }, no_anim = true })

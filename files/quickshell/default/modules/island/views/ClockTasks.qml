@@ -11,7 +11,7 @@ import "../../common"
 import "../../../config"
 import "../../../services"
 
-// The clock panel's sixth view: a to-do list.
+// The clock panel's seventh view: a to-do list.
 //
 // Add a line, tick it, delete it, and it is still there after a restart —
 // TasksService owns the list and the file, this draws them.
@@ -24,74 +24,153 @@ import "../../../services"
 Item {
     id: root
 
-    // ---- the wheel contract ----------------------------------------------
+    // The list the panel's wheel scrolls while this page is up. ClockView owns
+    // the arithmetic — one copy of it rather than one per page (see its
+    // `scrollList`) — and a page with nothing to scroll publishes null.
+    readonly property Flickable listFlick: flick
+
+    // ---- the add field's mode ---------------------------------------------
     //
-    // The panel's wheel handler asks the current page for this before it
-    // accumulates a page turn: a gesture spent scrolling the list must not also
-    // count towards leaving it. Published to ClockView, which has no idea what
-    // a list is (see its `listScroll`).
+    // Whether a field in here holds the keyboard, forwarded up to the island
+    // through ClockView — see IslandModule.keyboardActive.
+    readonly property bool inputFocused: field.activeFocus
+
+    // Open the field and put the cursor in it. Published because the panel's
+    // bar is what presses it (ClockBarActions) — the field is a mode now, and
+    // the bar's plus is the only way into it.
     //
-    // Handing back *at the ends* is the whole point. A list that swallowed
-    // every wheel event would trap the pager on this page; one that never did
-    // would make a long list unreachable.
-    function takeWheel(wheel): bool {
-        if (!flick.scrollable)
-            return false;
-
-        const dy = wheel.pixelDelta.y !== 0
-            ? wheel.pixelDelta.y : wheel.angleDelta.y;
-
-        if (dy === 0)
-            return false;
-
-        // Scrolling down is a negative delta, and at the bottom the list has
-        // nowhere to go — so the gesture belongs to the pager from there on.
-        if (dy < 0 && flick.atYEnd)
-            return false;
-
-        if (dy > 0 && flick.atYBeginning)
-            return false;
-
-        flick.flick(0, dy * 12);
-        return true;
+    // `callLater` because the field is still invisible on the frame the flag
+    // flips, and an invisible item cannot take focus: the same reason the alarm
+    // form and the note editor defer their own.
+    function beginAdd(): void {
+        ClockPanelService.openTaskForm();
+        Qt.callLater(() => field.forceActiveFocus());
     }
 
-    // ---- the header -------------------------------------------------------
+    // Leaving the mode: Escape, the bar's plus a second time, or the page going
+    // off screen. What was half-typed goes with it, which is the right amount
+    // of loss for one line of text — the alarm form makes the same call.
+    function endAdd(): void {
+        field.text = "";
+        field.focus = false;
+        ClockPanelService.closeTaskForm();
+    }
+
+    // The page went off screen with the field still open: paged away, or the
+    // island hid and reset the panel's position. Either is a close.
+    onVisibleChanged: {
+        if (!root.visible && ClockPanelService.taskFormOpen)
+            root.endAdd();
+    }
+
+    // ---- the top of the page ----------------------------------------------
     //
-    // What is left, and the one bulk action. "All 4 done" rather than "0 left",
-    // because a finished list deserves to say so.
-    Item {
-        id: header
+    // A progress bar, and the input when it has been asked for. A Column, so
+    // the list below anchors to whatever is actually there: a positioner skips
+    // children that are not visible, which is exactly the behaviour wanted here
+    // and exactly the behaviour that broke the pager one level up (see
+    // ClockView) — the difference is that this stack *wants* to collapse.
+    Column {
+        id: top
 
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
 
-        height: Config.clockHeaderHeight
+        spacing: Config.clockHeaderGap
 
-        Text {
+        // **How much of the list is done, as a bar.**
+        //
+        // This replaced the "2 left of 5" line that used to head the page, and
+        // the trade is deliberate: the sentence was precise and had to be read,
+        // where a bar is a glance and gives the list twenty of the page's
+        // pixels back. The count is still exact in the tooltip, because "how
+        // many" is a real question and a bar cannot answer it.
+        //
+        // Gone entirely when the list is empty: a progress bar at zero of zero
+        // is a control reporting on nothing.
+        Item {
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
 
-            text: TasksService.summary
-            font.pixelSize: 13
-            font.bold: true
-            color: Config.foregroundColor
+            visible: TasksService.count > 0
+            height: Config.clockTaskProgressHeight
+
+            Rectangle {
+                id: track
+
+                anchors.fill: parent
+
+                radius: height / 2
+                color: Qt.alpha(Config.foregroundColor, 0.1)
+            }
+
+            Rectangle {
+                height: parent.height
+                radius: height / 2
+
+                // Clamped at the track's own height so a single done task out
+                // of twenty draws a dot rather than a sliver two pixels wide
+                // with rounded ends that overlap into nothing — but *only* once
+                // something is actually done. Clamping from zero drew that same
+                // dot on a list nothing had been ticked on, which is a progress
+                // bar reporting progress that has not happened.
+                width: TasksService.doneCount === 0 ? 0
+                    : Math.max(height, track.width
+                        * TasksService.doneCount / TasksService.count)
+
+                color: TasksService.openCount === 0
+                    ? Config.greenColor : Config.foregroundColor
+
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Config.durationStandard
+                        easing.type: Config.easingStandard
+                    }
+                }
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Config.durationQuick
+                        easing.type: Config.easingStandard
+                    }
+                }
+            }
+
+            // The sentence the header used to be, where a sentence belongs on a
+            // page this size: behind the thing it describes.
+            Tooltip { text: TasksService.summary }
         }
 
-        // Only there when there is something to clear, which is also what
-        // keeps it from being a button you learn to ignore.
+        // ---- adding --------------------------------------------------------
+        //
+        // A field and the Enter key, and **only once the plus has been
+        // pressed**. It used to be on the page permanently, which spent a row
+        // of a 228px view on a thing you are usually not doing — the same
+        // argument that moved every page's actions into the bar. The mode is
+        // ClockPanelService's, because the island hides this view.
+        //
+        // Focused as it appears, unlike the version that was always there:
+        // asking for it *is* the "I am writing something", so there is nothing
+        // left for a second click to mean. While it holds focus every key goes
+        // to it rather than to the island — that is what a text field is — and
+        // the island counts it as itself holding the keyboard
+        // (IslandModule.keyboardActive reads `inputFocused`). Reading only its
+        // own key handler, the island would conclude it had lost the keyboard
+        // and start asserting Exclusive focus, which costs the pointer
+        // client-wide. Exactly the launcher's problem, and the same answer.
         Rectangle {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
+            id: input
 
-            visible: TasksService.doneCount > 0
-            width: clearText.implicitWidth + 16
-            height: 20
+            anchors.left: parent.left
+            anchors.right: parent.right
+
+            visible: ClockPanelService.taskFormOpen
+            height: Config.clockTaskInputHeight
             radius: height / 2
 
-            color: clearArea.containsMouse
-                ? Qt.alpha(Config.foregroundColor, 0.18)
+            color: root.inputFocused
+                ? Qt.alpha(Config.foregroundColor, 0.16)
                 : Qt.alpha(Config.foregroundColor, 0.08)
 
             Behavior on color {
@@ -101,149 +180,86 @@ Item {
                 }
             }
 
-            Text {
-                id: clearText
+            TextInput {
+                id: field
 
-                anchors.centerIn: parent
+                anchors.left: parent.left
+                anchors.leftMargin: 12
+                anchors.right: addButton.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
 
-                text: "Clear done"
-                font.pixelSize: 10
-                color: Qt.alpha(Config.foregroundColor, 0.8)
-            }
+                font.pixelSize: 12
+                color: Config.foregroundColor
+                selectByMouse: true
+                selectionColor: Qt.alpha(Config.foregroundColor, 0.3)
+                selectedTextColor: Config.backgroundColor
+                clip: true
 
-            MouseArea {
-                id: clearArea
+                // Enter adds and keeps the field focused, so a list is typed in
+                // one go rather than one click per line. Escape hands the
+                // keyboard back to the island *and closes the field*, which is
+                // new: the field is a mode now, and leaving a mode is what
+                // Escape means. Pressing it again then closes the panel, as it
+                // always does.
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        IslandService.interact();
 
-                anchors.fill: parent
+                        if (TasksService.add(field.text))
+                            field.text = "";
 
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
+                        event.accepted = true;
+                        return;
+                    }
 
-                property real keyboardRadius: 10
+                    if (event.key === Qt.Key_Escape) {
+                        root.endAdd();
+                        event.accepted = true;
+                    }
+                }
 
-                onClicked: {
-                    IslandService.interact();
-                    TasksService.clearDone();
+                Text {
+                    anchors.fill: parent
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    visible: field.text === ""
+                    text: "What needs doing?"
+                    font.pixelSize: 12
+                    color: Qt.alpha(Config.foregroundColor, 0.4)
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
-        }
-    }
 
-    // ---- adding ------------------------------------------------------------
-    //
-    // A field and the Enter key, with the field *not* focused until it is
-    // clicked: this page is reached by scrolling, and a panel that grabbed the
-    // keyboard on arrival would swallow the Up/Down that brought you here.
-    //
-    // While it does hold focus, every key goes to it rather than to the island
-    // — that is what a text field is — so the island's own handler never sees
-    // them. The island counts this field as holding the keyboard
-    // (IslandModule.keyboardActive reads `inputFocused`), which it must: reading
-    // only its own key handler, it would conclude it had lost the keyboard and
-    // start asserting Exclusive focus, which costs the pointer client-wide.
-    // Exactly the launcher's problem, and the same answer.
-    readonly property bool inputFocused: field.activeFocus
+            // Commit, for a hand that is already on the mouse. The bar's plus
+            // opens this field; this one files what is in it, which is the only
+            // thing left for a plus beside a non-empty text box to mean.
+            IconButton {
+                id: addButton
 
-    Rectangle {
-        id: input
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
 
-        anchors.top: header.bottom
-        anchors.topMargin: Config.clockHeaderGap
-        anchors.left: parent.left
-        anchors.right: parent.right
+                width: Config.clockTaskInputHeight - 4
+                height: Config.clockTaskInputHeight - 4
 
-        height: Config.clockTaskInputHeight
-        radius: height / 2
+                icon: "plus"
+                iconSize: 14
+                buttonColor: "transparent"
+                hoverColor: Qt.alpha(Config.foregroundColor, 0.26)
 
-        color: root.inputFocused
-            ? Qt.alpha(Config.foregroundColor, 0.16)
-            : Qt.alpha(Config.foregroundColor, 0.08)
-
-        Behavior on color {
-            ColorAnimation {
-                duration: Config.durationQuick
-                easing.type: Config.easingStandard
-            }
-        }
-
-        TextInput {
-            id: field
-
-            anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.right: addButton.left
-            anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-
-            font.pixelSize: 12
-            color: Config.foregroundColor
-            selectByMouse: true
-            selectionColor: Qt.alpha(Config.foregroundColor, 0.3)
-            selectedTextColor: Config.backgroundColor
-            clip: true
-
-            // Enter adds and keeps the field focused, so a list is typed in one
-            // go rather than one click per line. Escape hands the keyboard back
-            // to the island — it does *not* close the panel, which is what
-            // Escape does everywhere else in the island: the field is a mode
-            // inside a surface, and leaving the mode is the nearer meaning.
-            // Pressing it again then closes the panel, as it always does.
-            Keys.onPressed: event => {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                onClicked: {
                     IslandService.interact();
 
                     if (TasksService.add(field.text))
                         field.text = "";
-
-                    event.accepted = true;
-                    return;
+                    else
+                        field.forceActiveFocus();
                 }
 
-                if (event.key === Qt.Key_Escape) {
-                    field.focus = false;
-                    event.accepted = true;
-                }
+                Tooltip { text: "Add a task" }
             }
-
-            Text {
-                anchors.fill: parent
-                anchors.verticalCenter: parent.verticalCenter
-
-                visible: field.text === "" && !field.activeFocus
-                text: "Add a task"
-                font.pixelSize: 12
-                color: Qt.alpha(Config.foregroundColor, 0.4)
-                verticalAlignment: Text.AlignVCenter
-            }
-        }
-
-        // The pointer's way in, for a hand that is already on the mouse. It
-        // takes focus rather than adding, because an empty field with the
-        // cursor in it is what a plus next to a text box means.
-        IconButton {
-            id: addButton
-
-            anchors.right: parent.right
-            anchors.rightMargin: 2
-            anchors.verticalCenter: parent.verticalCenter
-
-            width: Config.clockTaskInputHeight - 4
-            height: Config.clockTaskInputHeight - 4
-
-            icon: "plus"
-            iconSize: 14
-            buttonColor: "transparent"
-
-            onClicked: {
-                IslandService.interact();
-
-                if (field.text !== "" && TasksService.add(field.text))
-                    field.text = "";
-                else
-                    field.forceActiveFocus();
-            }
-
-            Tooltip { text: "Add a task" }
         }
     }
 
@@ -257,7 +273,7 @@ Item {
     Flickable {
         id: flick
 
-        anchors.top: input.bottom
+        anchors.top: top.bottom
         anchors.topMargin: Config.clockHeaderGap
         anchors.left: parent.left
         anchors.right: parent.right
@@ -409,13 +425,19 @@ Item {
     // Nothing on the list yet. One line where the rows would be, so an empty
     // list still looks like the view rather than like a view that failed to
     // load — the same thing the icon menu and the device lists do.
+    //
+    // Centred in the page rather than pinned under the stack. An empty state
+    // is not the first row of a list that has none: tucked up at the top it
+    // read as a label with a blank page under it, where in the middle it reads
+    // as the page's answer. Every empty state in this panel sits here now.
     Text {
-        anchors.horizontalCenter: flick.horizontalCenter
-        anchors.top: flick.top
-        anchors.topMargin: 16
+        anchors.centerIn: parent
 
         visible: TasksService.count === 0
-        text: "Type above to add one"
+        // Names the gesture, which it has to now that the field is behind the
+        // plus: "type above to add one" described a text box that was always
+        // on the page and is not there to type into any more.
+        text: "Nothing on the list · press + to add"
         font.pixelSize: 12
         color: Qt.alpha(Config.foregroundColor, 0.35)
     }

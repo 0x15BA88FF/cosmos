@@ -283,6 +283,17 @@ Singleton {
   readonly property real launcherWallpaperAspect: 16 / 9
   readonly property int launcherWallpaperRadius: 10
 
+  // The icon on a grid cell that has no picture of its own — today the
+  // wallpaper mode's Random tile. Smaller than the emoji glyph beside it in
+  // the same component: a glyph *is* the content of its cell, while this is a
+  // mark on an empty tile standing in a row of photographs, and at 26 it read
+  // as a cell that had failed to load its image.
+  readonly property int launcherCellIconSize: 20
+
+  // The word under that icon. Small enough to be a caption rather than a row
+  // of text in a grid that has none.
+  readonly property int launcherCellLabelSize: 10
+
   // How many "did you mean" rows the dictionary offers *alongside* an answer.
   //
   // When the word was found, the suggestions are a footnote and the entry is
@@ -404,14 +415,15 @@ Singleton {
   // ---- the clock panel ---------------------------------------------------
   //
   // The surface the island morphs into when the clock in its default view is
-  // clicked: one view at a time — calendar, pomodoro, timer, world clocks,
-  // alarms — with a slim column of dots on the right edge saying which.
+  // clicked: one view at a time — calendar, weather, pomodoro, timer, world
+  // clocks, alarms, tasks, notes — under a bar carrying the tab rail and the
+  // page's own actions.
   //
   // **Every view is exactly `clockPageHeight` tall.** That is the panel's one
-  // hard rule: the island must not resize while a scroll gesture moves between
-  // views, so a page that wants more room elides or scrolls inside itself
-  // rather than growing the pill (the alarms list does exactly that). The pill
-  // morphs once on the way in and once on the way out, and never in between.
+  // hard rule: the island must not resize while a gesture moves between views,
+  // so a page that wants more room elides or scrolls inside itself rather than
+  // growing the pill (the alarms list does exactly that). The pill morphs once
+  // on the way in and once on the way out, and never in between.
   readonly property int clockWidth: 320
   readonly property int clockPadding: 12
 
@@ -420,9 +432,11 @@ Singleton {
   // IslandModule.panelCorner.
   readonly property int clockRadius: 20
 
-  // The pager's own width: the panel minus the dot column it sits beside.
-  readonly property int clockDotColumnWidth: 16
-  readonly property int clockPageWidth: clockWidth - clockDotColumnWidth
+  // The pager gets the panel's full width now that the dot column is gone.
+  // Kept as a name of its own because every page is laid out against it, and
+  // the pager being the whole panel is a fact about this layout rather than a
+  // definition.
+  readonly property int clockPageWidth: clockWidth
 
   // Derived from the calendar, which is the one page whose height is not a
   // choice: a header, the weekday letters and six rows of cells (see
@@ -433,15 +447,42 @@ Singleton {
   readonly property int clockHeaderHeight: 24
   readonly property int clockHeaderGap: 8
 
-  // The position dots: a column on the trailing edge, the current one drawn as
-  // a capsule rather than a bigger circle — a dot that grows moves its
-  // neighbours, and one that lengthens does not. Clickable, unlike the control
-  // centre's page dots, because five views is a set you aim at rather than a
-  // position readout.
-  readonly property int clockDotSize: 5
-  readonly property int clockDotActiveLength: 12
-  readonly property int clockDotSpacing: 6
-  readonly property int clockDotHitSize: 16
+  // ---- the panel's bar ---------------------------------------------------
+  //
+  // The tab rail on the left, the current page's actions on the right, pinned
+  // above the pager — the control centre's shape, for the reason that panel
+  // adopted it: the pages are *categories*, and a position readout cannot name
+  // one. It replaces the column of dots on the trailing edge, and the dots'
+  // other job went with them: paging was Up/Down, which left the arrow keys
+  // with nothing to walk a page's own controls with.
+  //
+  // **Eight tabs and no words on them**, which is where this rail parts from
+  // ControlTabs. Three segments can each carry a glyph and the selected one its
+  // name in a 276px header; eight cannot — 8 x 28 + 7 x 4 is 252px before the
+  // actions get any. So the buttons are 24px, the rail is glyphs with tooltips,
+  // and the lit one is what says where you are. 8 x 24 + 7 x 4 = 220, leaving
+  // 100 for a cluster of at most three 24px actions.
+  readonly property int clockBarButtonSize: 24
+  readonly property int clockBarGlyphSize: 13
+  readonly property int clockBarHeight: clockBarButtonSize
+  readonly property int clockTabGap: 4
+
+  // Between the bar and the pager: the tile gap rather than the section gap,
+  // the same call the control centre's header makes — the rail is not a
+  // control, but it belongs to the page it names.
+  readonly property int clockBarGap: 8
+
+  // Inside the action cluster, and deliberately the *same* as the tab gap
+  // rather than a value of its own. The two halves of the bar are one row at
+  // one rhythm: a cluster spaced differently from the rail beside it reads as a
+  // second bar that happens to be on the same line. (It was 2px, which was too
+  // tight to aim into — a reset that close to a start is a mis-press — and then
+  // briefly 6, which separated the halves instead of the buttons.)
+  readonly property int clockBarActionGap: clockTabGap
+
+  // What the panel measures: the bar, the gap, and the page.
+  readonly property int clockPanelHeight:
+      clockBarHeight + clockBarGap + clockPageHeight
 
   // ---- the calendar ------------------------------------------------------
   //
@@ -478,6 +519,30 @@ Singleton {
   // What "+1 min" adds, in seconds — to a running timer or a finished one
   readonly property int timerBumpSeconds: 60
 
+  // ---- the clock group in the collapsed island ---------------------------
+  //
+  // The time and everything the panel has to say while it is shut, on one
+  // shared capsule — see ClockIndicator for why they are one widget and not
+  // four. The capsule is the statement that all of it opens the same surface.
+  //
+  // 24 tall, like every other indicator in that row, so the group sits on the
+  // same baseline as the status glyph and the notification badge rather than
+  // making the pill taller.
+  readonly property int clockGroupHeight: 24
+
+  // The breathing room on each end of the capsule. More than the 6 the bare
+  // time used to carry, because there is now a ground behind it and text that
+  // touches the end of its own ground reads as clipped.
+  readonly property int clockGroupPadding: 9
+
+  // Between the time and the first chip, and between chips. Wide enough that
+  // "27°" and "4:12" do not read as one number.
+  readonly property int clockGroupSpacing: 8
+
+  // Inside a chip: its glyph (or its ring) and the value beside it.
+  readonly property int clockChipGlyphSize: 14
+  readonly property int clockChipGap: 3
+
   // The ring both the pomodoro and the timer draw, and the small one the
   // collapsed island shows beside the clock while either runs.
   readonly property int clockRingSize: 116
@@ -499,6 +564,97 @@ Singleton {
 
   readonly property int clockCityHeight: 44
 
+  // The add-a-city mode: a search field and the zones that match it.
+  readonly property int clockZoneRowHeight: 30
+  readonly property int clockZoneRowRadius: 10
+
+  // How many matches are offered. The list is ~550 zones long and the field is
+  // how you narrow it, so an unbounded list would only be a longer way to not
+  // find what you are typing — but the matches scroll, so this is a cap on the
+  // *work* rather than on what fits: a dozen is a term you can look down.
+  readonly property int clockZoneMaxRows: 12
+
+  // ---- weather -----------------------------------------------------------
+  //
+  // Open-Meteo, which is the one forecast API that needs no key: a key in a Nix
+  // checkout is a key in the world, and a weather panel is not worth a secret.
+  // One `curl` per refresh, parsed in QML — see WeatherService.
+  //
+  // A fixed place rather than IP geolocation. Geolocation is a second network
+  // call to a second service that can be wrong by a country, and a laptop that
+  // silently reported the weather at its VPN exit would be worse than one that
+  // reported the weather where you live. Change these two numbers to move it.
+  readonly property real weatherLatitude: 6.6885
+  readonly property real weatherLongitude: -1.6244
+  readonly property string weatherPlace: "Kumasi"
+
+  // Celsius and km/h, or Fahrenheit and mph. One switch rather than two,
+  // because nobody wants one of each.
+  readonly property bool weatherMetric: true
+
+  // How often the reading is refreshed, in minutes. Fifteen is Open-Meteo's own
+  // update cadence for current conditions, so polling faster asks the same
+  // question twice and gets the same answer.
+  readonly property int weatherRefreshMinutes: 15
+
+  // How long a reading stays worth showing without a successful refresh. Past
+  // this the panel and the pill say so rather than presenting six-hour-old
+  // numbers as the weather — the one failure mode a cached reading has.
+  readonly property int weatherStaleMinutes: 180
+
+  // How many days the forecast row shows, today included. Four fits across
+  // `clockPageWidth` at a legible size; the API will give sixteen.
+  readonly property int weatherForecastDays: 4
+
+  // The hourly strip under it: the next few hours from now. Six, for the same
+  // reason — it is a row, and a row has a width.
+  readonly property int weatherForecastHours: 6
+
+  readonly property int weatherDayWidth: 56
+  readonly property int weatherHourHeight: 46
+
+  // The daily row. Today's column is bedded in a tinted card, and the card is
+  // what sets the band's height: text that runs to its own edges reads as a
+  // clipped cell rather than a card, so the column inside is inset on every
+  // side and the row is that much taller. 4 of label, 18 of glyph, 12 and 10 of
+  // temperatures, 3 of spacing three times, and 10 of padding top and bottom.
+  readonly property int weatherDayPadding: 10
+  readonly property int weatherDaySpacing: 3
+  readonly property int weatherDayHeight: 73
+  readonly property int weatherDayRadius: 12
+
+  // Between one day's card and the next. Halved onto each side, because the
+  // card is centred in its share of the row rather than laid out with a gap.
+  readonly property int weatherDayInset: 3
+
+  // Between the three bands — now, the hours, the days.
+  readonly property int weatherBandGap: 10
+
+  // ---- sticky notes ------------------------------------------------------
+  //
+  // Two columns of cards, because that is what a sticky note looks like and a
+  // one-line row is what the task list already is: the two pages would be the
+  // same page otherwise. Three rows fit the panel and the rest scrolls.
+  readonly property int clockNoteColumns: 2
+  readonly property int clockNoteGap: 8
+  readonly property int clockNoteHeight: 66
+  readonly property int clockNoteRadius: 12
+  readonly property int clockNotePadding: 8
+
+  // How much of a note a card shows. The rest is reached by opening it, which
+  // is also the only way to edit one.
+  readonly property int clockNoteMaxLines: 3
+
+  // The colours a note can wear, as token names rather than values: a theme
+  // that changes its accents must move the notes with it, and a hex here would
+  // be the one thing in the panel that did not follow (see ThemeService).
+  //
+  // The first is the default, and "plain" is the island's own foreground — a
+  // note that is just a note.
+  readonly property var noteColors: [
+      "amber", "green", "blue", "pink", "purple", "plain"
+  ]
+
   // ---- alarms ------------------------------------------------------------
   //
   // Where the panel's two persisted lists are kept.
@@ -514,7 +670,22 @@ Singleton {
       Quickshell.env("HOME") + "/.local/state/cosmos"
 
   readonly property string alarmStatePath: cosmosStateDir + "/alarms.json"
+
+  // The world clocks' own list, once the panel grew a way to add one. Seeded
+  // from `Config.worldClocks` on a first run and the user's from then on —
+  // which is why the config entry stays: it is the default, not the setting.
+  readonly property string worldClockStatePath: cosmosStateDir + "/worldclocks.json"
   readonly property string taskStatePath: cosmosStateDir + "/tasks.json"
+  readonly property string noteStatePath: cosmosStateDir + "/notes.json"
+
+  // The last weather reading, cached for a different reason than the lists
+  // above are persisted: a note is written down and must survive, where a
+  // reading is only ever a few minutes old. What this file buys is the *first
+  // frame* — the island's pill shows the weather, and a shell that had just
+  // started would otherwise draw a dash there for however long the fetch takes
+  // (and for the whole session with no network). A stale reading with its age
+  // on it is a better answer than no reading.
+  readonly property string weatherStatePath: cosmosStateDir + "/weather.json"
 
   // The chosen wallpaper, here rather than in `Quickshell.stateDir` where it
   // started. Two reasons, and the first is a bug this path fixes:
@@ -570,6 +741,12 @@ Singleton {
   readonly property int clockTaskInputHeight: 28
   readonly property int clockTaskCheckSize: 18
 
+  // How much of the list is done, as a bar across the top of the page. It
+  // replaced a "2 left of 5" line at `clockHeaderHeight`, so the page is 20px
+  // taller for it — which is most of a row. Thin enough to read as a rule
+  // rather than a control: nothing about it is draggable.
+  readonly property int clockTaskProgressHeight: 4
+
   readonly property int clockAlarmRowHeight: 48
   readonly property int clockAlarmRowSpacing: 4
   readonly property int clockAlarmRowRadius: 12
@@ -593,6 +770,15 @@ Singleton {
   // How long a fired alarm keeps the island marked. Longer than an ordinary
   // alert, because an alarm is the one thing here that is meant to interrupt.
   readonly property int alarmRingMinutes: 1
+
+  // How soon an alarm has to be before the collapsed island mentions it.
+  //
+  // The pill reports what is *happening*, and an alarm set for tomorrow morning
+  // is not. Ninety minutes is roughly "this is the next thing on your clock" —
+  // near enough that knowing about it can change what you do now, far enough
+  // that it is not simply the alarm going off. Past this the alarm still exists
+  // and the panel still says so; the pill just has nothing urgent to report.
+  readonly property int alarmImminentMinutes: 90
 
   // ---- night light -------------------------------------------------------
   //

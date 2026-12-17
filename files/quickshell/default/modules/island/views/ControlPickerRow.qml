@@ -227,26 +227,33 @@ Item {
         width: Config.controlPickerActionSize
         height: Config.controlPickerActionSize
 
-        Rectangle {
-            anchors.fill: parent
+        // A bare glyph, not a disc. The same shape a group row's trailing
+        // column wears — the tick, the chevron, the value on the capture rows —
+        // so a row in a picker and a row behind a tile's chevron read as the
+        // same kind of thing. It used to be a filled circle, which made the one
+        // control on the right of a Wi-Fi row louder than the network it
+        // belonged to.
+        //
+        // The destructive warning moved into the glyph's own colour, which is
+        // where this panel says it everywhere else (see the group row's
+        // hold-to-confirm, which tints its glyph rather than its bed).
+        Icon {
+            anchors.centerIn: parent
 
             visible: root.hasAction
-            radius: width / 2
 
+            name: root.actionIcon
+            size: Config.controlPickerActionGlyph
             color: actionArea.containsMouse
-                ? Qt.alpha(Config.dangerColor, 0.45)
-                : Qt.alpha(Config.foregroundColor, 0.12)
+                ? Config.dangerColor : Config.foregroundColor
+            opacity: actionArea.containsMouse ? 1 : 0.5
 
             Behavior on color {
                 ColorAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
             }
 
-            Icon {
-                anchors.centerIn: parent
-
-                name: root.actionIcon
-                size: Config.controlPickerActionGlyph
-                color: Config.foregroundColor
+            Behavior on opacity {
+                NumberAnimation { duration: Config.durationQuick; easing.type: Config.easingStandard }
             }
         }
     }

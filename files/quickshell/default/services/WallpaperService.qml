@@ -83,20 +83,12 @@ Singleton {
         file.setText(legacy);
     }
 
-    // Where the wallpaper in use sits in `entries`, or -1 if it is not one of
-    // them — a wallpaper chosen before a file was renamed, or the shipped
-    // default if it lives somewhere else.
-    //
-    // The launcher's wallpaper mode opens with the keyboard on this, so
-    // arrowing off it is how you browse: the thing you are looking at is where
-    // you start from.
-    readonly property int currentIndex: {
-        for (let i = 0; i < root.entries.length; i++) {
-            if (root.entries[i].url === root.effective)
-                return i;
-        }
-        return -1;
-    }
+    // There is deliberately no `currentIndex` here any more. The launcher's
+    // wallpaper mode opens with the keyboard on the wallpaper in use, and it
+    // finds that row by matching `effective` against the rows it is actually
+    // showing (see LauncherService.onResultsChanged) — an index into this list
+    // was a different list's index, and it went wrong the moment the grid
+    // gained a tile that is not a wallpaper.
 
     // Substring match over the names, which is what the launcher searches
     function search(query, limit) {

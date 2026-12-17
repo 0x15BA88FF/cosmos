@@ -39,10 +39,43 @@ Singleton {
     readonly property bool needsLogin:
         root.backendState === "NeedsLogin" || root.backendState === "NoState"
 
-    // The last up/down was refused for lack of privilege — the operator is not
-    // set, so this is a configuration problem rather than a transient one and
-    // it stays latched until a toggle succeeds.
-    property bool denied: false
+    // ---- whether this user may drive the daemon at all ---------------------
+    //
+    // The user this shell runs as, and the operator tailscaled will take orders
+    // from ("" when none is recorded). `denied` is the comparison of the two.
+    //
+    // **Asked of the daemon rather than inferred from a refusal**, which is the
+    // thing to keep if this is touched. It used to be latched from the
+    // controller's stderr whenever that mentioned "operator" — and `tailscale
+    // up` prints its entire usage on any flag error, which documents an
+    // `--operator` flag. So a failure that had nothing to do with privilege
+    // read as one, and the action went dim for the rest of the session saying
+    // the operator was not set when it was.
+    //
+    // Reading it also makes the state *recover*. The old latch only cleared on
+    // a toggle that succeeded, and a dim action has no toggle to offer — so
+    // once it was wrong it stayed wrong. This answers again on a timer, so
+    // `sudo tailscale set --operator=$USER` in a terminal lights the action
+    // back up on its own.
+    property string sessionUser: ""
+    property string operatorUser: ""
+
+    // Whether the operator has been read back at all. Until it has, nothing is
+    // claimed: an unanswered question is not a refusal, and dimming the action
+    // on startup before the first read would be exactly that.
+    property bool operatorKnown: false
+
+    readonly property bool denied: root.operatorKnown
+        && root.sessionUser !== ""
+        && root.operatorUser !== root.sessionUser
+
+    // What the last refused up/down actually said, first line only, "" when the
+    // last one was fine. Privilege is `denied` above; this is for everything
+    // else that can go wrong, and exists so a refusal the operator check cannot
+    // explain says *something* rather than being swallowed. It is deliberately
+    // not wired into `ready`: a one-off failure should leave a button you can
+    // press again, and only a cause that cannot work at all should take it away.
+    property string lastError: ""
 
     // This machine's name on the tailnet, and how many peers are online.
     // Tooltip detail: a toggle that says "connected" and nothing else cannot be
@@ -75,8 +108,14 @@ Singleton {
             return;
 
         root.pending = true;
+        root.lastError = "";
         root.backendState = on ? "Running" : "Stopped";
 
+        // `up` with no flags, deliberately. tailscale treats any explicit flag
+        // as the complete set of desired settings and refuses the command if an
+        // unmentioned one would change — so passing, say, `--operator` here to
+        // be helpful would turn a working toggle into an error about every other
+        // pref. Bare `up` brings the tailnet online and touches nothing else.
         controller.command = ["tailscale", on ? "up" : "down"];
         controller.running = true;
     }
@@ -157,17 +196,15 @@ Singleton {
     Process {
         id: controller
 
+        // Kept for the message, not for the verdict. Matching on substrings is
+        // what went wrong before (see `denied`), so this only records the first
+        // line for the tooltip — whether the user may write prefs at all is
+        // read from the daemon, below.
         stderr: StdioCollector {
             onStreamFinished: {
-                const message = String(text || "").toLowerCase();
-
-                // tailscaled refuses an unprivileged caller with "access
-                // denied"; anything else that went wrong is not a privilege
-                // problem and must not latch the action off.
-                if (message.includes("access denied")
-                        || message.includes("operator")
-                        || message.includes("permission denied"))
-                    root.denied = true;
+                const message = String(text || "").trim();
+                root.lastError = message === ""
+                    ? "" : message.split("\n")[0];
             }
         }
 
@@ -175,13 +212,79 @@ Singleton {
             root.pending = false;
 
             if (exitCode === 0)
-                root.denied = false;
+                root.lastError = "";
 
             // Let a poll say what actually happened rather than trusting the
             // optimistic write.
             if (!poll.running)
                 poll.running = true;
+
+            // And ask who the operator is again. A refusal is the one moment
+            // the answer is worth having immediately rather than at the next
+            // tick — it is what the tooltip is about to have to explain.
+            if (exitCode !== 0 && !prefs.running)
+                prefs.running = true;
         }
+    }
+
+    // Who we are. Once per session: a shell does not change user under itself.
+    Process {
+        id: whoami
+
+        running: true
+        command: ["id", "-un"]
+
+        stdout: StdioCollector {
+            onStreamFinished: root.sessionUser = String(text || "").trim()
+        }
+    }
+
+    // Who tailscaled takes orders from. `debug prefs` is a read, and readable
+    // by any local user — including one the daemon will not take a write from,
+    // which is the whole point: this is how the dim action learns it may stop
+    // being dim.
+    Process {
+        id: prefs
+
+        command: ["tailscale", "debug", "prefs"]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const payload = String(text || "").trim();
+
+                if (payload === "")
+                    return;
+
+                let parsed = null;
+
+                try {
+                    parsed = JSON.parse(payload);
+                } catch (error) {
+                    // Same reasoning as the status poll: an answer we cannot
+                    // read says nothing, so the last good one stands rather
+                    // than being replaced by a guess.
+                    return;
+                }
+
+                // Absent when no operator is recorded, which is a real answer
+                // and not a missing one — nobody may write prefs without sudo.
+                root.operatorUser = String(parsed.OperatorUser ?? "");
+                root.operatorKnown = true;
+            }
+        }
+    }
+
+    Timer {
+        // Slower than the status poll, because this is configuration rather
+        // than state: the operator is set once by modules/tailscale.nix and
+        // then only ever changed by hand. It is polled at all so that changing
+        // it by hand is noticed without restarting the shell.
+        interval: 30000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+
+        onTriggered: if (!prefs.running) prefs.running = true
     }
 
     Timer {
@@ -212,6 +315,9 @@ Singleton {
                 available: root.available,
                 needsLogin: root.needsLogin,
                 denied: root.denied,
+                sessionUser: root.sessionUser,
+                operatorUser: root.operatorUser,
+                lastError: root.lastError,
                 hostname: root.hostname,
                 peersOnline: root.peersOnline,
                 exitNode: root.exitNode

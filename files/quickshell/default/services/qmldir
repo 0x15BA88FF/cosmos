@@ -4,6 +4,8 @@ singleton TimerService 1.0 TimerService.qml
 singleton PomodoroService 1.0 PomodoroService.qml
 singleton TasksService 1.0 TasksService.qml
 singleton WorldClockService 1.0 WorldClockService.qml
+singleton WeatherService 1.0 WeatherService.qml
+singleton NotesService 1.0 NotesService.qml
 singleton AlarmService 1.0 AlarmService.qml
 singleton NotifyService 1.0 NotifyService.qml
 singleton IslandService 1.0 IslandService.qml

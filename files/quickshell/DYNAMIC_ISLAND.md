@@ -116,10 +116,14 @@ files/quickshell/default/
     │   │                      ControlView + ControlToggle / ControlSlider /
     │   │                      ControlDeviceList / ControlGroupView
     │   │                      (the control centre, both its levels),
-    │   │                      ClockView + ClockCalendar / ClockPomodoro /
+    │   │                      ClockView + ClockTabs / ClockBarActions (its bar)
+    │   │                      + ClockCalendar / ClockWeather / ClockPomodoro /
     │   │                      ClockTimer / ClockWorld / ClockAlarms /
-    │   │                      ClockTasks (the clock panel's six views)
-    │   └── indicators/        the seven compact widgets inside DefaultView
+    │   │                      ClockTasks / ClockNotes (its eight views)
+    │   │                      RecordingView (what cell 0 holds while a
+    │   │                      capture runs — see §"A capture takes the
+    │   │                      island's home position")
+    │   └── indicators/        the six compact widgets inside DefaultView
     ├── alerts/
     │   ├── AlertsModule.qml   instantiates all 30 alert views, suppresses pushes for 8s at startup
     │   ├── AlertStack.qml     arrangement + alert IPC (dismiss/clear/list)
@@ -379,7 +383,7 @@ the pill.
 | `menuTarget` | what it belongs to: a `StatusNotifierItem`, or a `DesktopEntry` |
 | `menuPath` | submenu trail inside a tray menu, as `QsMenuHandle`s; `[]` is its root |
 | `controlOpen` | the control centre (quick settings) owns the pill |
-| `clockOpen` | the clock panel (calendar, pomodoro, timer, world clocks, alarms, tasks) owns the pill |
+| `clockOpen` | the clock panel (calendar, weather, pomodoro, timer, world clocks, alarms, tasks, notes) owns the pill |
 | `agentOpen` | the assistant owns the pill. Reached from the control centre's header; no backend behind it yet |
 | `scrollDirection` | coalesced wheel direction, applied when the gesture settles |
 
@@ -401,6 +405,11 @@ typing into the fifth — so an arriving notification must not swap the surface 
 machine is doing. Everything you can do *to* it is one surface away, in the control centre. There
 used to be a fourth, `"actions"`, and a `recordingView` that parked the whole island on a recording's
 submenu while one ran; both are gone — see §"The control centre".
+
+**Cell 0 is `"recording"` instead of `"default"` while `RecorderService.recording`** — the one place
+the list is not a constant. A capture is the state with the real cost attached to not noticing it,
+so the island's home position holds the elapsed time while one runs, and hands the cell straight
+back when it stops. See §"A capture takes the island's home position".
 
 **Two further booleans override the pill's content entirely and are *not* in that chain:**
 `mediaExpanded` and `NotificationService.panelOpen`. (`NotificationService.toastActive` used to be
@@ -485,7 +494,8 @@ changing anything here:
 | `wantsKeyboard` | `committed && !criticalOpen` — a committed island wants the keyboard however it was opened |
 | `wantsExclusiveFocus` | `wantsKeyboard && !focusSettled` — Exclusive is a *momentary grab* |
 | `focusSettled` | true a transition after focus arrives (→ `OnDemand`); false again whenever focus is lost while `wantsKeyboard` |
-| `focusRegain` | 80ms debounce before re-asserting, so a momentary handover settles first |
+| `focusRegain` | the retry loop: **pulses** Exclusive on for `focusGrab` and off for `focusRest`, up to `focusMaxAttempts` |
+| `exclusiveWatchdog` | releases Exclusive unconditionally after `focusGrab * 3` — the one guarantee that the island can always be clicked out of |
 
 Why it has to work this way, from two measurements that pull in opposite directions:
 
@@ -498,6 +508,30 @@ Why it has to work this way, from two measurements that pull in opposite directi
 So neither value works as a steady state. Exclusive is asserted only to *acquire* focus and released
 as soon as focus is in hand; if something later takes it, it is asserted again. Steady state is
 `OnDemand`, so the pointer and the backdrop work.
+
+**And the acquire has to give up.** `focusRegain` used to be a one-shot: it asked once, and if the
+compositor did not answer, nothing ever asked again — because the only two things that arm it are
+`wantsKeyboard` going true and `keyboardActive` going *false*, and the second never fires for an
+island that was never granted focus in the first place. Exclusive then stayed asserted for the whole
+open, which does not merely leave the island deaf: it suppresses pointer delivery client-wide, so
+the backdrop stops taking clicks too. **Open, deaf, and unclickable — no Escape, no click-away.**
+That is the worst state this surface can be in, and it was one refused request away at all times.
+
+Measured: the request is refused reliably in the seconds after a config reload, while the surface is
+being recreated under it, and granted first time in steady state. So the fix is not to ask harder.
+
+- **Exclusive is pulsed, not held.** Each attempt asserts it for `focusGrab` (350ms) and then stands
+  back down to OnDemand for `focusRest` (500ms). The pointer is live for most of every second the
+  island is trying, so the backdrop keeps working throughout — and a click under OnDemand is itself
+  a focus grant, which makes the rest window useful rather than merely harmless.
+- **It stops after six attempts** and leaves the surface on OnDemand, with one line in the log. A
+  degraded island you can click out of beats a perfect one you cannot.
+- **A click on the island re-arms it.** The user has just said, with a pointer, that they are using
+  this island — which is the condition the loop gave up on.
+- **`exclusiveWatchdog` is the belt to that braces**, and deliberately independent of the loop: the
+  loop reasons about *why* focus is missing and can be wrong, or be stopped by something that forgot
+  to re-arm it. The watchdog only watches the clock on the single state that can lock the user out,
+  and releases it.
 
 **Do not "simplify" this to a fixed `keyboardFocus` value.** Both fixed values have been tried and
 each breaks one half of the island.
@@ -741,9 +775,12 @@ Shift+Enter = right-click, Ctrl+Enter = middle-click, Escape backs out one level
 remembered per context in `focusMemory`, keyed by view (or `"actions:<sub>"`, or
 `"menu:<kind>:<depth>"`), and dropped when the island closes.
 
-**Up/Down move the ring instead of cycling in an icon's menu and the control centre** — the ring
-surfaces that are vertical lists. Nothing is lost by taking the keys there: cycling is already inert
-while any surface owns the pill (`IslandService.cycle()` returns on `morphOpen`).
+**Up/Down move the ring instead of cycling in an icon's menu, the control centre and the
+notification centre** — the ring surfaces that are vertical lists. Nothing is lost by taking the
+keys there: cycling is already inert while any surface owns the pill (`IslandService.cycle()`
+returns on `morphOpen`). The centre is asked about *before* the clock panel's pager and the view
+cycle, because it replaces whatever was showing — paging a panel nobody can see, under a surface
+with a list of its own, is the one reading of Up these keys must not have.
 
 **Right-click's keyboard parity is four keys, and every secondary action in the island answers to
 them**: Shift+Enter, Shift+Space, the context-menu key, and Shift+F10 for keyboards without one.
@@ -766,6 +803,7 @@ ring discovers its targets at all:
 | `keyboardSpatial: true` | view root | the arrows mean directions on screen, resolved geometrically |
 | `keyboardPageStep(item, dir)` | view root | a sideways move with nothing in its row: page, and answer with the tile that arrives |
 | `keyboardReveal(item)` / `keyboardRetarget(item)` | view root | bring a target into view / answer which target now stands where one stood |
+| `keyboardOccluded(item)` | view root | the target has scrolled out of the surface's own window: do not draw the ring |
 
 **A hold is duck-typed, so a row that holds only *sometimes* has to say so.** `isHoldItem()` asks
 whether a target has `beginHold`/`endHold`, and a press on one arms a hold instead of calling
@@ -832,6 +870,18 @@ seventh audio device or a tenth menu entry with no keyboard route at all. A row 
 stays put and the next row arrives under it. A window already at its end returns `false` and the
 ring moves on, which at the bottom of a device list is on to the next slider.
 
+**A freely scrolling list reveals instead, and hides the ring when the pointer disagrees.** The
+notification centre is the one surface whose content is a `Flickable` rather than a window of fixed
+rows, so it answers `keyboardReveal()` by scrolling its `contentY` until the target is clear of the
+edge by `revealMargin` (a card taller than the window is top-aligned — no scroll position shows all
+of one). That covers every move the keyboard makes. It does not cover the *wheel*: the pill's own
+wheel handler steps aside for the centre (DI-036), so a wheel over it scrolls that Flickable
+straight past a keyboard selection — and the ring is a child of the pill, not of the Flickable, so
+nothing clips it and the outline would simply be drawn across the header. Hence
+`keyboardOccluded()`: the panel answers whether its target is still wholly inside the window, the
+ring reads that through `island.selectionOccluded`, and `NotificationPanel.scrollY` is what has
+`IslandModule` bump `layoutTick` so both re-ask as the list moves.
+
 **A paging view follows the ring, not the other way round.** The control centre's grid keeps all
 thirteen tiles in the ring and `keyboardReveal()` pages to whichever one the ring reaches
 (§"The control centre"). `keyboardRetarget()` is the same contract in reverse, for when the view's
@@ -869,10 +919,16 @@ levels. Anything added to the launcher later must keep it.
 
 The levels, innermost first:
 
-1. **A mode entered from another mode** → back to the mode it was entered from.
-   `LauncherService.modeStack` records this. *Every* mode change pushes, Tab included, so back
-   retraces the route actually taken rather than jumping somewhere the user never was. A mode
-   opened directly (Super+Space straight into Apps) has no trail, so it is already at the root.
+1. **Any mode other than the one the launcher opened in** → back to that one, in a single press.
+   `LauncherService.rootMode` records it at open: the mode list after a bare Super tap, the mode
+   itself when a keybind opened straight into one (Super+Space into Apps) — which is what keeps
+   Escape closing from there instead of detouring through the list first.
+
+   **The modes are siblings, not a stack**, and that is a correction. It was a trail once
+   (`modeStack`): every mode change pushed the mode it left, Tab included, so back retraced the
+   exact route in. But Tab is how you *look* for a mode — cycling past four of them to reach the
+   fifth left four rungs to climb back down, and the route taken is not a place anyone wants
+   returned to. One press out of a mode, from however deep the tabbing went.
 2. **The launcher at its root, over an island that was already open** → the launcher closes and
    the pill is handed back to the view the island was showing. It does *not* take the island with
    it.
@@ -921,7 +977,7 @@ so the modifier never feels dead.
 | Windows | `]` | open windows, most-recently-focused first | focus | `WindowsService` |
 | Clipboard | `;` | clipcat history, newest first | promote the clip | `ClipboardService` |
 | Theme | `'` | `Config.themes`, each with its own colour swatch | set the theme (stays open) | `ThemeService` |
-| Wallpaper | `,` | images, one scrolling strip | set the wallpaper | `WallpaperService` |
+| Wallpaper | `,` | a Random tile, then the images, three across | set the wallpaper (stays open) | `WallpaperService` |
 
 Each prefix is also the key half of a Hyprland bind — `Super+Space`, `Super+/`, `Super+=`,
 `Super+?`, `Super+.`, `Super+\`, `Super+]`, `Super+;`, `Super+,` — so the same key that enters a
@@ -939,8 +995,8 @@ put eight elided sentences on screen where two words were wanted.
 
 **The entry panel is a level, not a mode.** A mode is something you can type your way into, and no
 prefix could mean "the noun senses of the word I just typed". So it is not in the registry: it is
-the innermost rung of the island's one back stack, and `goBack()` closes it before it touches the
-mode trail — the same Escape, Backspace, right click and backdrop that leave everything else.
+the innermost rung of the island's one back stack, and `goBack()` closes it before it looks at the
+mode at all — the same Escape, Backspace, right click and backdrop that leave everything else.
 Typing closes it too (`setQuery`), because a new query is a new question. Enter inside it copies
 the whole entry and finishes, since a page of prose has no selected row for Enter to act on. It
 never resizes the island's window: the panel is capped at `Config.launcherEntryHeight`, which is
@@ -978,6 +1034,36 @@ is trying them against each other, and the thing being judged is the surface the
 ThemeService still only *records* the choice — nothing applies a palette yet — and the shape is
 pointed at that: when it becomes real the entries grow palettes and neither the mode nor any view
 changes.
+
+**"Random" is a tile in the wallpaper grid, not a button in the corner**, and the move is worth
+recording because the first placement had an argument behind it. It sat in the input row's trailing
+slot beside the clipboard's clear button, on the reasoning that both act on the *mode* rather than on
+any one row, so neither has a row to belong to. That reasoning holds for clearing the clipboard —
+there is no clip it is about — and does not hold here: "any of them" is a choice among the
+wallpapers, which makes it one of the things being chosen between, so it belongs in the grid of
+them, first, where the eye already is. `LauncherService.matchWallpaper` puts it there as a row with
+no `image` and a `cellIcon` instead (see `LauncherCell`), activating it calls
+`WallpaperService.pickRandom()` and keeps the launcher open like any other pick, and the selection
+stays on the tile so Enter rolls again.
+
+**It is the one tile in the grid with a word on it**, and the rule that looks like it breaks is why
+it needs one. Every other tile *is* its label — a wallpaper is recognised by looking at it, which is
+the whole argument for the grid — and this one has nothing to show, so a bare icon left the first
+cell reading as a picture that had failed to load. Icon plus "Random" underneath, at
+`Config.launcherCellIconSize` and `launcherCellLabelSize`. It is built through a `Loader`, so an
+ordinary cell does not construct an `Icon` with an empty name: that reads `assets/icons/.svg` and
+logs a failure for it, once per cell, and that noise is already loud enough (§9).
+
+It is only there while the whole set is showing. With a query typed the grid means "these ones", and
+`pickRandom` chooses from every wallpaper there is — a tile that ignores the filter it is sitting
+under is a promise the row does not keep.
+
+The tile also broke the opening selection, which is the part to remember: the mode opens with the
+keyboard on the wallpaper in use, and that was `WallpaperService.currentIndex` — an index into
+`entries` — assigned straight to `selectedIndex`, an index into the *rows*. One tile in front of the
+pictures made the two disagree and the mode opened one tile early. `onResultsChanged` now finds the
+row by matching `effective` against the rows themselves, and `currentIndex` is gone rather than left
+around to be reached for again.
 
 Three things about these worth knowing before changing them:
 
@@ -1161,8 +1247,10 @@ nothing elided until the chevron needed paying for (below).
   labels is ~210px of a 276px header, so only the selected segment carries its word and the capsule
   eases between widths — one object sliding along a rail, rather than three buttons swapping styles.
   A dot could not do this: a category has to be nameable, and a name is something you can aim at.
-  (The clock panel's dots *are* clickable and *are* dots, because five views whose names you learn
-  once is the other side of the same trade.)
+  (The clock panel reached the same conclusion later and for a sharper reason — see below: its dots
+  were clickable too, but what paged them was Up/Down, and that left the arrow keys with nothing to
+  walk a page's own controls with. It has a rail now, with no words on any segment, because eight
+  of them do not fit across 320px with words.)
 - **Power stayed in the header.** It is the one control here that can end the session and it is
   reached for from every page, so it is pinned to the corner it has always been in, tinted in the
   danger accent, and opens the catalogue's own Power group as the second level.
@@ -1416,12 +1504,11 @@ collide.
   catalogue, one level per submenu entered, with its own enter/leave/reset and a place in the back
   stack; a panel with one group open needs none of that. `ActionsService.ancestors`/`pathTo` went with
   it, and so did the `parentSub` history they replaced.
-- **A running recording is an indicator, not a hijacked island.** `recordingView` used to park the
-  whole island on the recording's submenu, which is how the stop stayed reachable and also meant a
-  recording took the island away from whatever you had it on. `CaptureIndicator` appears in the
-  default view's compact row while something records — a red dot that breathes, still while paused —
-  and clicking it opens the panel on the group that stops it. It is the one indicator in that row
-  that comes and goes, and it takes its width back when it does.
+- **A running recording takes the island's home position, not the island.** `recordingView` used to
+  park the *whole* island on the recording's submenu, from whichever view you were on, for the
+  length of the capture. What stands there now is `RecordingView` in cell 0 of the cycle, and the
+  difference is the scroll: the other two views are where they always were. See
+  §"A capture takes the island's home position" for the whole of it.
 
 **Each control carries its own surface, and nothing groups them.** A dim capsule behind a tile, the
 track behind a slider — but no card around the grid and none around the sliders. A box around
@@ -1564,12 +1651,53 @@ the stack's spacing already says which controls belong together.
   airplane|wifi|bluetooth|state` exercises the radio rules, and `state` is the fastest answer to
   whether a restore put back what it should have.
 
-### The clock panel is six views with one height, and the services behind it keep running
+### The clock panel is eight views with one height, and the services behind it keep running
 
-Clicking the clock in the default view morphs the pill into `ClockView`: a calendar, a pomodoro, a
-timer, world clocks, alarms and a task list, **one at a time**, with a slim column of dots on the
-trailing edge saying which. An overlay like the launcher, an icon's menu and the control centre —
-out of the scroll cycle, entered deliberately, left through the island's back gesture.
+Clicking the clock in the default view morphs the pill into `ClockView`: a calendar, the weather, a
+pomodoro, a timer, world clocks, alarms, a task list and sticky notes, **one at a time**, under a
+bar carrying the tab rail and the current page's actions. An overlay like the launcher, an icon's
+menu and the control centre — out of the scroll cycle, entered deliberately, left through the
+island's back gesture.
+
+**The notch wears the frame's colour, and the island wears its own.** The notch is this same pill
+closed, sitting flush against the top edge on top of the border `FrameModule` draws — so painting
+it in the island's background made it a visibly different object stuck to the frame, a tab rather
+than part of the edge. `pill.surfaceColor` is `Config.frameColor` while `notchVisible` and
+`Config.backgroundColor` otherwise, animated on the open morph's own duration so the colour changes
+*as* the shape does: the thing you clicked grows out of the frame and becomes the island on the way
+down. (The border is already handled the same way — off on the notch, tracing the pill once open.)
+
+**The bar replaced a column of dots, and what forced it was not the dots.** It was Up/Down. Paging
+on the arrow keys left nothing to walk a page's controls with, so the keyboard could reach the
+alarms page and then not select a single alarm on it — and the same was true of the calendar's days,
+the timer's presets and the task list's rows. The rail is a readout you can aim at, which is what
+freed the keys; the wheel still pages. Two things came with it that were not the point: each page
+got its control row's worth of space back (the pomodoro and the timer are visibly roomier), and the
+primary action of every page now sits in the same place, which eight pages need and five could get
+away with not having.
+
+**Eight glyphs with no words on them**, which is where this rail parts from the control centre's.
+Three segments can each carry a glyph and the selected one its name; eight cannot — 8 x 28 + 7 x 4
+is 252px of a 320px bar before the actions get any. So the segments are 24px circles with tooltips,
+and the lit one is what says where you are. The two halves of the bar run at the same rhythm
+(`clockBarActionGap` *is* `clockTabGap`): a cluster spaced differently from the rail beside it
+reads as a second bar that happens to be on the same line.
+
+**And the pages do not caption themselves either**, which is the same decision read from the other
+end. The alarms page headed itself "Next: 07:30 in 21h 52m", the tasks page "2 left of 5" and the
+notes page "3 notes" — each a sentence repeating what was directly underneath it, for a row of a
+228px page. The first alarm in the list *is* the next one; the grid *is* the count. What replaced
+the tasks line is a 4px progress bar with the sentence in its tooltip, which is a glance instead of
+a read and gives the list 20px back. The two pages that kept a first line kept it because it says
+something the content cannot: the calendar's month, and the weather's place and the age of its
+reading.
+
+**Four of the eight pages are two pages.** The alarms form, the notes editor, the world page's zone
+picker and — new, and the odd one — the tasks page's input, which used to be a permanent row and is
+now behind the plus for the same reason the actions moved into the bar: a control that is always
+there is a row of the page spent on a thing you are usually not doing. All four modes are
+`ClockPanelService`'s, because the island hides the view; all four close when their page goes off
+screen; and `IslandService.back()` peels them before the panel.
 
 **Every view is exactly `Config.clockPageHeight` tall, and that is the panel's one hard rule.** The
 pill morphs once on the way in and once on the way out and never in between, so a view that wants
@@ -1581,22 +1709,44 @@ more room than it has scrolls or elides inside itself. The calendar is what deci
   skips children that are not visible, so hiding the off-screen pages stacked the visible one at
   y 0 and everything past page one drew nothing (`islandDebug ring` reported the timer page's
   controls at y −444). A fixed layout has nothing to negotiate and cannot decline to run.
-- **One view per gesture.** The wheel goes through `WheelStepper` at the page-sized threshold, so a
-  touchpad swipe pages once and snaps instead of running the whole pager. It consumes the event,
-  which it must: the island's own handler sits below the pill and reads anything it is left as a
-  view cycle (DI-036).
-- **A page with a list of its own publishes `takeWheel(wheel)`**, and `ClockView.listScroll` asks
-  the current page before accumulating a page turn — so the list scrolls while it has somewhere to
-  go and hands the gesture back at either end. The pager knows nothing about lists; a page with one
-  does not reimplement paging. Tasks, world clocks and the alarms list all use it.
-- **Up/Down page the panel**, which is what they already mean on the island's own views one level
-  up; Tab and Left/Right walk the current view's controls through the ring, and the per-view focus
-  memory (`keyboardContext` keys the page) returns the ring to the control it was on. Escape closes.
-- **The dots are ring targets and click targets.** The current one is a capsule rather than a bigger
-  circle: a dot that grows moves its neighbours, and one that lengthens does not.
-- **`ClockPanelService` holds the page, the calendar's month and the alarms form's mode**, because
-  the panel is a view and a view can be unloaded (DI-016). A fresh open lands on whatever is
-  *running* — a pomodoro, then a timer — and on the calendar otherwise.
+- **The wheel scrolls, and nothing else.** It used to page, and removing that is the second half of
+  what the rail is for. Paging on a gesture made every list in here a trap: a list that *fit* its
+  page handed the gesture back, so the panel turned under the cursor instead of doing nothing —
+  and the catcher was scoped to the pager, so a wheel over the bar or the panel's own padding (a
+  quarter of the surface) paged it with no list involved at all. There are eight tabs you can aim
+  at a pixel above that.
+- The catcher fills the whole view and **consumes every wheel event**, whether or not there was
+  anything to scroll: the island's own handler sits below the pill and reads anything it is left as
+  a view cycle (DI-036). Cycling happens to be inert while a surface owns the pill
+  (`IslandService.cycle` returns on `morphOpen`), but "nothing, by luck, one level down" is not a
+  contract.
+- **A page publishes `listFlick` and `ClockView.scrollList` does the arithmetic**, which is the way
+  round that was wrong before: four pages each carried an identical twenty-line `takeWheel`
+  differing only in which mode disabled it. It sets `contentY` rather than calling `flick()` —
+  `flick()` imparts a *velocity*, and a touchpad's few pixels per event came to ~180px/s against a
+  4000px/s² deceleration, which is four pixels of travel and reads as a list that is stuck. A wheel
+  notch (120 of angle, no pixelDelta) is halved to 60px, about two rows.
+- **All four arrows are directions on the surface**, exactly as they are in the control centre
+  (`keyboardSpatial`), and the tab rail is the top row of it — so Up from the calendar grid lands on
+  the tabs and Left/Right walks them. Tab still walks everything in order, the per-view focus memory
+  (`keyboardContext` keys the page) returns the ring to the control it was on, and Escape closes.
+- **`ClockView.ringContents` carries more than the page.** The two-mode pages (the alarms form, the
+  notes editor), the two conditional bar buttons (clear-done, back-to-this-month) and *the three
+  lists' lengths* are all in it, because each changes what is reachable without changing the page.
+  The last one was measured rather than reasoned about: a note written through the IPC appeared in
+  the grid and was not in the ring until the page was changed and changed back.
+- **`ClockBarActions` holds one cluster per page, all in the scene and one `visible`** — which is
+  what the ring walks (DI-008), so swapping clusters costs nothing. The clusters live there rather
+  than in the pages because they are the bar's layout; the three gestures that need a page's own
+  state (seeding an alarm draft, taking the keyboard for a new task or note) call into the page
+  through declared `Item` properties, which fail at compile time where a string lookup would fail
+  silently at 2am.
+- **`ClockPanelService` holds the page, the calendar's month, the alarms form's mode and which note
+  is open**, because the panel is a view and a view can be unloaded (DI-016). A fresh open lands on
+  whatever is *running* — a pomodoro, then a timer — and on the calendar otherwise.
+- **Back peels the two modes before the panel.** `IslandService.back()` closes the alarm form, then
+  the note editor, then the panel: backing out of a half-written alarm lands on the alarm list
+  rather than throwing the panel away with it. Pages are *not* a level — a pager is not a stack.
 
 **Nothing in the panel counts ticks.** Every running thing stores the wall-clock instant it ends at
 and subtracts (`remaining = endAt - Date.now()`), with a single-shot timer armed at that instant
@@ -1622,6 +1772,15 @@ second hand at all.
 - **The timer** has presets that set *and* start (a preset is the whole gesture), and `resume()` is
   separate from `start()` on purpose: resuming through `start()` redefines the length, which made the
   ring snap back to empty every time it was unpaused.
+- **The world clocks are a list you can edit**, not `Config.worldClocks` — that entry is the *seed*
+  for a first run and the page owns the list from then on (`worldclocks.json`, the same fixed state
+  directory the alarms and tasks use). The plus opens a **search** over the zone database rather
+  than a drill through continents: six hundred zones deep, three of them are the ones anybody
+  wants, and typing "tokyo" is one gesture where Asia → T → Tokyo is three. The catalogue is listed
+  on first ask rather than at startup, and `posix/`, `right/` and `SystemV/` are excluded — left
+  in, it is 1749 entries and a search for "york" answers with America/New_York three times
+  (measured: 1749 down to 553). Every row carries its own delete, because a list you can add to is
+  a list you can get wrong.
 - **World clocks resolve IANA zones to UTC offsets with one process an hour**, because the QML
   engine has no `Intl` — measured: `typeof Intl` is `undefined`, `toLocaleString`'s `timeZone`
   option is ignored, and `Qt.formatDateTime` only formats local time. The probe takes the first of
@@ -1629,6 +1788,33 @@ second hand at all.
   the database is `/etc/zoneinfo`, so `TZ=Asia/Tokyo date` answered `+0000` for every city until it
   did. A city's time is then `now + (itsOffset - ours)` and formatting the shifted instant costs
   nothing.
+- **The weather is one `curl` to Open-Meteo every fifteen minutes**, parsed in QML. Open-Meteo
+  because it is the one forecast API that needs no key — a key committed to a Nix checkout is a key
+  in the world — and over `curl` because a Quickshell singleton has no networking worth relying on
+  and every other outside fact in this shell already arrives through a `Process`. One request for
+  current, hourly and daily, since three narrower ones would be three round trips for one view.
+  WMO condition codes are collapsed to a glyph and a word in `describe()`; the standard
+  distinguishes slight from moderate drizzle and a 24px glyph cannot.
+- **The last reading is cached to `weather.json`**, which is the one place this shell persists what
+  the *network* said rather than what the user wrote. What it buys is the first frame: the island's
+  pill shows the temperature, and a fresh shell would otherwise draw a dash there for as long as
+  the fetch takes, and for the whole session with no route out. The *response* is cached verbatim
+  beside the moment it was taken, not the parsed reading — so `apply()` is the only thing that has
+  ever turned a response into a reading, and the hourly strip is re-cut against *now* on the way
+  back in. Past `Config.weatherStaleMinutes` the page says the age in amber and the pill dims:
+  silently showing six-hour-old numbers is the one failure mode a cached reading has.
+- **Sticky notes are a grid, not a list**, and that is the decision worth defending: the task list
+  one tab over is already a column of single lines with a check on each, so a note drawn as a row
+  would make the two pages the same page with different services behind them. **A new note is a
+  real note with a real id from the moment the plus is pressed** — there is no draft held somewhere
+  and committed later, so the editor has one code path instead of a new-note one and an
+  existing-note one that must agree about every field. An empty note is then just an empty note,
+  discarded by `tidy()` on the way out, which is what keeps a mis-pressed plus from leaving litter.
+- **The note editor saves on a 500ms debounce and again on every route out**, and all the routes
+  end at one property: `ClockPanelService.noteOpen`. The bar's tick, the island's back gesture, a
+  page change, the panel closing and the IPC all move it, and `ClockNotes.onOpenIdChanged` is the
+  only thing that flushes the field and tidies. A second close path is how an editor comes to save
+  on one way out and not another.
 - **Alarms compare against the wall clock** and ring anything due between the last check and now, so
   a machine that slept through 07:30 rings on resume (`Config.alarmCatchUpMinutes` bounds how late
   is still worth it). The checked moment is not persisted — a machine that was *off* did not miss an
@@ -1645,22 +1831,96 @@ second hand at all.
 - **A text field inside the panel counts as the island holding the keyboard**
   (`IslandModule.keyboardActive` reads `clockView.inputFocused` alongside the launcher's). Reading
   only its own key handler, the island would conclude it had lost the keyboard while you typed and
-  start asserting Exclusive focus, which costs the pointer client-wide. The task input waits to be
-  clicked — the page is reached by scrolling, and grabbing the keyboard would swallow the Down that
-  got you there — while the alarm form takes focus when it opens, because opening it is deliberate.
-- **`SessionIndicator` is the collapsed island's answer to "is anything happening?"**: a ringing
-  alarm (a pulsing bell) outranks a pomodoro, which outranks a timer, and it takes no width when
-  none of them is. Clicking it opens the panel on the view that owns what it is showing.
+  start asserting Exclusive focus, which costs the pointer client-wide. The alarm form and the note
+  editor take focus when they open, because pressing a plus is an unambiguous "I am writing
+  something"; the task input does not, because that page is one tab of eight and grabbing the
+  keyboard on arrival would take the arrow keys off the rail the moment you landed on it.
+- **`ClockIndicator` is the clock and everything the panel has to say while it is shut, as one
+  widget.** The time, then a chip per live thing: a ringing alarm, a pomodoro, a timer, an alarm
+  that is merely *coming* (the only one with a threshold — `Config.alarmImminentMinutes`, 90 —
+  because an alarm set for tomorrow morning is a setting rather than a state), what is left on the
+  task list, and the weather. The pomodoro and the timer show **together**: they are not
+  alternatives, and picking one made a timer set thirty seconds ago disappear behind a focus
+  session.
+- **They sit on one shared capsule, and that is the point of the widget.** They were four separate
+  indicators beside the time, which had two problems: four chips' worth of padding is most of the
+  pill before the status and connectivity groups get any, and *nothing said they went to the same
+  place*. Clicking the weather and clicking the timer both open the clock panel, on different tabs
+  — exactly the relationship the tab rail makes obvious one level down and that four loose widgets
+  in a row make invisible. The capsule is the statement; it brightens as a whole on hover, so three
+  chips that respond as one object are plainly one object. This is the third application of the
+  move `SystemStatusIndicator` and `ConnectivityIndicator` already make, and the first where the
+  grouping matters more than the saving.
+- Chips come and go as things start and finish, so the **weather is last**: a readout that is
+  permanent belongs outside ones that are not, or it shifts every time a timer ends. A countdown
+  gets a ring instead of a glyph (a duration has something to be a fraction of; a temperature does
+  not), a ringing alarm pulses, a stale reading dims, and the task chip is a *count* rather than a
+  bar — the panel's page has the bar, and the question out here is "is there anything".
 - **Three alerts, at the priorities the events deserve.** A finished timer and a ringing alarm are
   critical — you asked to be interrupted at a moment — while a pomodoro phase change is normal,
   because it is a rhythm you are expecting. Each sends a desktop notification through
   `NotifyService` (`notify-send`, with libnotify in the shell's own packages), and each has an
   `alert-*` IPC so the card can be seen without waiting for the event.
-- IPC: `clock open|close|toggle|page|view|next|previous|month|alarmForm|state` drives the panel,
-  `timer`, `pomodoro`, `alarm`, `tasks` and `worldclock` drive their services, and the probes worth
+- IPC: `clock open|close|toggle|page|view|next|previous|month|alarmForm|note|state` drives the
+  panel (`clock note 3` opens that note's editor, `clock note 0` closes it), `timer`, `pomodoro`,
+  `alarm`, `tasks`, `notes`, `weather` and `worldclock` drive their services — `notes write "…"`
+  adds and fills in one call, because `notes add` only answers with an id — and the probes worth
   knowing are `alarm rewind <minutes>` (pretend the last check was that long ago, which is how the
   catch-up path is exercised without suspending the machine), `timer finish`, `pomodoro finish` and
   `alarm test`.
+
+### A capture takes the island's home position
+
+While `RecorderService.recording` is true, `IslandService.views` reads
+`["recording", "applications", "workspaces"]` instead of `["default", …]`, and `RecordingView`
+holds cell 0. Two things per capture and no more: a red `IconButton` whose glyph says what is being
+captured (`video`, `mic`) and whose tint pulses while it runs, and the elapsed time beside it. The
+button is the control — it opens the control centre's Tools page, where the stops are — and the
+glyph is the label, because a `mic` next to a running clock does not need the word "Audio" under it.
+It reports and it points; there is no stop button on it, because the island's resting position is
+exactly where a stray click lands.
+
+The view carries `trailingPadding` of its own on top of the slot's. The pill pads both sides
+equally and the two sides are not equal: the button is a filled circle that reads as its own edge,
+while the clock ends in a bare figure, so the same gap looks tighter after the last digit than
+before the first. It is carried as width the row does not use — the row anchors left, the view is
+centred in the pill — so the slot stays the only thing that knows about padding (DI-017).
+
+**A substitution, not a fourth entry, and that is the whole design.** `viewIndex` is an index into
+`views`, so an entry *appearing* mid-session would move the view out from under whoever was parked
+on it — start a recording while on workspaces and the island would have slid to applications.
+Swapping cell 0 keeps the length at three: the index still means what it meant, the conveyor does
+not move, and the slot in that cell is simply a different one (`ViewSlot.cycleMember`). Scrolling
+away from a capture slides exactly as it always did, because `recordingSlot` is a cycle member and
+not an overlay; the only transition that is new is the hand-over between the two views sharing the
+cell, and neither of them moves for it, so it cross-fades.
+
+**The cost, which is the thing to revisit first if this ever feels wrong:** the default row — clock,
+tray, media, status, notifications — is not in the cycle while a capture runs. That is what
+"the recording view replaces it" means.
+
+`CaptureIndicator` is gone, and it had to be: it was only ever visible while something was
+recording, which is now precisely when `DefaultView` is not on screen. The view does what it did
+with room to spare.
+
+**Elapsed time is `RecorderService`'s, and it is timestamps rather than counters** — `Date.now()`
+at the start, arithmetic against the wall clock whenever something asks, so a late tick cannot make
+it drift (the same shape as `TimerService`'s countdown). The second hand is
+`ClockService.wantSeconds()`, taken while recording and handed back after, so the shell's 1s pulse
+does not run for a capture that is not happening. A paused audio capture freezes its readout:
+SIGSTOP means the WAV stops growing, and `audioPausedTotal` keeps the number honest about what is
+actually in the file. The timestamps are written from handlers on the session flags, never from
+`start()`/`stop()`, because a recording ends several ways nobody asked for — the process exiting,
+slurp cancelled, `wf-recorder` missing, the watchdog — and all of them land on the flag.
+
+Verified live, against a real `pw-record` session: `island activeView` reports `recording` the
+moment a capture starts and `default` the moment it stops; cycling goes
+recording → applications → workspaces → recording; the counter froze at `00:33` across two captures
+ten seconds apart while paused and resumed *at* `00:33`; `islandDebug ring` finds the button as a
+ring target. Two things to know before measuring this yourself: a QML hot reload tears down the
+`Process`, so an edit mid-test ends the recording you were watching, and the pale outline around the
+button in a screenshot is the *selection ring* — the island was still holding the keyboard — not a
+border on the button.
 
 ### Keybinds go through the catalogue, not through commands
 
@@ -1973,6 +2233,16 @@ The seven reported issues reduce to four architectural causes:
 - **Quickshell `Region`**: `item:` tracks geometry automatically and is what you want; hand-rolled
   `x/y/width/height` regions sometimes need `changed()` emitted manually, which is why an earlier
   workaround failed to commit new input regions.
+- **An `Icon` given a `Qt.alpha(...)` colour draws nothing at all.** `Icon` substitutes the colour
+  into the SVG *as text* (`#{color}` → `color.toString()`), and a colour with alpha stringifies to
+  the 8-digit `#AARRGGBB` form, which the renderer does not take — so every stroke in the file is
+  dropped and the icon comes back blank. It fails silently and it fails *invisibly*: measured on
+  the wallpaper grid's Random tile, where `islandDebug scene` showed the `Icon` and its `Image`
+  present, visible, 20×20, correctly centred, and drawing an icon-shaped nothing. **Dim an icon
+  with `opacity`, never with an alpha colour.** Two call sites still do it and are presumed blank
+  for the same reason, both in states that are rarely on screen — which is why nobody noticed:
+  `MediaView`'s disc placeholder (only while album art is missing) and `NotificationPanel`'s
+  bell-off (only with the centre empty).
 - **`mask` is input-only** and does not clip rendering.
 - **A cursor warp delivers enter/leave but not motion within a surface** — relevant when testing
   hover programmatically.
@@ -2179,9 +2449,17 @@ the compact status indicator — is testable from a script, mirroring `expandMed
 `toggleApps` (Apps, kept for scripts), `toggleMode <name>` (what the per-mode Super+prefix binds
 call), `open`, `close` (back one level), `finish` (the exit an activation
 takes), `mode <name>`, and `state`, which returns the launcher's mode, query, selection, row count,
-window offset and whether its field actually holds focus. `state` is the fastest answer to "why is
-the launcher not taking my keystrokes", and `close` vs `finish` is how the two exits are told apart
-from a script without launching anything.
+window offset and whether its field actually holds focus. It also returns the whole of its back
+stack — `entryOpen` and `rootMode` — which is the only way to ask from outside where one Backspace
+will land. `state` is the fastest answer to "why is the launcher not taking my keystrokes", and
+`close` vs `finish` is how the two exits are told apart from a script without launching anything.
+
+Two things to know before testing the launcher this way. A mode backed by an async lookup answers
+*after* `query` returns — the dictionary shells out to `wn`, so activating row 0 straight away
+activates a suggestion rather than the entry it has not fetched yet; poll `state` until `count`
+settles. And `close` hides the island before the launcher's own flags clear: `IslandService.hide()`
+defers that reset until the pill has animated out, so a `state` read in the same breath still says
+`open: true`.
 
 The shell also has ~60 IPC targets including hardware simulators (`network-sim`, `bluetooth-sim`,
 `lid-sim`, `battery-sim`, `display-sim`, `critical-sim`) and one `alert-*` target per alert, which
@@ -2201,6 +2479,7 @@ Both render `NotificationCard`, and that is all they share.
 | Width | 344 (`notificationToastWidth` = `cardWidth`) | 428 (`notificationPanelWidth`) |
 | Input region | its own `Region { item: toastStack }` | the pill's `hoverCatcher` |
 | Flag | `NotificationService.toastActive` | `NotificationService.panelOpen` = `island.notificationOpen` |
+| Keyboard ring | **no** — it is not an island surface | yes: `activeViewRoot()` returns the panel |
 
 The toasts are bare cards because each already has its own background, border and radius — a surface
 behind them was a black box around things that already looked like cards (DI-039). The centre is the
@@ -2223,6 +2502,17 @@ two gestures from overlapping (DI-043).
 The group also has a `MouseArea` filling its root, declared **first** so it sits under the card
 and only catches the stack layers peeking out behind it. It is gated with `visible`, never
 `enabled` — see §6 pitfall 1 — so an expanded group cannot swallow the gaps between its cards.
+
+**The keyboard reaches all of the above through the same controls, minus the catch-alls.** The
+centre is a ring surface, so a card's body, chevron, × and action buttons are targets by the
+ordinary rule and Enter on one does exactly what a click does. The two areas that exist only to
+widen a pointer target — the group's whole-stack area and the expanded header's row — take
+`keyboardSkip`, because each duplicates a target standing on top of it and the ring would stop
+twice for one action. Two more declarations the ring needs here, and both are about faces that stay
+`visible` at opacity 0 (§6 pitfall 1 again): a group's two faces take `keyboardSkip: !root.open` and
+`keyboardSkip: root.open`, so the ring follows the face the group is heading *to* exactly as the
+clicks do, and a card on its way out takes `keyboardSkip: root.closing` for its whole subtree, so
+nothing activates a notification that is already gone.
 
 ### Counts are circles, via `CountBadge`
 

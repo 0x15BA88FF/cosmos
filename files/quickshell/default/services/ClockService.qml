@@ -51,6 +51,13 @@ Singleton {
                                            root.now.getMonth(),
                                            root.now.getDate())
 
+    // Which hour it is, as a key, for exactly the reason `todayKey` is a
+    // string: a binding that only cares about the hour must not be woken twelve
+    // times a minute to be told the same thing. The weather page's hourly strip
+    // is re-cut against this, so a panel left open over lunch stops offering
+    // 11:00 as the next hour.
+    readonly property string hourKey: Qt.formatDateTime(root.now, "yyyy-MM-dd HH")
+
     Timer {
         // The clock is only rendered to the minute, so no need to tick
         // every second

@@ -21,9 +21,19 @@ import "../config"
 Singleton {
     id: root
 
-    // The views, in order. The dots count these and the pager lays them out,
-    // so adding one is appending a name here and a page to ClockView.
-    readonly property var pages: ["calendar", "pomodoro", "timer", "world", "alarms", "tasks"]
+    // The views, in order. The tab rail renders these and the pager lays them
+    // out, so adding one is a name here, a page in ClockView, a glyph in
+    // ClockTabs and a cluster in ClockBarActions.
+    //
+    // Ordered by what the page is *about* rather than by when it was built:
+    // today (the calendar, the weather), then what is counting (the pomodoro,
+    // the timer, the other clocks, the alarms), then what is written down (the
+    // tasks, the notes). Weather sits beside the calendar because the two
+    // answer the same question about the same day.
+    readonly property var pages: [
+        "calendar", "weather", "pomodoro", "timer",
+        "world", "alarms", "tasks", "notes"
+    ]
 
     property int page: 0
 
@@ -48,10 +58,10 @@ Singleton {
     // One step, clamped rather than wrapped.
     //
     // A pager that wraps would turn one scroll gesture at the end of the list
-    // into a jump back to the start, which is the opposite of what a column of
-    // dots promises: the dots say "you are here in a short line", and a line
-    // has ends. The island's *view* cycle wraps because it is a cycle and says
-    // so.
+    // into a jump back to the start, which is the opposite of what the tab rail
+    // promises: eight segments laid out in a row say "you are here in a short
+    // line", and a line has ends. The island's *view* cycle wraps because it is
+    // a cycle and says so.
     function cyclePage(delta: int): bool {
         const next = Math.max(0, Math.min(root.page + delta, root.lastPage));
         if (next === root.page)
@@ -105,6 +115,42 @@ Singleton {
     function openAlarmForm(): void { root.alarmFormOpen = true; }
     function closeAlarmForm(): void { root.alarmFormOpen = false; }
 
+    // ---- the notes page's two modes ---------------------------------------
+    //
+    // Which note is open in the editor, by id, or 0 for the grid. The same
+    // split the alarms page makes and for the same reason — the panel is
+    // destroyed whenever the island hides, and an editor that closed itself
+    // because the cursor left the island would be a notepad that loses what you
+    // were typing.
+    //
+    // An *id* rather than a flag, because opening a note and adding one are the
+    // same mode with different contents; `NotesService.draftId` is the id a
+    // brand-new note is given before it is first saved, so the editor never has
+    // to carry a "is this new" of its own.
+    property int noteOpen: 0
+
+    function openNote(noteId: int): void { root.noteOpen = Math.max(0, noteId); }
+    function closeNote(): void { root.noteOpen = 0; }
+
+    // ---- the other two pages that have a mode ------------------------------
+    //
+    // The world page's zone picker, and the task page's input.
+    //
+    // The task one is the odd member of this family: the field is not a form,
+    // it is one line with an Enter key, and it used to be on the page all the
+    // time. It is behind the plus now for the reason every other page's
+    // furniture moved into the bar — a control that is always there is a row of
+    // the page spent on a thing you are usually not doing — and it is *here*
+    // rather than in the view because the view is what the island hides.
+    property bool worldFormOpen: false
+    property bool taskFormOpen: false
+
+    function openWorldForm(): void { root.worldFormOpen = true; }
+    function closeWorldForm(): void { root.worldFormOpen = false; }
+
+    function openTaskForm(): void { root.taskFormOpen = true; }
+    function closeTaskForm(): void { root.taskFormOpen = false; }
+
     // ---- opening ----------------------------------------------------------
     //
     // A fresh open lands on whatever is *running* — a countdown is the thing
@@ -133,6 +179,9 @@ Singleton {
         root.monthOffset = 0;
         root.selectedDay = "";
         root.alarmFormOpen = false;
+        root.noteOpen = 0;
+        root.worldFormOpen = false;
+        root.taskFormOpen = false;
     }
 
     // Clock-panel IPC. The panel is otherwise only reachable by clicking the
@@ -163,6 +212,12 @@ Singleton {
         // quickshell ipc call clock alarmForm true
         function alarmForm(open: bool): void { root.alarmFormOpen = open === true; }
 
+        // quickshell ipc call clock note 3 — and `note 0` closes the editor
+        function note(noteId: int): void { root.openNote(noteId); }
+
+        function worldForm(open: bool): void { root.worldFormOpen = open === true; }
+        function taskForm(open: bool): void { root.taskFormOpen = open === true; }
+
         function state(): string {
             return JSON.stringify({
                 open: IslandService.clockOpen,
@@ -171,7 +226,10 @@ Singleton {
                 pages: root.pages,
                 monthOffset: root.monthOffset,
                 selectedDay: root.selectedDay,
-                alarmFormOpen: root.alarmFormOpen
+                alarmFormOpen: root.alarmFormOpen,
+                noteOpen: root.noteOpen,
+                worldFormOpen: root.worldFormOpen,
+                taskFormOpen: root.taskFormOpen
             });
         }
     }

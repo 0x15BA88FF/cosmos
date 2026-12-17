@@ -26,9 +26,9 @@ import "../../../services"
 // arithmetic can disagree about which one it is.
 //
 // The wheel deliberately does nothing here: it belongs to the pager, so months
-// move by the two buttons in the header and by clicking a neighbouring month's
-// day. A grid that also took the wheel would make one gesture mean two things
-// depending on where the pointer happened to be.
+// move by the chevrons in the panel's bar and by clicking a neighbouring
+// month's day. A grid that also took the wheel would make one gesture mean two
+// things depending on where the pointer happened to be.
 Item {
     id: root
 
@@ -97,10 +97,14 @@ Item {
 
     // ---- the header -------------------------------------------------------
     //
-    // The month and year on the left, the two month buttons on the right. No
-    // "today" button: the month is an offset from today, so paging back to it
-    // is one or two presses and a third control for it would be a third thing
-    // to aim at in a 24px-tall row.
+    // The month and year, and nothing else. The two chevrons that used to sit
+    // on the right of this row — and the "back to this month" that was argued
+    // against for want of a third slot in it — are in the panel's bar now
+    // (ClockBarActions), beside the tab rail and in the same place every other
+    // page's actions are.
+    //
+    // So this line is a title rather than a header, which is what it reads as:
+    // the one thing a month grid cannot say for itself is which month it is.
     Item {
         id: header
 
@@ -112,46 +116,14 @@ Item {
 
         Text {
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
 
             text: root.monthName
             font.pixelSize: 13
             font.bold: true
             color: Config.foregroundColor
-        }
-
-        Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-
-            spacing: 2
-
-            IconButton {
-                width: Config.clockHeaderHeight
-                height: Config.clockHeaderHeight
-
-                icon: "tray-chevron"
-                iconSize: 14
-                buttonColor: "transparent"
-
-                onClicked: ClockPanelService.stepMonth(-1)
-
-                Tooltip { text: "Previous month" }
-            }
-
-            IconButton {
-                width: Config.clockHeaderHeight
-                height: Config.clockHeaderHeight
-
-                icon: "tray-chevron"
-                iconSize: 14
-                iconRotation: 180
-                buttonColor: "transparent"
-
-                onClicked: ClockPanelService.stepMonth(1)
-
-                Tooltip { text: "Next month" }
-            }
+            elide: Text.ElideRight
         }
     }
 

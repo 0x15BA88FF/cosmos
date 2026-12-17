@@ -107,7 +107,8 @@ Item {
         if (TailscaleService.needsLogin)
             return "Not logged in";
         if (TailscaleService.denied)
-            return "Operator not set";
+            return TailscaleService.operatorUser === ""
+                ? "No operator set" : "Not the operator";
         if (TailscaleService.pending)
             return "…";
         if (!TailscaleService.connected)

@@ -372,29 +372,13 @@ Item {
                 }
             }
 
-            // Pick a wallpaper at random.
-            //
-            // Up here for the same reason the clear button is: it acts on the
-            // mode rather than on any one tile, so there is no tile it belongs
-            // to. A plain click, unlike that one — picking a wallpaper is
-            // cheap and the next click undoes it.
-            IconButton {
-                anchors.verticalCenter: parent.verticalCenter
-
-                visible: LauncherService.mode === "wallpaper"
-                    && WallpaperService.entries.length > 1
-                width: 20
-                height: 20
-                icon: "shuffle"
-                iconSize: 12
-                buttonColor: Qt.alpha(Config.foregroundColor, 0.16)
-                hoverColor: Qt.alpha(Config.foregroundColor, 0.3)
-
-                onClicked: {
-                    IslandService.interact();
-                    WallpaperService.pickRandom();
-                }
-            }
+            // There is no random-wallpaper button here any more. It stood in
+            // this corner on the clear button's argument — that it acts on the
+            // mode rather than on a row — and the argument does not hold for
+            // it: "any of them" is a choice among the wallpapers, so it is one
+            // of the things being chosen between, and it is the first tile in
+            // the grid now (LauncherService.matchWallpaper). Clearing the
+            // clipboard is genuinely not a clip and stays.
 
             Text {
                 id: counter

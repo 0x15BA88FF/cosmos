@@ -24,6 +24,15 @@ mkFeature args {
     packages = with pkgs; [
       cava
       udisks2
+      # curl, for the clock panel's weather page: WeatherService shells out to
+      # it for one Open-Meteo request every fifteen minutes. A Quickshell
+      # singleton has no networking of its own worth relying on, and every
+      # other outside fact in this shell already arrives through a Process.
+      #
+      # Listed even though curl is on practically every system: the shell is
+      # declared here and a dependency that happens to be installed is not a
+      # dependency that is declared.
+      curl
       # WordNet, for the launcher's dictionary mode: `wn <word> -over` is one
       # local process over a local database, so a definition needs no network.
       #

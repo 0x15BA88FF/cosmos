@@ -7,7 +7,12 @@ import "../../../services"
 RowLayout {
     id: root
 
-    readonly property int groupGap: 4
+    // Between the three groups — the status pair, the clock, the connectivity
+    // pair. Wider than the 4 *inside* each group, which is the whole job of
+    // this number: the gaps have to say which widgets belong together, and at
+    // 4 everywhere the row read as six evenly spaced circles with a clock
+    // dropped in. The clock group carries its own capsule padding on top.
+    readonly property int groupGap: 8
 
     spacing: 0
 
@@ -22,15 +27,14 @@ RowLayout {
             onClicked: IslandService.openStatus()
         }
 
-        // Only there while something is recording, and the one indicator in
-        // this row that comes and goes. It opens the control centre's Tools
-        // page, where the row that stops the recording is — the same contract
-        // its neighbours have: a compact summary, and a click into the surface
-        // it summarises.
-        CaptureIndicator {
-            Layout.alignment: Qt.AlignVCenter
-            onClicked: IslandService.openControlPage("tools")
-        }
+        // There is no capture indicator in this row any more, and it is not
+        // an omission. It was only ever visible while something was recording
+        // — and that is now exactly when this whole view is not: the recording
+        // view takes cell 0 of the cycle for the length of a capture
+        // (IslandService.views), so an indicator here could never be seen
+        // again. What it did, the view does with room to spare: the same red
+        // dot, plus what is being captured, how long it has been going, and
+        // the same click into the control centre's Tools page.
 
         MediaIndicator {
             Layout.alignment: Qt.AlignVCenter
@@ -42,29 +46,25 @@ RowLayout {
         }
     }
 
-    // The clock is the way into the clock panel: calendar, pomodoro, timer,
-    // world clocks, alarms. Same contract as its neighbours — a compact
-    // readout, and a click into the surface it summarises.
-    TimeIndicator {
+    // The clock, and everything the clock panel has to say while it is shut:
+    // the weather, whatever is counting, an alarm that is close, a list with
+    // something left on it. One widget rather than one per thing — see
+    // ClockIndicator, which is the third application of the move
+    // SystemStatusIndicator and ConnectivityIndicator already make, and the
+    // first where the grouping matters more than the saving: these all open
+    // the *same* surface on different tabs, and four loose widgets in a row
+    // said nothing about that.
+    //
+    // `fillWidth` so the group is the thing that takes up the slack between
+    // the two icon groups, which is what keeps the clock centred in the pill
+    // whatever is beside it.
+    ClockIndicator {
         Layout.alignment: Qt.AlignVCenter
         Layout.fillWidth: true
-        onClicked: IslandService.openClock()
-    }
 
-    // What is counting, if anything. Beside the clock rather than in the
-    // right-hand group, because it belongs to the clock: it is the panel the
-    // clock opens, reporting itself while that panel is closed.
-    SessionIndicator {
-        Layout.alignment: Qt.AlignVCenter
-        Layout.rightMargin: root.groupGap
-        onClicked: {
+        onActivated: page => {
             IslandService.openClock();
-            // Whichever one it is reporting, which is the same priority the
-            // indicator itself draws by
-            ClockPanelService.showPage(
-                AlarmService.ringing !== null ? "alarms"
-                    : PomodoroService.running || PomodoroService.paused
-                        ? "pomodoro" : "timer");
+            ClockPanelService.showPage(page);
         }
     }
 
